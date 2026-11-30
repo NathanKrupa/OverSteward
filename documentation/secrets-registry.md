@@ -33,7 +33,6 @@ any repository.
 | GitHub CLI auth | `gh auth` keyring/config (per machine: WSL2 + Windows) | all repos — PRs, issues, dispatch | `gh auth login` (browser flow) | nothing else — CLI reads it directly |
 | Railway CLI OAuth | `~/.railway/config.json` (`user.accessToken`) | deploys, variables, logs, usage forensics | `railway login` (browser flow) | nothing else; note: backboard GraphQL needs this token + browser UA (see memory `railway-usage-api`) |
 | Neon CLI/API auth | `neonctl` auth / Neon console API key | DB branch ops (operator-only under read-only-Neon law) | Neon console → Account → API keys | re-auth `neonctl`; hard hook keeps Claude read-only |
-| Happy relay pairing | Happy app/CLI pairing (public relay) | phone membrane to operator sessions | re-pair from the Happy app | none |
 | Anthropic Max session | Claude Code login (per machine) | all in-session work | `claude login` | none |
 | Google Cloud SDK auth | `gcloud auth login` (`~/google-cloud-sdk`) | GA4/GSC checks per CLI-connection standard | `gcloud auth login` | none |
 | Sentry CLI auth | `sentry-cli` token in its config | error triage per CLI-connection standard | Sentry → User settings → API tokens | `sentry-cli login` / update token |
