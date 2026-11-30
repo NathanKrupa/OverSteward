@@ -2222,7 +2222,7 @@ capabilities:
 - id: os.telegraph
   kind: code
   purpose: Membrane over the GitHub-issue bus (Epic Conductor + cross-repo issue filer); transport is
-    Happy.
+    Claude Code Remote Control.
   status: live
   claims:
     oversteward:
@@ -2230,7 +2230,7 @@ capabilities:
     - shared/scripts/telegraph/
     - .claude/skills/telegraph-operator/
   current_shape: The Epic Conductor (2 modules, 226 lines) and the cross-repo issue filer. Telegram was
-    removed and Happy is the transport (OS#180).
+    removed (OS#180); Happy followed, and Claude Code Remote Control is now the only transport.
   target_shape: hold
 - id: os.vintner
   kind: code
