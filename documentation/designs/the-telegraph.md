@@ -4,7 +4,7 @@ ABOUTME: Draft for review 2026-06-17; no code yet — design gate first, per est
 # The Telegraph — One Wire for the Whole Estate
 
 > **HISTORICAL (2026-07-02):** The Telegram transport and its operator/supervisor
-> machinery were removed (OS#180); Happy was adopted as the connection. This
+> machinery were removed (OS#180); the phone connection is now Claude Code Remote Control. This
 > document is preserved as the design record. The transport-agnostic membrane
 > primitives it describes — the Epic Conductor (`src/oversteward/telegraph/conductor.py`)
 > and the cross-repo issue filer (`shared/scripts/telegraph/file_cross_repo_issue.py`) —

@@ -146,7 +146,8 @@ Heavy delivery between 2026-04-15 and 2026-05-07. Center of gravity moved here.
   (Nathan-law 2026-07-02, reversing the pilot-don't-replace verdict). Transport
   + machinery out (#180), `telegraph-operator` slimmed to a transport-agnostic
   skill (#184). The Telegraph *membrane* survives; the bot does not. Open:
-  OS#193 (self-host the relay — currently on Happy's public relay).
+  OS#193 (self-host the relay — moot since Happy was retired for Claude Code
+  Remote Control, 2026-11-30).
 - **Dream cycle Phase 1 complete and running.** Trigger component (e) shipped
   (OS#114 closed: sign-off primary + Stop-hook + cron backstop). Split-brain
   memory store reconciled onto git-backed `steward-memory` with the harness
@@ -190,7 +191,7 @@ Heavy delivery between 2026-04-15 and 2026-05-07. Center of gravity moved here.
 | Dream-cycle trigger (component e) | **shipped** — OS#114 closed |
 | The Vintner Phase-1 spine | **shipped** — `/pipeline-status` live; alerting is the open half (OS#229) |
 | Memory SoT write-back | **resolved** — OS#195 symlink cutover; one physical store |
-| Telegraph Epic Conductor (Phase 3) | **parked** — Telegram removal + Happy adoption changed the substrate; re-scope only on demand |
+| Telegraph Epic Conductor (Phase 3) | **parked** — Telegram removal and the move to a phone relay (now Remote Control) changed the substrate; re-scope only on demand |
 | GS #1525 / #1526 | not re-verified in this pass — check on next sweep |
 
 ### Started, not yet landed (July watch-list)
@@ -201,7 +202,7 @@ Heavy delivery between 2026-04-15 and 2026-05-07. Center of gravity moved here.
 | Red-team Phase 0.5 + Phase 2 | OS#220, OS#222 | filed, undispatched |
 | Estate-wide guard-hook deploy | OS#192, OS#182 | hooks live in OverSteward only |
 | Vintner alerting layer | OS#229 | report spine exists, alerter unbuilt |
-| Happy relay self-host | OS#193 | on public relay; Tailscale plan filed |
+| Happy relay self-host | OS#193 | moot — Happy retired 2026-11-30; Remote Control is the transport |
 | Neon unfreeze ritual | memory (2026-08-01) | resume mass-run + re-enable Dagster + merge GS#1941 |
 
 ---
@@ -373,7 +374,7 @@ Heavy delivery between 2026-04-15 and 2026-05-07. Center of gravity moved here.
 | Tool-registry drift guard | OS#274 | generator discovery still rglob, not `git ls-files` |
 | Red-team Phase 0.5 + Phase 2 | OS#220, OS#222 | carried unchanged from §3.6 |
 | Vintner alerting layer | OS#229 | carried unchanged — report spine exists, alerter unbuilt |
-| Happy relay self-host | OS#193 | carried unchanged — still on the public relay |
+| Happy relay self-host | OS#193 | moot — Happy retired 2026-11-30; Remote Control is the transport |
 
 ---
 
