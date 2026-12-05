@@ -806,11 +806,10 @@ capabilities:
   status: building
   serves: [mm.resource-outreach, ag.search-acquisition]
   locations:
-  - {type: dashboard, ref: 'GitHub issues in marketing-manager labelled `grokbot`', unverified: true}
+  - {type: dashboard, ref: 'GitHub issues labelled `grokbot` in the dispatch targets', unverified: true}
   current_shape: 'Being set up as of 2026-12-05, with its issue channel to estate sessions defined (S-15)
-    and running no estate repo code. It files issues in the private `marketing-manager` repo under the
-    `grokbot` label, and a session triages each one: fixes it, moves it to the repo that owns it, or files
-    it.'
+    and running no estate repo code. It files issues under the `grokbot` label in the dispatch-target repo
+    that owns the problem, and a session records a verdict on each: fixed, moved, or answered.'
   target_shape: 'Each Grokbot finding reaches a session through the `grokbot` label and gets a recorded
     verdict.'
 - id: gs.research-schema
@@ -2216,7 +2215,7 @@ capabilities:
   - scripts/ci_red.py sweep
   - scripts/grokbot_triage.py sweep
   - scripts/operator_steps.py list
-  current_shape: Six sweep packages (29 modules, 4,679 lines, measured 2026-12-05), each with its own
+  current_shape: Six sweep packages (29 modules, 4,707 lines, measured 2026-12-05), each with its own
     connector, service and renderer, plus operator_steps.py (270 lines). They share an exit-code convention
     written in CLAUDE.md, not in code. Two keep a verdict ledger of the same shape (stage_health, ci_red),
     copied, not shared; the grokbot sweep keeps its verdicts as marked comments on the issues themselves.
@@ -2533,10 +2532,11 @@ seams:
 - id: S-15
   label: Grokbot → marketing-manager (issues)
   producer: ['ext:Grokbot']
-  consumer: [marketing-manager]
-  flows: 'Grokbot (mm.grokbot-outreach) files GitHub issues in the private `marketing-manager` repo under
-    the `grokbot` label, for an estate Claude session to address. The session triages each one: fixes it,
-    moves it to the repo that owns it, or files it'
+  consumer: [oversteward, aigranthelper, marketing-manager]
+  flows: 'Grokbot (mm.grokbot-outreach) files GitHub issues under the `grokbot` label in the dispatch-target
+    repo that owns the problem (aigranthelper and marketing-manager so far), for an estate Claude session
+    to address. The grokbot sweep (os.session-sweeps) lists the open ones across every dispatch target,
+    and a session records a verdict on each: fixed, moved, or answered'
   cite: marketing-manager issue label `grokbot` (`gh label list --repo NathanKrupa/marketing-manager --search
     grokbot`)
 

@@ -1,16 +1,17 @@
 #!/usr/bin/env python
-# ABOUTME: OUTER entrypoint for the grokbot sweep — lists open grokbot issues, records a verdict on one.
+# ABOUTME: OUTER entrypoint for the grokbot sweep — lists open grokbot issues in every dispatch target.
 # ABOUTME: Thin: parse args, call the grokbot service, print; exit 0 measured, 1 unreadable, 2 none.
 
 """Which issues has Grokbot filed for a session, and has each had a verdict?
 
-* **0** — measured: every open issue carrying the label was read (zero
-  included), or ``record`` posted its verdict.
-* **1** — could not read: GitHub failed or returned a short read, or a
-  ``record`` write failed. Nothing read is reported.
-* **2** — nothing to look at: no ``registry.yaml`` context carries a
-  ``grokbot:`` block, or its repository or label does not exist. ``record``
-  also exits 2 on a verdict that does not verify, having written nothing.
+* **0** — measured: every dispatch target's open ``grokbot`` issues were read
+  (zero included; a repository without the label holds none), or ``record``
+  posted its verdict.
+* **1** — could not read: GitHub failed or returned a short read for any
+  repository, or a ``record`` write failed. Nothing read is reported.
+* **2** — nothing to look at: the registry names no dispatch target, or names
+  one that does not exist. ``record`` also exits 2 on a verdict that does not
+  verify, having written nothing.
 
 Only issue numbers and titles are printed, never a body or a comment.
 """
@@ -25,7 +26,6 @@ from typing import Any
 
 import yaml
 
-from oversteward.board.config import github_repos_from_registry
 from oversteward.grokbot.source import GithubGrokbot
 from oversteward.grokbot.triage import (
     VERDICTS,
@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("sweep", help="List open grokbot issues and which await a verdict.")
     rec = sub.add_parser("record", help="Verify, post a verdict comment, close if final.")
-    rec.add_argument("issue", type=int, help="The issue number the sweep printed")
+    rec.add_argument("issue", help="The key the sweep printed, e.g. aigranthelper#3206")
     rec.add_argument("verdict", choices=VERDICTS)
     rec.add_argument(
         "--ref", required=True, help="moved: <repo>#<issue> that exists; fixed|answered: a PR or link"
@@ -86,8 +86,7 @@ def main(
         if args.command == "sweep":
             print(render_sweep(sweep(config, source)), end="")
             return 0
-        repos = {ref.id: ref.full_name for ref in github_repos_from_registry(registry)}
-        ruling = record(config, source, args.issue, args.verdict, args.ref, repos=repos)
+        ruling = record(config, source, args.issue, args.verdict, args.ref)
     except NotConfigured as exc:
         return _fail(f"not configured — {exc}", EXIT_NOTHING_TO_LOOK_AT)
     except VerdictError as exc:

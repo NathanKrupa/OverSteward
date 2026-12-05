@@ -1,4 +1,4 @@
-# ABOUTME: INNER connector for the grokbot sweep — reads a repository's open labelled issues through gh,
+# ABOUTME: INNER connector for the grokbot sweep — reads one repository's open labelled issues via gh,
 # ABOUTME: and makes the sweep's two writes: a verdict comment, and the close a final verdict needs.
 
 """What the grokbot sweep reads from GitHub, and the writes ``record`` makes.
@@ -10,9 +10,9 @@ comes back with its number, its title and its newest comment, nothing more.
 Issue bodies are never requested: they are private data, and what a session
 prints can reach a public PR.
 
-A repository, label or issue GitHub answers 404 for raises
-:class:`NotFoundError`; every other failure, an unreadable payload included,
-raises :class:`GhError`. Both come from the board's transport, whose runner
+A repository or issue GitHub answers 404 for raises :class:`NotFoundError`
+(a label it answers 404 for is ``has_label`` returning ``False``); every other
+failure, an unreadable payload included, raises :class:`GhError`. Both come from the board's transport, whose runner
 this module shares.
 """
 
@@ -86,9 +86,13 @@ class GithubGrokbot:
         """Return if the repository exists; :class:`NotFoundError` if GitHub says it does not."""
         self._run(["api", f"repos/{repo.full_name}"])
 
-    def require_label(self, repo: RepoRef, label: str) -> None:
-        """Return if the label exists; :class:`NotFoundError` if GitHub says it does not."""
-        self._run(["api", f"repos/{repo.full_name}/labels/{quote(label, safe='')}"])
+    def has_label(self, repo: RepoRef, label: str) -> bool:
+        """Whether the repository defines ``label``; a failure other than 404 raises."""
+        try:
+            self._run(["api", f"repos/{repo.full_name}/labels/{quote(label, safe='')}"])
+        except NotFoundError:
+            return False
+        return True
 
     def open_issues(self, repo: RepoRef, label: str) -> tuple[OpenIssue, ...]:
         """Every open issue carrying ``label``, proved complete against GitHub's count."""
