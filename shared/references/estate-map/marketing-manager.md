@@ -12,10 +12,13 @@ Each current shape is its first sentence; the full measurement is in the map.
 
 - `mm.resource-outreach` · live · Resource-page outreach: monthly Brave discovery of grant-resource sites, reviewed drafts, and weekday listing-request emails.
   - Scripts and ledgers sit untracked in the primary checkout (L-MKT-1). → The pipeline in a tracked, tested home with its ledgers outside git, so a send is reviewed code (L-MKT-1).
+- `mm.grokbot-outreach` · building · Grokbot, an outside agent (xAI's Grok) that Nathan sets up and operates, takes on marketing work: outreach emails, a new X outreach channel, and monitoring the outreach Gmail inbox.
+  - Being set up as of 2026-12-05, with its issue channel to estate sessions defined (S-15) and running no estate repo code. → Each Grokbot finding reaches a session through the `grokbot` label and gets a recorded verdict.
 
 ## Seams
 
 - S-6 oversteward → all repos: `registry.yaml`; `shared/` deployed to both `~/.claude` homes; the dev family by sow PRs. In OverSteward the deployed side is symlinks, elsewhere copies
+- S-15 Grokbot → marketing-manager (issues): Grokbot (mm.grokbot-outreach) files GitHub issues in the private `marketing-manager` repo under the `grokbot` label, for an estate Claude session to address. The session triages each one: fixes it, moves it to the repo that owns it, or files it
 
 ## Invariants
 

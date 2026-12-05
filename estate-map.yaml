@@ -799,6 +799,20 @@ capabilities:
     one Todoist review step. As of 2026-10-31: 218 drafts, 90 approved, 61 sent.'
   target_shape: 'The pipeline in a tracked, tested home with its ledgers outside git, so a send is reviewed
     code (L-MKT-1).'
+- id: mm.grokbot-outreach
+  kind: process
+  purpose: 'Grokbot, an outside agent (xAI''s Grok) that Nathan sets up and operates, takes on marketing
+    work: outreach emails, a new X outreach channel, and monitoring the outreach Gmail inbox.'
+  status: building
+  serves: [mm.resource-outreach, ag.search-acquisition]
+  locations:
+  - {type: dashboard, ref: 'GitHub issues in marketing-manager labelled `grokbot`', unverified: true}
+  current_shape: 'Being set up as of 2026-12-05, with its issue channel to estate sessions defined (S-15)
+    and running no estate repo code. It files issues in the private `marketing-manager` repo under the
+    `grokbot` label, and a session triages each one: fixes it, moves it to the repo that owns it, or files
+    it.'
+  target_shape: 'Each Grokbot finding reaches a session through the `grokbot` label and gets a recorded
+    verdict.'
 - id: gs.research-schema
   kind: code
   purpose: 'Research schema: the ORM models and Alembic history GS alone writes, and the `ag_research` view
@@ -2513,6 +2527,15 @@ seams:
     GA4 funnel events emitted by AG (`sign_up`, `funder_saved`, `purchase`, `lead_captured`)'
   cite: exchequer `src/exchequer/services/pull.py:59`, `src/exchequer/connectors/neon.py`; AG `apps/core/analytics.py:123-194`
   liabilities: [L-EX-1]
+- id: S-15
+  label: Grokbot → marketing-manager (issues)
+  producer: ['ext:Grokbot']
+  consumer: [marketing-manager]
+  flows: 'Grokbot (mm.grokbot-outreach) files GitHub issues in the private `marketing-manager` repo under
+    the `grokbot` label, for an estate Claude session to address. The session triages each one: fixes it,
+    moves it to the repo that owns it, or files it'
+  cite: marketing-manager issue label `grokbot` (`gh label list --repo NathanKrupa/marketing-manager --search
+    grokbot`)
 
 # IDs are stable and never renumbered; a retired invariant keeps its row with `status: retired`.
 invariants:
