@@ -87,6 +87,7 @@ Once he answers, write the charter **before** dispatching anything.
 - **Arm both watchdogs** as `/dispatch` §3.5 says.
   - The progress watchdog (`dispatch_watchdog.py`) alerts after 60 quiet minutes by default: no new commit in the dispatch worktree, no `.review*` file or `.verify-marker` written, no push. On 2026-11-11, 40- and 45-minute warnings fired on healthy agents that were in review or `make verify`; keep `--warn-min` at 60 or more.
   - Keep the held-prompt watch (`dispatch_run.py prompts --watch`) at its 10-minute default. An unattended run is exactly when nobody answers a prompt (AG#2736 sat at one for 6h44m, OS#674).
+- **Check Grokbot's queue every few hours.** Run `.venv/bin/python scripts/grokbot_triage.py sweep`: Grokbot keeps filing while Nathan is away, and to it a filed issue is a ping. Record a verdict on each issue awaiting one, under the charter's authority (`record <n> fixed|moved|answered --ref <ref>`). An issue only Nathan can settle gets an `answered` verdict saying it waits for his return, and goes in the return report.
 - **Stop an item, not the run.** Park the item (labelled `needs-input`, with its question posted), then move to the lane's next item, when it hits any of:
   - a decision the charter does not cover;
   - an agent reporting `STOPPED_FOR_INPUT` with a question the charter cannot answer;

@@ -397,6 +397,10 @@ contexts:
 
   - name: "Marketing Manager"
     id: marketing-manager
+    # The label Grokbot files issues under for estate sessions; the grokbot
+    # sweep reads its open issues (OS#861).
+    grokbot:
+      label: grokbot
     type: vscode
     repo: https://github.com/NathanKrupa/marketing-manager.git
     branch: main
