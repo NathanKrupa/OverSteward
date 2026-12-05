@@ -2215,7 +2215,7 @@ capabilities:
   - scripts/ci_red.py sweep
   - scripts/grokbot_triage.py sweep
   - scripts/operator_steps.py list
-  current_shape: Six sweep packages (29 modules, 4,707 lines, measured 2026-12-05), each with its own
+  current_shape: Six sweep packages (29 modules, 4,709 lines, measured 2026-12-05), each with its own
     connector, service and renderer, plus operator_steps.py (270 lines). They share an exit-code convention
     written in CLAUDE.md, not in code. Two keep a verdict ledger of the same shape (stage_health, ci_red),
     copied, not shared; the grokbot sweep keeps its verdicts as marked comments on the issues themselves.

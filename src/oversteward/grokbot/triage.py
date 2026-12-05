@@ -22,8 +22,8 @@ comment is not checked (Grokbot may post through the same account a session
 uses), so a comment that itself begins with the marker counts as a verdict
 whoever wrote it.
 
-``record`` checks everything before it writes anything: the issue is open and
-carries the label, the ref is well formed, and a ``moved`` ref names an issue
+``record`` checks everything before it writes anything: the issue is in a
+dispatch target (a repository the sweep reads), is open and carries the label, the ref is well formed, and a ``moved`` ref names an issue
 that exists. Only then does it post the comment, and, for a final verdict,
 close the issue.
 
@@ -240,6 +240,8 @@ def record(
     if not ref or "\n" in ref:
         raise VerdictError("--ref must be one non-empty line")
     full_name, number = _resolve(issue, config.known, "the issue")
+    if full_name.casefold() not in {repo.full_name.casefold() for repo in config.repos}:
+        raise VerdictError(f"{full_name} is not a dispatch target the sweep reads")
     key = _check_target(config.label, source, full_name, number)
     if verdict == MOVED:
         _check_moved_ref(source, full_name, number, ref, config.known)

@@ -353,10 +353,17 @@ def test_record_answered_posts_and_leaves_open_and_the_sweep_then_counts_it_hand
     assert "1 grokbot issue open across 2 repos checked, 0 awaiting" in capsys.readouterr().out
 
 
-def test_record_moved_across_repos_to_an_existing_issue_posts_and_closes():
-    issues = {**_target(), f"repos/{MM}/issues/40": issue(40, labels=())}
-    gh = FakeGh(issues=issues)
-    assert run(["record", "aigranthelper#7", "moved", "--ref", "marketing-manager#40"], gh) == 0
+@pytest.mark.parametrize(
+    ("ref", "path"),
+    [
+        pytest.param("marketing-manager#40", f"repos/{MM}/issues/40", id="other-repo-other-number"),
+        pytest.param("marketing-manager#7", f"repos/{MM}/issues/7", id="other-repo-same-number"),
+        pytest.param("aigranthelper#40", f"repos/{AG}/issues/40", id="same-repo-other-number"),
+    ],
+)
+def test_record_moved_to_an_existing_issue_posts_and_closes(ref, path):
+    gh = FakeGh(issues={**_target(), path: issue(int(ref.rsplit("#", 1)[1]), labels=())})
+    assert run(["record", "aigranthelper#7", "moved", "--ref", ref], gh) == 0
     assert [w[2] for w in gh.writes] == ["POST", "PATCH"]
 
 
@@ -392,6 +399,9 @@ def test_a_moved_ref_that_does_not_verify_writes_nothing_and_exits_2(ref, issues
         pytest.param("aigranthelper#7", _target(pull=True), id="pull-request"),
         pytest.param("7", _target(), id="bare-number"),
         pytest.param("nosuchrepo#7", _target(), id="unknown-repo"),
+        pytest.param("oversteward#3", _target(3, full_name=OS), id="registry-repo-not-a-target"),
+        pytest.param("NathanKrupa/gaudi#3", _target(3, full_name="NathanKrupa/gaudi"),
+                     id="owner-name-not-a-target"),
     ],
 )
 def test_record_on_an_issue_that_is_not_an_open_grokbot_issue_writes_nothing(key, issues):

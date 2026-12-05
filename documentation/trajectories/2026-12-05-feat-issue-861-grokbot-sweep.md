@@ -5,7 +5,8 @@ branch: feat/issue-861-grokbot-sweep
 issues:
   - oversteward#861
 session_kind: in-session-pickup
-duration: "90min"
+duration: "3h"
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=60000
 ---
 
 # Trajectory — grokbot sweep: the ninth session-start sweep, with recorded verdicts
@@ -68,6 +69,15 @@ fixed with a fixture and its mutant seen red. Because the scope correction then
 rewrote the service, the change went back for a delta round rather than
 merging on the round-1 verdict.
 
+Round 2 (delta since d8ca855) returned PASS-WITH-FINDINGS with two findings
+(self-report 60,000 tokens; harness: 25 input, 65,507 cache-creation,
+1,165,156 cache-read, 10,318 output). The multi-repo `record` could write to
+any repository the token reaches, wider than the sweep reads; the issue key is
+now held to the dispatch targets, as `ci_red record` holds its own to what the
+sweep saw. And the self-move check had no fixture for a valid move that shares
+only the repo or only the number; both were added. Each fix has its mutant
+seen red; no further round, as a PASS-WITH-FINDINGS verdict takes none.
+
 ## What worked
 
 - [design] Defining handled as "the newest comment is an `answered` verdict" — exact with one comment per issue, and a failed close or a reopen falls back to awaiting rather than to handled.
@@ -85,6 +95,7 @@ merging on the round-1 verdict.
 ## What was learned
 
 - [design] A label filter on a label that does not exist returns zero rows, so a sweep keyed on a label must say per repo whether the label exists, rather than print a bare zero → promote: doctrine.
+- [design] Widening a sweep's read scope widens its write verb too unless the write is held to what the sweep reads — check the write's reach whenever the read's scope changes → promote: none.
 - [functional] Where one verdict leaves an item open, "has a verdict" is not "handled"; judge by the newest comment instead → promote: none.
 
 ## Tools
