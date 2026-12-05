@@ -18,7 +18,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 ## Seams
 
 - S-6 oversteward → all repos: `registry.yaml`; `shared/` deployed to both `~/.claude` homes; the dev family by sow PRs. In OverSteward the deployed side is symlinks, elsewhere copies
-- S-15 Grokbot → marketing-manager (issues): Grokbot (mm.grokbot-outreach) files GitHub issues in the private `marketing-manager` repo under the `grokbot` label, for an estate Claude session to address. The session triages each one: fixes it, moves it to the repo that owns it, or files it
+- S-15 Grokbot → marketing-manager (issues): Grokbot (mm.grokbot-outreach) files GitHub issues under the `grokbot` label in the dispatch-target repo that owns the problem (aigranthelper and marketing-manager so far), for an estate Claude session to address. The grokbot sweep (os.session-sweeps) lists the open ones across every dispatch target, and a session records a verdict on each: fixed, moved, or answered
 
 ## Invariants
 

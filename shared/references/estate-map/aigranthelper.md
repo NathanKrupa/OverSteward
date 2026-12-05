@@ -72,6 +72,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - S-7 aigranthelper → fiscus: Paginated NDJSON telemetry at `GET /internal/telemetry/`, RS256 JWT
 - S-9 pickup repos → fiscus: `andon`-labelled issues → `shared/andon.jsonl`. **The aggregator is a stub that only echoes** (L-FI-1)
 - S-12 aigranthelper → oversteward: `/internal/ops/reports/` read and `/internal/ops/verdicts/` write, bearer tokens
+- S-15 Grokbot → marketing-manager (issues): Grokbot (mm.grokbot-outreach) files GitHub issues under the `grokbot` label in the dispatch-target repo that owns the problem (aigranthelper and marketing-manager so far), for an estate Claude session to address. The grokbot sweep (os.session-sweeps) lists the open ones across every dispatch target, and a session records a verdict on each: fixed, moved, or answered
 
 ## Invariants
 
