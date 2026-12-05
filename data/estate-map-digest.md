@@ -34,6 +34,7 @@
 - `ag.search-measurement` · live · Judging shipped pages by Search Console, Bing Webmaster and GA4 through the CLIs: indexation sweeps, per-arm reads, funnel events.
 - `ag.page-red-teaming` · building · Gemini red-teams a page shape before it is built, on static design-bench renders judged under the rater and seeker rubrics.
 - `mm.resource-outreach` · live · Resource-page outreach: monthly Brave discovery of grant-resource sites, reviewed drafts, and weekday listing-request emails.
+- `mm.grokbot-outreach` · building · Grokbot, an outside agent (xAI's Grok) that Nathan sets up and operates, takes on marketing work: outreach emails, a new X outreach channel, and monitoring the outreach Gmail inbox.
 - `gs.research-schema` · live · Research schema: the ORM models and Alembic history GS alone writes, and the `ag_research` view manifest that is AG's read surface.
 - `gs.ontology` · live · Ontology: typed entities (Foundation, Grant, NteeCode), semantic types and property lineage; the one GS package AG imports for types.
 - `gs.runtime` · live · Runtime: settings (the one env reader), Neon sessions with reconnect, B2 storage, logging, Sentry, the operations ledger and the CLI root.
@@ -88,4 +89,4 @@
 - `os.janitor` · live · Reclaims disk that sessions leave behind once nothing is using it.
 - `os.estate-map` · building · This map: what the estate builds, where each capability lives, and its current and target shape; checked by the seventh session-start sweep.
 
-Claims, current and target shape, seams (S-1..S-14), invariants (I-1..I-23) and liabilities live in `estate-map.yaml`. Read it at scope time; `scripts/estate_map.py check` is the seventh session-start sweep. Each repo's own slice is `shared/references/estate-map/<repo>.md`.
+Claims, current and target shape, seams (S-1..S-15), invariants (I-1..I-23) and liabilities live in `estate-map.yaml`. Read it at scope time; `scripts/estate_map.py check` is the seventh session-start sweep. Each repo's own slice is `shared/references/estate-map/<repo>.md`.
