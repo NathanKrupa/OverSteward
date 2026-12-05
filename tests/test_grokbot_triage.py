@@ -269,8 +269,9 @@ def test_record_fixed_posts_the_verdict_then_closes(capsys):
 def test_record_answered_posts_and_leaves_open_and_the_sweep_then_counts_it_handled(capsys):
     gh = FakeGh(issues=_target())
     assert run(["record", "7", "answered", "--ref", "https://example.invalid/a"], gh) == 0
-    (comment,) = gh.writes
-    posted = comment[5].removeprefix("body=")
+    assert [write[2] for write in gh.writes] == ["POST"]
+    posted = gh.writes[0][5].removeprefix("body=")
+    assert capsys.readouterr().out.endswith("answered → https://example.invalid/a, left open\n")
     assert run(["sweep"], FakeGh([node(7, "Invented ask", posted)])) == 0
     assert "1 grokbot issue open in NathanKrupa/marketing-manager, 0 awaiting" in (
         capsys.readouterr().out
