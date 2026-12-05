@@ -5,7 +5,7 @@ branch: docs/estate-map-grokbot
 issues: []
 session_kind: in-session-pickup
 duration: "40min"
-reviewer: PENDING
+reviewer: PASS findings=0 tokens=52000
 ---
 
 # Trajectory — estate map records Grokbot as an mm capability and seam
@@ -37,7 +37,14 @@ are: nothing in them is wrong, only incomplete about X.
 
 `estate_map.py check` reports 9 findings, all in AG/GS paths and coverage this
 edit does not touch; the validate step reports 80 capabilities and 15 seams
-with no finding on the new rows.
+with no finding on the new rows. The full suite passed (7307 passed) and the
+gaudi error gate was clean.
+
+Round 1 of the adversarial review returned PASS with no findings (self-report
+52,000 tokens; harness: 23 input, 85,792 cache-creation, 886,302 cache-read,
+6,056 output). It noted, without counting it as a finding, that S-15 carries
+text from a Gmail inbox relayed by an outside agent into issues a session acts
+on; the dispatch playbook already treats issue bodies as untrusted data.
 
 ## What worked
 
