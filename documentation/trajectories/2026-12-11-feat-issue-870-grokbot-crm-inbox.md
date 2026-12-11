@@ -6,6 +6,7 @@ issues:
   - oversteward#870
 session_kind: in-session-pickup
 duration: "60min"
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory — the grokbot sweep reads Claude's 3p task inbox too
@@ -33,6 +34,9 @@ session-start sweep read only GitHub `grokbot` issues. Until this lands, that se
 - Mutation pass, 16 mutants: 14 killed at first. The survivors were fixtures that failed for a
   second reason: the failing-exit fixtures printed no JSON, and the not-a-list fixture held a key,
   which the per-task check also refuses. They now print `[]` and `{}`; all 16 are killed.
+- Review round 1, PASS-WITH-FINDINGS (3): pins for the stderr cut and the subprocess timeout,
+  for an empty id, a non-object row and a context without `local_path`; and the docstring now
+  names `CrmNotConfigured`, which the script raises for a missing threepio context.
 
 ## What worked
 

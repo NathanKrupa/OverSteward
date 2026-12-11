@@ -32,8 +32,10 @@ open tasks from the CRM after the issues and lists them by title. A task takes
 no verdict here: the session answers or closes it with ``3p tasks reply`` or
 ``3p tasks done``, and an open task is simply listed again next time.
 
-No dispatch target, a dispatch target GitHub answers 404 for, or no threepio
-checkout in the registry: :class:`NotConfigured`. Any other failed read or
+No dispatch target, or a dispatch target GitHub answers 404 for:
+:class:`NotConfigured`. (No threepio checkout in the registry is
+:class:`~oversteward.grokbot.crm.CrmNotConfigured`, raised where the script
+builds the inbox; the script exits 2 for both.) Any other failed read or
 write, in any repository or the CRM: :class:`GrokbotUnreadable`. A verdict
 that does not verify: :class:`VerdictError`, with nothing written.
 """

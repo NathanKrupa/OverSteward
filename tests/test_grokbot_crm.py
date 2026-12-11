@@ -101,6 +101,7 @@ def test_the_inbox_runs_threepios_cli_from_its_checkout_without_this_repos_pytho
         str(checkout / ".venv/bin/python"), "-m", "threepio.cli.main", "tasks", "inbox", "--json",
     ]
     assert kwargs["cwd"] == checkout
+    assert kwargs["timeout"] == 120.0
     assert "PYTHONPATH" not in kwargs["env"]
 
 
@@ -140,6 +141,8 @@ def test_a_title_with_a_line_break_prints_on_one_line(checkout, monkeypatch, cap
         # An empty object iterates to no tasks: only the list check can tell.
         pytest.param(FakeRun("{}"), id="not-a-list"),
         pytest.param(FakeRun('[{"title": "no id"}]'), id="task-without-id"),
+        pytest.param(FakeRun('[{"id": "", "title": "empty id"}]'), id="task-with-empty-id"),
+        pytest.param(FakeRun('[["t-1", "not an object"]]'), id="task-not-an-object"),
         pytest.param(FakeRun(raises=subprocess.TimeoutExpired("3p", 120)), id="timeout"),
         pytest.param(FakeRun(raises=FileNotFoundError("python")), id="cannot-start"),
     ],
@@ -180,3 +183,18 @@ def test_the_real_registry_names_threepio():
 
     registry = yaml.safe_load((REPO_ROOT / "registry.yaml").read_text(encoding="utf-8"))
     assert crm_checkout_from_registry(registry).name == "threepio"
+
+
+def test_a_failing_inbox_reports_only_its_first_stderr_line_cut_short(checkout):
+    stderr = "3p: " + "x" * 400 + "\nSECOND-LINE-MARKER: INVENTED-PRIVATE-DETAIL"
+    with pytest.raises(CrmUnreadable) as caught:
+        ThreepioInbox(checkout, run=FakeRun("[]", returncode=1, stderr=stderr)).open_tasks()
+    message = str(caught.value)
+    assert "SECOND-LINE-MARKER" not in message
+    assert message.startswith("3p tasks inbox exited 1: 3p: x")
+    assert len(message) == len("3p tasks inbox exited 1: ") + 160
+
+
+def test_a_threepio_context_without_a_local_path_is_not_configured():
+    with pytest.raises(CrmNotConfigured):
+        crm_checkout_from_registry({"contexts": [{"id": "threepio"}]})
