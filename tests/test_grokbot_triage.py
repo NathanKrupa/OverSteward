@@ -157,8 +157,17 @@ def issue(number: int, *, state: str = "open", labels=("grokbot",), pull: bool =
     return payload
 
 
+class NoTasks:
+    """An empty CRM inbox: these tests are about the GitHub half of the sweep."""
+
+    def open_tasks(self) -> tuple:
+        return ()
+
+
 def run(argv: list[str], gh: FakeGh, registry: dict = REGISTRY) -> int:
-    return script.main(argv, registry_loader=lambda: registry, source=GithubGrokbot(run=gh))
+    return script.main(
+        argv, registry_loader=lambda: registry, source=GithubGrokbot(run=gh), tasks=NoTasks()
+    )
 
 
 # --- the sweep: handled has one meaning ------------------------------------------
@@ -241,7 +250,8 @@ def test_a_read_short_of_githubs_count_could_not_read(capsys):
 def test_zero_open_is_a_measured_answer(capsys):
     assert run(["sweep"], FakeGh()) == 0
     assert capsys.readouterr().out == (
-        "grokbot sweep — 0 grokbot issues open across 2 repos checked, 0 awaiting a verdict\n"
+        "grokbot sweep — 0 grokbot issues open across 2 repos checked, 0 awaiting a verdict; "
+        "0 open 3p tasks for Claude\n"
         "  aigranthelper: 0 open\n"
         "  marketing-manager: 0 open\n"
     )
@@ -272,7 +282,7 @@ def test_the_query_never_requests_an_issue_body():
         return gh(args)
 
     assert script.main(["sweep"], registry_loader=lambda: REGISTRY,
-                       source=GithubGrokbot(run=recording)) == 0
+                       source=GithubGrokbot(run=recording), tasks=NoTasks()) == 0
     query = queries[0]
     issue_fields = _COMMENT_SELECTION.split(query)[0].split("nodes {", 1)[1]
     assert issue_fields.split() == ["number", "title"]
