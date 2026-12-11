@@ -6,6 +6,7 @@ issues:
   - oversteward#867
 session_kind: in-session-pickup
 duration: "40min"
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=95000
 ---
 
 # Trajectory — the estate map learns the outreach CRM and the Grokbot task channel
@@ -41,6 +42,11 @@ carries both.
   names a row this PR touches. Emptying I-24's `capabilities` gave the link-mismatch finding, and
   restoring it cleared that.
 - The old `mm.resource-outreach` shape named the sender's address; the rewrite drops it.
+- Review round 1, PASS-WITH-FINDINGS (2). I-24 claimed every field Grokbot writes prints on one
+  line; a task body prints indented over several lines, and the sweep's `grokbot` issue titles are
+  not one-lined. The row now says what the code keeps. S-16 now qualifies the recipient rule as
+  enforced for Claude only. The first over-claim was copied from threepio's own trajectory note
+  rather than checked against the code.
 
 ## What worked
 
@@ -52,6 +58,9 @@ carries both.
 - [process][minutes] The issue was scoped before the CRM got its own repo and the task channel
   existed, so its rows named the wrong repo and CLI → remedy: rescope by comment first, then build
   from the issue plus the comment.
+- [process][minutes] An invariant row was written from a trajectory note's summary of a guard, not
+  from the guard, and over-claimed it → remedy: cite an invariant's guard only after reading its code
+  path for every field the claim names.
 
 ## What was learned
 
