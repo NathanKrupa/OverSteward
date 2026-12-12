@@ -2706,6 +2706,102 @@ Every §3.14 watch-list row, in order:
   production run was made by hand on 11-24. Whether the schedule is on is
   not verified here.
 
+## §3.25 Early December 2026 — GS and AG promote off-tempo through the corporate-foundation and enrich-drain fixes, GS lands the Catholic giving tables, and OverSteward takes on Grokbot (reconciled 2026-12-12)
+
+> A dream-cycle pass, seventeen days after §3.24. Three through-lines.
+> **GS promoted to main nine times** (11-26 → 12-10), most of them
+> off-tempo, then shipped two hotfixes on 12-12. AG promoted six times and
+> shipped one hotfix. Each promote is named here by its title only; its
+> contents are not itemised. **GS's six-part Catholic giving chain closed**,
+> and AG's three-part hub build is open behind it. **OverSteward registered
+> marketing-manager as a dispatch target and took on Grokbot**, the outside
+> marketing agent. Grokbot got a ninth session-start sweep that also reads
+> its CRM task inbox. The estate map gained the CRM capability, its seam and
+> invariant I-24.
+
+### Shipped (2026-11-25 → 12-12)
+
+- **OverSteward.**
+  - Grokbot: the estate map records the outreach agent and its issue seam
+    (#862). The ninth session-start sweep lists open `grokbot` issues and
+    their recorded verdicts (#863), and it reads Claude's 3p task inbox too
+    (#871). The map gained the outreach CRM, the Grokbot task channel and
+    I-24 (#872).
+  - Registry: marketing-manager is a dispatch target, with its context,
+    dev card, doctrine lists and estate-map rows (#842). Its merge-method
+    exception was dropped once the repo's settings matched (#850).
+  - CI red: a watched workflow whose run never started (the 11-27 billing
+    refusal) reads as could-not-look, not as a clean line (#844).
+    `guard_promote_ci_red` checks `gh pr merge` of a promote, not only
+    opening it (#840).
+  - Dispatch: the watchdog reads the dispatch worktree, not only the remote
+    branch (#845). A trajectory note is named by its branch, never by a
+    predicted PR number (#846).
+  - Doctrine and cards: lite gates run every ratchet their full gate runs,
+    and run again after each round (#854). AG tests seed migration-seeded
+    editable rows from current code (#848). `worktree_db.py` is required
+    wherever the doctor is (#852).
+  - Remote Control replaces Happy as the phone transport (#858).
+- **GS: nine promotes and two hotfixes.**
+  - #4120 and #4127 (11-26, off-tempo): the corporate-foundation fix, in
+    two parts.
+  - #4164 (11-28) and #4196 (11-29), both off-tempo: enrich-drain fixes.
+  - #4223 (12-01).
+  - #4230 (12-02) and #4236 (12-03): Wyoming local seeds and a Johnson
+    County funder.
+  - #4263 and #4275 (12-05): the exit from PyMuPDF, Wyoming boards and
+    captures, then recency pass-through, Wyoming slugs, Michigan and
+    Massachusetts seeds, and mark-stale.
+  - #4339 (12-08, the Tuesday promote): the parent-site rule, garbled
+    schemes, and the grants cover index.
+  - #4369 (12-10, out of cadence): the Catholic giving tables and views,
+    and the website-find cohorts.
+  - Hotfixes #4388 and #4391 (12-12): the sitemap-queue drain refuses
+    pages that are cleared, off-host or retired. Website clears now retire
+    queued pages, and a cleanup repairs the links the drain had made to
+    cleared websites (GS#4384).
+- **GS: the Catholic giving chain** (GS#4357–#4362) is closed. It covers
+  the tables, the `ag_research` views, the Catholic-recipient rule and focus
+  thresholds, the measurement, fingerprints and census, and a weekly
+  Dagster asset. This follows Nathan's 12-10 ruling on Catholic-focused
+  funder hubs.
+- **AG: six promotes and one hotfix.** #3101 (11-25, page speed) and #3110
+  (11-26, the corporate-foundation label) were off-tempo. Then came #3132
+  (11-28), #3156 (12-01), #3172 (12-02, gaps in the government-ladder
+  topics), #3273 (12-08) and #3302 (12-10, out of cadence). Hotfix #3117
+  (11-27) stops onboarding step 2 from re-reading the website over saved
+  answers.
+
+### Corrections to earlier sections
+
+- §3.24 listed the Request Indexing experiment (AG#2952) as started, not
+  landed, with its day-7 reading unposted. The issue is closed.
+- §3.24 listed `OS#817` and `OS#825` among the guard residue. Both are
+  closed; #792, #815 and #819 remain open.
+
+### Started, not landed
+
+| Item | Where | State |
+|---|---|---|
+| Catholic funder hubs, AG side | AG#3293–#3295, OS#869 | open: models and ranking service, the hub pages, sitemap and indexation; the estate-map claim |
+| 990-PF read-back speed | GS#4254 | open; a faster reader was measured, but its text differs from the current stack's, and no ruling has been made |
+| Funding-profile scope over ~200k ids | GS#4085 | open; still one transaction across every chunk |
+| Correction pass, second half | OS#691 | open; the `corrected` and `superseded` verdicts are not built yet |
+| Dream timer cannot launch the reviewer | OS#866 | open; `claude` and `jq` are not on the timer's PATH |
+| Review wait keyed on a shared done-file | OS#864, #868 | open |
+| Shared-scratchpad collisions between dispatch lanes | OS#737, #760 | open; recurred on 12-10 and 12-11 |
+| Standing Orders line cap | OS#730 | open; the 12-12 dream run again hit the byte budget, by 109 bytes |
+| Resilience epic | OS#750 | open |
+
+### Intent not yet filed (flagged by the dream cycle)
+
+- **A "retry after" mark for GS's website find-pull.** When a row's stored
+  website fails to load during find-apply, no verdict is recorded, so the
+  next find-pull serves the row again. In one batch, 23 of 100 rows had
+  already been searched. The session proposed having the tool record a
+  retry-after mark. GS#3549 covers the same shape for the verify pull, not
+  for find-pull. No issue is filed.
+
 ## §4 In flight
 
 Active or partially-shipped items as of 2026-05-07.
@@ -2811,4 +2907,4 @@ Captured in `IDEA_STORE.md` from gstack research and conversational drift. None 
 - If §2-§3 grow past readable length, extract to a `documentation/changelog.md` and keep this doc thin.
 - This doc is the single answer to "what are we trying to do, what's done, what's next?" If it can't answer that in under 60 seconds of reading, it's grown past its purpose — restructure rather than expand.
 
-*Last updated: 2026-11-25 (dream-cycle reconciliation — §3.24 added: GS's six promotes #3906–#4099 with the government ladder, the DC seed, the rebuilt BMF sync and funding-profile v7, AG's 11-19 promotes #3017 and #3021 and the 11-24 promote #3086 with county hubs, agency pages and billing hardening, and OverSteward's guard-lexer, sow, board-pagination and worktree-doctor fixes). Previously 2026-11-17 (dream-cycle reconciliation — §3.23 added: AG's crawl monitor, `/foundations/` and `/grants-for/` hubs and the Request Indexing experiment, the Monday 11-16 promotes GS #3887 and AG #2973, and the dream cycle's run lock, store health and correction pass). Previously 2026-11-10 (Tuesday promotion reconciliation — §3.22 added: the ci-red line (OS#657), GS promotes #3554–#3672 with the funding-authority views, AG promotes #2732 and #2825 with Consultant Builder shipped dark). Previously 2026-11-05 (early-November reconciliation — §3.21 added: AG's crawl-recovery promote #2656, GS's website consolidation and judge-only re-verify through promotes #3427, #3495 and #3520, the estate map replacing architecture.md, and Nathan's 11-04 express-word rule for GS promotes). Previously 2026-10-29 (late-October reconciliation — §3.20 added: AG's promotes #2535 and #2566 for the Pro trial, passes and consultants, GS's held-funder crawl and website-accuracy epic GS#3407, and OverSteward's GS promote-cadence guard). Previously 2026-10-22 (late-October reconciliation — §3.18 added: AG's signup-surge build and promote #2477, GS's claim-queue enrich drain and segment drains, the IRS keep-current fixes, and OverSteward's backup sweep going live; §3.19 added: the Railway breach, GS's funding-authority map, and the Estate Brief and intake split).*
+*Last updated: 2026-12-12 (dream-cycle reconciliation — §3.25 added: GS's nine promotes #4120–#4369 and hotfixes #4388/#4391, the closed Catholic giving chain GS#4357–#4362, AG's six promotes #3101–#3302, and OverSteward's marketing-manager registration, Grokbot sweep and CRM estate-map rows). Previously 2026-11-25 (dream-cycle reconciliation — §3.24 added: GS's six promotes #3906–#4099 with the government ladder, the DC seed, the rebuilt BMF sync and funding-profile v7, AG's 11-19 promotes #3017 and #3021 and the 11-24 promote #3086 with county hubs, agency pages and billing hardening, and OverSteward's guard-lexer, sow, board-pagination and worktree-doctor fixes). Previously 2026-11-17 (dream-cycle reconciliation — §3.23 added: AG's crawl monitor, `/foundations/` and `/grants-for/` hubs and the Request Indexing experiment, the Monday 11-16 promotes GS #3887 and AG #2973, and the dream cycle's run lock, store health and correction pass). Previously 2026-11-10 (Tuesday promotion reconciliation — §3.22 added: the ci-red line (OS#657), GS promotes #3554–#3672 with the funding-authority views, AG promotes #2732 and #2825 with Consultant Builder shipped dark). Previously 2026-11-05 (early-November reconciliation — §3.21 added: AG's crawl-recovery promote #2656, GS's website consolidation and judge-only re-verify through promotes #3427, #3495 and #3520, the estate map replacing architecture.md, and Nathan's 11-04 express-word rule for GS promotes). Previously 2026-10-29 (late-October reconciliation — §3.20 added: AG's promotes #2535 and #2566 for the Pro trial, passes and consultants, GS's held-funder crawl and website-accuracy epic GS#3407, and OverSteward's GS promote-cadence guard). Previously 2026-10-22 (late-October reconciliation — §3.18 added: AG's signup-surge build and promote #2477, GS's claim-queue enrich drain and segment drains, the IRS keep-current fixes, and OverSteward's backup sweep going live; §3.19 added: the Railway breach, GS's funding-authority map, and the Estate Brief and intake split).*
