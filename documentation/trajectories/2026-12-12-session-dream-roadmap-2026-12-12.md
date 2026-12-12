@@ -5,6 +5,7 @@ branch: session/dream-roadmap-2026-12-12
 issues: []
 session_kind: dream-cycle
 duration: 40min
+reviewer: PASS-WITH-FINDINGS findings=1 tokens=unknown
 ---
 
 # Trajectory — roadmap reconciliation §3.25 (dream cycle, 2026-12-12)
@@ -33,6 +34,7 @@ GS#3549, which covers the same shape for the verify pull.
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [tooling][minutes] The packet covers only OverSteward, so the GS and AG half of the section needed separate `gh` reads → remedy: none; the reads are cheap, and promote titles carry enough to name each one.
+- [process][minutes] The section's promote totals (nine GS, six AG) were written before the list was finished and never recounted; the list held eleven and seven, and the reviewer caught it → remedy: count a list's entries after it is final, never state a total first.
 
 ## What was learned
 
