@@ -5,6 +5,7 @@ branch: fix/railway-cron-readback-retry
 issues: []
 session_kind: in-session-pickup
 duration: "1 session"
+reviewer: PASS-WITH-FINDINGS findings=1 tokens=unknown
 ---
 
 # Trajectory — let the cron read-back settle before calling a mismatch
@@ -22,8 +23,9 @@ plan's.
 The read-back now re-reads up to six times, five seconds apart, before refusing; a read-back
 that never matches is still refused, with the last mismatch's message. The pause goes through an
 injected `sleep`, so the tests run instantly and count the pauses. The test fake gained
-`stale_reads`, which returns the pre-commit config for the first reads after a commit, the shape
-Railway showed.
+`stale_reads`, which returns the committed service without its source for the first reads after a
+commit, the shape Railway showed. Review found the first version of the fixture dropped the whole
+service instead, so a retry limited to an absent service would have passed it.
 
 ## What worked
 

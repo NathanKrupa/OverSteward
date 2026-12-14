@@ -37,10 +37,11 @@ class _Railway:
         self.config_reads: list[str] = []
         self.verify_shows = verify_shows
         self.mangle = mangle
-        # Reads after a commit that still return the config as it was before it,
-        # the way Railway's attaches a repo source a moment after the commit answers.
+        # Reads after a commit that show the committed service without its source:
+        # the shape Railway returned on 2026-12-14, when it attached the repo source
+        # a few seconds after the commit answered.
         self.stale_reads = stale_reads
-        self.stale_config = None
+        self.committed_ids: list[str] = []
         self.sleeps: list[float] = []
 
     def calls(self) -> RailwayCalls:
@@ -54,9 +55,12 @@ class _Railway:
 
     def _read_config(self, environment_id):
         self.config_reads.append(environment_id)
-        if self.stale_config is not None and self.stale_reads > 0:
+        if self.committed_ids and self.stale_reads > 0:
             self.stale_reads -= 1
-            return self.stale_config
+            stale = copy.deepcopy(self.configs[environment_id])
+            for service_id in self.committed_ids:
+                stale["services"].get(service_id, {}).pop("source", None)
+            return stale
         return self.configs[environment_id]
 
     def _create(self, project, name):
@@ -65,7 +69,7 @@ class _Railway:
 
     def _apply(self, environment_id, patch, *, message):
         self.commits.append((environment_id, copy.deepcopy(patch), message))
-        self.stale_config = copy.deepcopy(self.configs[environment_id])
+        self.committed_ids.extend(patch["services"])
         if self.verify_shows:
             # What Railway stores is what the read-back reports; ``mangle``
             # edits the stored copy so the committed patch and the read-back
