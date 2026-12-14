@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# ABOUTME: OUTER entrypoint — provision a Railway cron service cloned from a sibling service, plus its own variables.
+# ABOUTME: OUTER entrypoint — provision a Railway cron service, cloned from a sibling or built from a repo, plus vars.
 # ABOUTME: Thin: parse flags into a CronSpec, call the provisioning service, print the redacted plan, map exit codes.
 
 """Provision a Railway cron service the way the existing ones are shaped.
@@ -10,6 +10,12 @@ is the same repo and branch, the same shared-variable references,
 that shape from a sibling that already runs and lays the new cron's own
 command, schedule and variables over it — so a cron is never hand-built in
 the dashboard with a variable forgotten.
+
+A cron with no sibling of its shape (the first job in a project whose other
+services are images, say) is built from ``--repo OWNER/NAME --branch B``
+instead: its build comes from the repo's own config file and it carries only
+the variables given, so no other service's secrets are cloned into it.
+Exactly one of ``--like`` and ``--repo`` is required.
 
 A dry run is the default and touches nothing. ``--apply`` creates the service,
 commits the config, then re-reads it and refuses to report success unless the
@@ -28,6 +34,10 @@ Usage:
         --var GSC_SITE_URL=sc-domain:aigranthelper.com \\
         --var-file GSC_CREDENTIALS_JSON=~/.config/exchequer/ga4-the-almoner.json \\
         --seal GSC_CREDENTIALS_JSON [--apply]
+    scripts/railway_cron.py --project <id> --environment production \\
+        --name send-cap --repo OWNER/NAME --branch main \\
+        --start-command '3p send-cap run' --schedule '7 * * * *' \\
+        --var-file KEY=~/.config/.../key --seal KEY [--apply]
 
 Exit codes: 0 planned or applied; 1 Railway could not be read or the read-back
 disagreed; 2 the spec cannot be planned (name clash, missing sibling, bad flag).
@@ -71,6 +81,8 @@ def spec_from_args(args: argparse.Namespace) -> CronSpec:
     return CronSpec(
         name=args.name,
         like=args.like,
+        repo=args.repo,
+        branch=args.branch,
         start_command=args.start_command,
         schedule=args.schedule,
         variables=variables,
@@ -83,7 +95,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--project", required=True, help="Railway project id")
     parser.add_argument("--environment", required=True, help="environment name, e.g. production")
     parser.add_argument("--name", required=True, help="the new cron service's name")
-    parser.add_argument("--like", required=True, help="an existing cron service to clone config from")
+    parser.add_argument("--like", help="an existing cron service to clone config from")
+    parser.add_argument("--repo", help="OWNER/NAME to build from instead of cloning (needs --branch)")
+    parser.add_argument("--branch", help="the branch --repo builds from")
     parser.add_argument("--start-command", required=True)
     parser.add_argument("--schedule", required=True, help="crontab expression, UTC")
     parser.add_argument("--var", action="append", default=[], metavar="NAME=value")

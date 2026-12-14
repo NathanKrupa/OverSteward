@@ -30,6 +30,12 @@ _BASE = [
 
 
 class TestSpecFromArgs:
+    def test_reads_repo_and_branch_in_place_of_like(self):
+        module = _module()
+        argv = [a for a in _BASE if a not in ("--like", "submit_seo_urls")]
+        spec = module.spec_from_args(module._parse_args([*argv, "--repo", "o/r", "--branch", "main"]))
+        assert (spec.like, spec.repo, spec.branch) == (None, "o/r", "main")
+
     def test_reads_var_and_var_file_and_seal(self, tmp_path):
         module = _module()
         key = tmp_path / "sa.json"

@@ -187,3 +187,65 @@ class TestRenderPreview:
         text = render_preview(patch, "new-1", _spec())
         assert "0 4 * * 1" in text
         assert "python manage.py monitor_indexation" in text
+
+
+def _repo_spec(**overrides) -> CronSpec:
+    base = dict(
+        name="send-cap",
+        like=None,
+        repo="NathanKrupa/threepio",
+        branch="main",
+        start_command="3p send-cap run",
+        schedule="7 * * * *",
+        variables={"THREEPIO_TWENTY_API_KEY": "key-value"},
+        sealed=frozenset({"THREEPIO_TWENTY_API_KEY"}),
+    )
+    base.update(overrides)
+    return CronSpec(**base)
+
+
+class TestBuildPatchFromRepo:
+    """A cron with no sibling of its shape: built from its own repo, carrying only its own variables."""
+
+    def test_the_source_is_the_repo_and_branch_and_nothing_is_cloned(self):
+        svc = build_patch(_CONFIG, _SERVICES, _repo_spec(), new_service_id="new-1")["services"]["new-1"]
+        assert svc["source"] == {"repo": "NathanKrupa/threepio", "branch": "main"}
+        assert "build" not in svc  # the repo's own railway.toml says how to build it
+        assert svc["variables"] == {"THREEPIO_TWENTY_API_KEY": {"value": "key-value", "isSealed": True}}
+        assert svc["deploy"] == {
+            "startCommand": "3p send-cap run",
+            "cronSchedule": "7 * * * *",
+            "restartPolicyType": "NEVER",
+        }
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [{"repo": None}, {"like": "submit_seo_urls"}],
+        ids=["neither", "both"],
+    )
+    def test_exactly_one_of_like_and_repo_is_required(self, overrides):
+        with pytest.raises(PlanError, match="exactly one of --like or --repo"):
+            build_patch(_CONFIG, _SERVICES, _repo_spec(**overrides), new_service_id="new-1")
+
+    def test_a_repo_without_a_branch_is_an_error(self):
+        with pytest.raises(PlanError, match="--branch"):
+            build_patch(_CONFIG, _SERVICES, _repo_spec(branch=None), new_service_id="new-1")
+
+    def test_a_branch_with_like_is_an_error_not_ignored(self):
+        with pytest.raises(PlanError, match="--branch"):
+            build_patch(_CONFIG, _SERVICES, _spec(branch="staging"), new_service_id="new-1")
+
+    @pytest.mark.parametrize("repo", ["threepio", "NathanKrupa/", "/threepio", "a/b/c"])
+    def test_a_repo_not_owner_slash_name_is_an_error(self, repo):
+        with pytest.raises(PlanError, match="OWNER/NAME"):
+            build_patch(_CONFIG, _SERVICES, _repo_spec(repo=repo), new_service_id="new-1")
+
+    def test_a_name_already_configured_is_still_a_clash(self):
+        with pytest.raises(PlanError, match="already exists"):
+            build_patch(_CONFIG, _SERVICES, _repo_spec(name="aigranthelper"), new_service_id="new-1")
+
+    def test_the_preview_names_the_repo_and_no_sibling(self):
+        spec = _repo_spec()
+        text = render_preview(build_patch(_CONFIG, _SERVICES, spec, new_service_id="new-1"), "new-1", spec)
+        assert "service send-cap (built from NathanKrupa/threepio@main)" in text
+        assert "cloned" not in text and "key-value" not in text

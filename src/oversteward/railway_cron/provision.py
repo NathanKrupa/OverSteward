@@ -60,7 +60,7 @@ def provision(
     adopted = adoptable_service_id(config, services, spec.name)
     service_id = adopted or calls.create_service(project_id, spec.name)
     patch = {"services": {service_id: planned["services"][_PLANNED_ID]}}
-    calls.apply_patch(environment_id, patch, message=f"provision cron {spec.name} (cloned from {spec.like})")
+    calls.apply_patch(environment_id, patch, message=f"provision cron {spec.name} ({spec.origin})")
     _verify(calls.read_config(environment_id), service_id, patch)
     how = "adopted empty service" if adopted else "service"
     return f"{preview}\n\napplied: {how} {spec.name} = {service_id} in {environment}"

@@ -86,7 +86,7 @@
 - `os.dispatch` · live · Issue intake and in-session pickup: the dispatch playbook, the architect card, the tribe-first queue, /project-status and the abandoned-work sweep.
 - `os.estate-reports` · live · Nathan's views of the estate: the nightly Estate Brief vault note and the Estate Board.
 - `os.page-judging` · live · Seeing estate pages as a visitor and a rater would: the signed probe through Cloudflare, the Gemini quality-rater pass, and the design bench.
-- `os.railway-cron` · live · Provisions a Railway cron service cloned from a sibling service's config, plus its own variables.
+- `os.railway-cron` · live · Provisions a Railway cron service, cloned from a sibling service's config or built from a repo, plus its own variables.
 - `os.janitor` · live · Reclaims disk that sessions leave behind once nothing is using it.
 - `os.estate-map` · building · This map: what the estate builds, where each capability lives, and its current and target shape; checked by the seventh session-start sweep.
 

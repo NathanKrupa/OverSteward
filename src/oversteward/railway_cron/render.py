@@ -32,7 +32,7 @@ def render_preview(patch: dict[str, Any], service_id: str, spec: CronSpec) -> st
     source = service.get("source", {})
     deploy = service.get("deploy", {})
     lines = [
-        f"service {spec.name} (cloned from {spec.like})",
+        f"service {spec.name} ({spec.origin})",
         f"  source   {source.get('repo', '?')}@{source.get('branch', '?')}",
         f"  schedule {deploy.get('cronSchedule')}",
         f"  command  {deploy.get('startCommand')}",

@@ -189,3 +189,20 @@ class TestAdoption:
         text = provision(_SPEC, project_id="p1", environment="production", apply=True, calls=railway.calls())
         assert railway.created == [("p1", "monitor_indexation")]  # created once, not twice
         assert "adopted empty service monitor_indexation = new-1" in text
+
+
+def test_a_repo_cron_is_created_committed_and_verified_with_its_origin_in_the_message():
+    railway = _Railway()
+    spec = CronSpec(
+        name="send-cap",
+        repo="NathanKrupa/threepio",
+        branch="main",
+        start_command="3p send-cap run",
+        schedule="7 * * * *",
+        variables={"K": "v"},
+    )
+    report = provision(spec, project_id="p1", environment="production", apply=True, calls=railway.calls())
+    ((_, patch, message),) = railway.commits
+    assert patch["services"]["new-1"]["source"] == {"repo": "NathanKrupa/threepio", "branch": "main"}
+    assert message == "provision cron send-cap (built from NathanKrupa/threepio@main)"
+    assert "applied: service send-cap = new-1 in production" in report

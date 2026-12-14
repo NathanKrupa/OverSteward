@@ -2416,7 +2416,7 @@ capabilities:
   target_shape: hold
 - id: os.railway-cron
   kind: code
-  purpose: Provisions a Railway cron service cloned from a sibling service's config, plus its own variables.
+  purpose: Provisions a Railway cron service, cloned from a sibling service's config or built from a repo, plus its own variables.
   status: live
   claims:
     oversteward: [src/oversteward/railway_cron/, scripts/railway_cron.py]
