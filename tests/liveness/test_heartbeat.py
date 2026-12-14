@@ -183,3 +183,52 @@ def test_a_healthy_heartbeat_still_prints_its_age_beside_other_findings():
 def test_a_line_that_only_mentions_the_prefix_is_not_the_row():
     echo = "Starting: 3p send-cap run ts=2026-12-14T16:10:15-05:00 verdict=ok"
     assert problems([echo]).problem == "NO ROW"
+
+
+def test_a_row_stamped_in_the_future_is_a_bad_row_not_healthy():
+    beat = problems([row(ts="2026-12-14T16:45:00-05:00")])  # 15 min after NOW
+    assert beat.problem == "BAD ROW"
+    assert "in the future" in beat.detail
+
+
+def test_a_row_a_moment_ahead_of_this_clock_is_still_healthy():
+    beat = problems([row(ts="2026-12-14T16:31:00-05:00")])  # 1 min after NOW: clock skew
+    assert beat.problem is None
+
+
+def test_a_row_without_a_verdict_is_a_bad_row():
+    beat = problems(["send-cap run ts=2026-12-14T16:10:15-05:00 rev=5700bcb messages=2"])
+    assert beat.problem == "BAD ROW"
+    assert "verdict=" in beat.detail
+
+
+@pytest.mark.parametrize(
+    ("states", "messages", "problem"),
+    [
+        ((), [row()], "MISSING"),
+        ((CRON,), ["Starting Container"], "NO ROW"),
+        ((CRON,), [row(ts="yesterday")], "BAD ROW"),
+        ((CRON,), [row(verdict="unconfigured")], "VERDICT"),
+    ],
+)
+def test_every_heartbeat_problem_reaches_the_findings_headline(states, messages, problem):
+    report = sweep([PROJECT], reader=lambda *_a: states, log_reader=reader_of(messages), now=NOW)
+    assert [b.problem for b in report.heartbeat_findings] == [problem]
+    text = render(report)
+    assert f"threepio/send-cap  {problem}" in text
+    assert "accounted for" not in text
+    assert "finding(s)" in text
+
+
+def test_a_heartbeat_read_asks_railway_for_sixty_lines():
+    from oversteward.liveness.client import read_messages
+
+    seen = []
+
+    def runner(cmd):
+        seen.append(list(cmd))
+        return ""
+
+    read_messages("pid-3", "production", CRON, runner=runner)
+    (cmd,) = seen
+    assert cmd[cmd.index("--lines") + 1] == "60"

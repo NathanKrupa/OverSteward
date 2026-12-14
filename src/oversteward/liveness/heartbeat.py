@@ -53,6 +53,10 @@ class HeartbeatState:
     detail: str
 
 
+#: How far ahead of this clock a row may be stamped and still be read: clock skew, not a wrong zone.
+_CLOCK_SKEW = timedelta(minutes=5)
+
+
 def check_heartbeats(
     projects: Sequence[ProjectRef],
     states: Sequence[ServiceState],
@@ -85,8 +89,12 @@ def _judge(project: ProjectRef, beat: Heartbeat, messages: list[str], now: datet
         stamped = None
     if stamped is None or stamped.tzinfo is None:
         return _state(project, beat, BAD_ROW, "the newest row carries no readable zoned ts=")
+    if stamped - now > _CLOCK_SKEW:
+        return _state(project, beat, BAD_ROW, f"the newest row is stamped in the future ({stamped.isoformat()})")
+    verdict = fields.get("verdict")
+    if not verdict:
+        return _state(project, beat, BAD_ROW, "the newest row carries no verdict=")
     minutes = round((now - stamped).total_seconds() / 60)
-    verdict = fields.get("verdict", "?")
     detail = f"row {minutes} min old, verdict={verdict}"
     if now - stamped > timedelta(hours=beat.max_age_hours):
         return _state(project, beat, STALE, f"{detail}; max {beat.max_age_hours:g} h")

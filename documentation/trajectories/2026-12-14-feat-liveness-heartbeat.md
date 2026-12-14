@@ -32,6 +32,8 @@ verdict) before the sweep was trusted green.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
+- [design][minutes] The sweep had a second reader, the nightly Estate Brief, which took only service findings: a stopped heartbeat was measured and dropped from Nathan's read-aloud view. The review found it; the brief now names every heartbeat finding → remedy: grep every caller of a report before adding a field to it.
+- [functional][minutes] A row stamped in the future, or carrying no `verdict=`, read as a healthy heartbeat (the review again). Both are now `BAD ROW`, with five minutes allowed for clock skew → remedy: none beyond the pins.
 - [tooling][trivial] Two apostrophes in a single-quoted estate-map string broke the YAML parse → remedy: none; the render refused loudly.
 
 ## What was learned

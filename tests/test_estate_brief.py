@@ -941,3 +941,19 @@ def test_the_service_runs_the_sweep_first_with_apply_and_shares_the_ledger():
     ], "Nathan approved --apply on 2026-10-22, conditioned on the Dependabot exemption (OS#621)"
     ledger_env = [v for v in service["Environment"] if v.startswith("SHELVE_LEDGER_PATH=")]
     assert ledger_env == ["SHELVE_LEDGER_PATH=/home/natha/.local/state/oversteward/shelve-ledger.jsonl"]
+
+
+def test_liveness_urgent_names_a_heartbeat_that_stopped_beating():
+    from oversteward.liveness.heartbeat import HeartbeatState
+
+    report = LivenessReport(
+        states=(ServiceState("threepio", "send-cap", "SUCCESS", stopped=True),),
+        heartbeats=(
+            HeartbeatState("threepio", "send-cap", "STALE", "row 300 min old, verdict=ok; max 3 h"),
+            HeartbeatState("threepio", "other", None, "row 5 min old, verdict=ok"),
+        ),
+    )
+
+    lines = liveness_urgent([], sweeper=lambda _p: report)
+
+    assert lines == ("Railway: threepio / send-cap heartbeat STALE (row 300 min old, verdict=ok; max 3 h)",)
