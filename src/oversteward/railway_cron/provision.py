@@ -4,10 +4,10 @@
 """Provision a cron service, or show what provisioning would do.
 
 The sequence is: read the project's services and environments, read the
-target environment's config, build the patch against a sibling, print the
+target environment's config, build the patch from a sibling or a repo, print the
 redacted preview, and — only with ``apply`` — create the service, commit the
 patch, then **re-read the config and check the service carries the schedule
-and every variable name**. A commit that answered is not the proof; the
+and every variable name, from the source that was committed**. A commit that answered is not the proof; the
 read-back is.
 """
 
@@ -60,7 +60,7 @@ def provision(
     adopted = adoptable_service_id(config, services, spec.name)
     service_id = adopted or calls.create_service(project_id, spec.name)
     patch = {"services": {service_id: planned["services"][_PLANNED_ID]}}
-    calls.apply_patch(environment_id, patch, message=f"provision cron {spec.name} (cloned from {spec.like})")
+    calls.apply_patch(environment_id, patch, message=f"provision cron {spec.name} ({spec.origin})")
     _verify(calls.read_config(environment_id), service_id, patch)
     how = "adopted empty service" if adopted else "service"
     return f"{preview}\n\napplied: {how} {spec.name} = {service_id} in {environment}"
@@ -76,6 +76,10 @@ def _environment_id(environments: list[dict[str, Any]], name: str) -> str:
 #: The deploy keys the read-back must show exactly as committed — the two the
 #: spec sets and the one the plan forces.
 _VERIFIED_DEPLOY_KEYS = ("startCommand", "cronSchedule", "restartPolicyType")
+
+#: Where the cron's code comes from — for a repo cron, the one input no read
+#: before the commit can check (Railway's token cannot see its GitHub app).
+_VERIFIED_SOURCE_KEYS = ("repo", "branch")
 
 
 def _verify(config: dict[str, Any], service_id: str, patch: dict[str, Any]) -> None:
@@ -94,6 +98,11 @@ def _verify(config: dict[str, Any], service_id: str, patch: dict[str, Any]) -> N
         got = service.get("deploy", {}).get(key)
         if got != committed["deploy"].get(key):
             raise VerifyError(f"re-read deploy.{key} is {got!r}, expected {committed['deploy'].get(key)!r}")
+    got_source = service.get("source") or {}
+    for key in _VERIFIED_SOURCE_KEYS:
+        if got_source.get(key) != committed["source"].get(key):
+            expected = committed["source"].get(key)
+            raise VerifyError(f"re-read source.{key} is {got_source.get(key)!r}, expected {expected!r}")
     missing = sorted(committed["variables"].keys() - service.get("variables", {}).keys())
     if missing:
         raise VerifyError(f"re-read config lacks variables: {', '.join(missing)}")

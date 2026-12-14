@@ -36,7 +36,7 @@ Each current shape is its first sentence; the full measurement is in the map.
   - brief/ (3 modules, 588 lines) and board/ (7, 1,141), each with its own GitHub client; the brief reads through the board's gh runner. → hold
 - `os.page-judging` · live · Seeing estate pages as a visitor and a rater would: the signed probe through Cloudflare, the Gemini quality-rater pass, and the design bench.
   - judge/ (9 modules, 1,699 lines), probe/ (5, 406) and bench/ (6, 514). → hold
-- `os.railway-cron` · live · Provisions a Railway cron service cloned from a sibling service's config, plus its own variables.
+- `os.railway-cron` · live · Provisions a Railway cron service, cloned from a sibling service's config or built from a repo, plus its own variables.
   - 5 modules, 421 lines. → hold
 - `os.janitor` · live · Reclaims disk that sessions leave behind once nothing is using it.
   - 2 modules, 578 lines; prunes dead sessions' ~/.claude/tmp directories. → hold

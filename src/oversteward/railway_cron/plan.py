@@ -1,4 +1,4 @@
-# ABOUTME: MIDDLE layer — builds the environment-config patch for a new cron service from a sibling's config.
+# ABOUTME: MIDDLE layer — builds the environment-config patch for a new cron service, from a sibling or a repo.
 # ABOUTME: Pure: takes the config Railway reported and a CronSpec, returns the patch; never talks to Railway.
 
 """Decide what a new cron service looks like.
@@ -9,6 +9,9 @@ a start command and a schedule. Hand-building that in the dashboard is where
 the drift comes from (a cron without ``SENTRY_DSN``, a cron pointed at the
 wrong branch), so the patch is derived from a sibling that already runs and
 only the parts that make this cron *this* cron are supplied.
+
+A cron with no such sibling is built from a repo and branch instead, and
+carries only the variables its spec names.
 
 The patch touches exactly one service. It never edits the sibling, never
 edits shared variables, and never carries a key it was not asked for.
@@ -30,14 +33,24 @@ class PlanError(ValueError):
 
 @dataclass(frozen=True)
 class CronSpec:
-    """What makes the new cron service distinct from the sibling it is cloned from."""
+    """What makes the new cron service distinct: its command, schedule, variables and origin."""
 
     name: str
-    like: str
     start_command: str
     schedule: str
     variables: dict[str, str] = field(default_factory=dict)
     sealed: frozenset[str] = field(default_factory=frozenset)
+    #: Exactly one origin: a sibling service to clone, or a repo and branch to build from.
+    like: str | None = None
+    repo: str | None = None
+    branch: str | None = None
+
+    @property
+    def origin(self) -> str:
+        """How the operator and the commit message name where this cron comes from."""
+        if self.repo is not None:
+            return f"built from {self.repo}@{self.branch}"
+        return f"cloned from {self.like}"
 
 
 def service_id_for(services: list[dict[str, Any]], name: str) -> str:
@@ -89,6 +102,53 @@ def build_patch(
     over them.
     """
     adoptable_service_id(config, services, spec.name)
+    base = _repo_base(spec) if spec.repo is not None else _sibling_base(config, services, spec)
+    missing = sorted(spec.sealed - spec.variables.keys())
+    if missing:
+        raise PlanError(f"sealed but not set: {', '.join(missing)}")
+
+    deploy = dict(base.get("deploy", {}))
+    deploy.update(
+        startCommand=spec.start_command,
+        cronSchedule=spec.schedule,
+        restartPolicyType=_RESTART_NEVER,
+    )
+    variables: dict[str, dict[str, Any]] = {
+        name: dict(value) for name, value in base.get("variables", {}).items()
+    }
+    for name, value in spec.variables.items():
+        entry: dict[str, Any] = {"value": value}
+        if name in spec.sealed:
+            entry["isSealed"] = True
+        variables[name] = entry
+
+    service: dict[str, Any] = {"source": dict(base["source"])}
+    if "build" in base:
+        service["build"] = dict(base["build"])
+    service.update(deploy=deploy, variables=variables)
+    return {"services": {new_service_id: service}}
+
+
+def _repo_base(spec: CronSpec) -> dict[str, Any]:
+    """A cron with no sibling of its shape: its source is the repo and branch, its build comes
+    from the repo's own config file, and it carries no variable it was not given — nothing is
+    cloned, so no other service's secrets travel with it."""
+    if spec.like is not None:
+        raise PlanError("give exactly one of --like or --repo")
+    if not spec.branch:
+        raise PlanError("--repo needs --branch")
+    owner, slash, name = spec.repo.partition("/") if spec.repo else ("", "", "")
+    if not (owner and slash and name) or "/" in name:
+        raise PlanError(f"--repo must be OWNER/NAME, got {spec.repo!r}")
+    return {"source": {"repo": spec.repo, "branch": spec.branch}}
+
+
+def _sibling_base(config: dict[str, Any], services: list[dict[str, Any]], spec: CronSpec) -> dict[str, Any]:
+    """The sibling's source, build, deploy and variables, refused when any value is unreadable."""
+    if spec.like is None:
+        raise PlanError("give exactly one of --like or --repo")
+    if spec.branch is not None:
+        raise PlanError("--branch goes with --repo; a cloned cron takes its sibling's branch")
     sibling_id = service_id_for(services, spec.like)
     sibling = config.get("services", {}).get(sibling_id)
     if sibling is None:
@@ -103,32 +163,9 @@ def build_patch(
             f"sibling variable(s) with no readable value (sealed?): {', '.join(unreadable)} — "
             "supply each with --var-file or --var"
         )
-    missing = sorted(spec.sealed - spec.variables.keys())
-    if missing:
-        raise PlanError(f"sealed but not set: {', '.join(missing)}")
-
-    deploy = dict(sibling.get("deploy", {}))
-    deploy.update(
-        startCommand=spec.start_command,
-        cronSchedule=spec.schedule,
-        restartPolicyType=_RESTART_NEVER,
-    )
-    variables: dict[str, dict[str, Any]] = {
-        name: dict(value) for name, value in sibling.get("variables", {}).items()
-    }
-    for name, value in spec.variables.items():
-        entry: dict[str, Any] = {"value": value}
-        if name in spec.sealed:
-            entry["isSealed"] = True
-        variables[name] = entry
-
     return {
-        "services": {
-            new_service_id: {
-                "source": dict(sibling.get("source", {})),
-                "build": dict(sibling.get("build", {})),
-                "deploy": deploy,
-                "variables": variables,
-            }
-        }
+        "source": sibling.get("source", {}),
+        "build": sibling.get("build", {}),
+        "deploy": sibling.get("deploy", {}),
+        "variables": sibling.get("variables", {}),
     }
