@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 
@@ -63,6 +64,23 @@ class TestReadProject:
         states = read_project("gs", "pid", "production", runner=lambda _cmd: payload)
         assert states[0].project == "gs"
         assert states[0].health is Health.RUNNING
+
+    def test_reads_when_the_latest_deployment_was_created(self):
+        payload = json.dumps(
+            [
+                {
+                    "name": "cron",
+                    "status": "SUCCESS",
+                    "deploymentId": "dep-9",
+                    "latestDeployment": {"id": "dep-9", "createdAt": "2026-12-14T21:33:26.233Z"},
+                },
+                {"name": "web", "status": "SUCCESS", "latestDeployment": {"createdAt": "soon"}},
+                {"name": "naive", "status": "SUCCESS", "latestDeployment": {"createdAt": "2026-12-14T21:33:26"}},
+            ]
+        )
+        cron, web, naive = read_project("gs", "pid", "production", runner=lambda _cmd: payload)
+        assert cron.deployed_at == datetime(2026, 12, 14, 21, 33, 26, 233000, tzinfo=UTC)
+        assert web.deployed_at is None and naive.deployed_at is None
 
     def test_passes_both_project_and_environment(self):
         # --project without --environment makes the CLI fall back to the cwd's

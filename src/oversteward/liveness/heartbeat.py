@@ -74,13 +74,21 @@ def check_heartbeats(
                 results.append(_state(project, beat, MISSING, "no such service in the project"))
                 continue
             messages = read_messages(project.project_id, project.environment, state)
-            results.append(_judge(project, beat, messages, now))
+            results.append(_judge(project, beat, state, messages, now))
     return tuple(results)
 
 
-def _judge(project: ProjectRef, beat: Heartbeat, messages: list[str], now: datetime) -> HeartbeatState:
+def _judge(
+    project: ProjectRef, beat: Heartbeat, state: ServiceState, messages: list[str], now: datetime
+) -> HeartbeatState:
     rows = [m for m in messages if m.startswith(beat.prefix)]
     if not rows:
+        # A deploy starts a fresh log, so a cron redeployed since its last tick has no row yet:
+        # that is a finding only once the deployment is older than the row may be.
+        age = now - state.deployed_at if state.deployed_at is not None else None
+        if age is not None and -_CLOCK_SKEW <= age <= timedelta(hours=beat.max_age_hours):
+            minutes = round(age.total_seconds() / 60)
+            return _state(project, beat, None, f"deployment {minutes} min old, no run yet")
         return _state(project, beat, NO_ROW, f"no {beat.prefix.strip()!r} row in the recent log")
     fields = _fields(rows[-1][len(beat.prefix) :])
     try:

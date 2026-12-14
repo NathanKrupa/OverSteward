@@ -232,3 +232,33 @@ def test_a_heartbeat_read_asks_railway_for_sixty_lines():
     read_messages("pid-3", "production", CRON, runner=runner)
     (cmd,) = seen
     assert cmd[cmd.index("--lines") + 1] == "60"
+
+
+def _deployed(minutes_ago):
+    from datetime import timedelta
+
+    return ServiceState(
+        "threepio", "send-cap", "SUCCESS", True, deployment_id="dep-2",
+        deployed_at=NOW - timedelta(minutes=minutes_ago),
+    )
+
+
+def test_a_deployment_younger_than_the_max_age_with_no_row_is_awaiting_its_first_run():
+    beat = problems(["Starting Container"], states=(_deployed(17),))
+    assert beat.problem is None
+    assert beat.detail == "deployment 17 min old, no run yet"
+
+
+def test_a_deployment_older_than_the_max_age_with_no_row_is_a_finding():
+    beat = problems(["Starting Container"], states=(_deployed(181),))
+    assert beat.problem == "NO ROW"
+
+
+def test_a_deployment_stamped_in_the_future_gets_no_grace():
+    beat = problems([], states=(_deployed(-30),))
+    assert beat.problem == "NO ROW"
+
+
+def test_a_deployment_of_unknown_age_gets_no_grace():
+    beat = problems([], states=(CRON,))
+    assert beat.problem == "NO ROW"
