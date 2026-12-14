@@ -28,7 +28,7 @@ _SPEC = CronSpec(
 class _Railway:
     """Records every call; the config it reports back grows as patches are committed."""
 
-    def __init__(self, *, verify_shows: bool = True, mangle=None):
+    def __init__(self, *, verify_shows: bool = True, mangle=None, stale_reads: int = 0):
         self.configs = {"env-production": {"services": {"sib-1": _SIBLING}}}
         self.services = [{"id": "sib-1", "name": "submit_seo_urls"}]
         self.environments = [{"id": "env-staging", "name": "staging"}, {"id": "env-production", "name": "production"}]
@@ -37,6 +37,11 @@ class _Railway:
         self.config_reads: list[str] = []
         self.verify_shows = verify_shows
         self.mangle = mangle
+        # Reads after a commit that still return the config as it was before it,
+        # the way Railway's attaches a repo source a moment after the commit answers.
+        self.stale_reads = stale_reads
+        self.stale_config = None
+        self.sleeps: list[float] = []
 
     def calls(self) -> RailwayCalls:
         return RailwayCalls(
@@ -44,10 +49,14 @@ class _Railway:
             read_config=self._read_config,
             create_service=self._create,
             apply_patch=self._apply,
+            sleep=self.sleeps.append,
         )
 
     def _read_config(self, environment_id):
         self.config_reads.append(environment_id)
+        if self.stale_config is not None and self.stale_reads > 0:
+            self.stale_reads -= 1
+            return self.stale_config
         return self.configs[environment_id]
 
     def _create(self, project, name):
@@ -56,6 +65,7 @@ class _Railway:
 
     def _apply(self, environment_id, patch, *, message):
         self.commits.append((environment_id, copy.deepcopy(patch), message))
+        self.stale_config = copy.deepcopy(self.configs[environment_id])
         if self.verify_shows:
             # What Railway stores is what the read-back reports; ``mangle``
             # edits the stored copy so the committed patch and the read-back
@@ -228,3 +238,19 @@ def test_refuses_when_the_read_back_source_is_not_the_committed_one(mangle):
     )
     with pytest.raises(VerifyError, match="source"):
         provision(spec, project_id="p1", environment="production", apply=True, calls=railway.calls())
+
+
+def test_a_read_back_that_settles_after_a_stale_read_is_applied_after_one_pause():
+    railway = _Railway(stale_reads=1)
+    text = provision(_SPEC, project_id="p1", environment="production", apply=True, calls=railway.calls())
+    assert "applied: service monitor_indexation = new-1" in text
+    assert len(railway.sleeps) == 1 and railway.config_reads.count("env-production") == 3
+
+
+def test_a_read_back_that_never_settles_is_refused_after_every_attempt():
+    railway = _Railway(verify_shows=False)
+    with pytest.raises(VerifyError, match="absent from the re-read config"):
+        provision(_SPEC, project_id="p1", environment="production", apply=True, calls=railway.calls())
+    reads_after_commit = len(railway.config_reads) - 1
+    assert reads_after_commit == 6 and len(railway.sleeps) == 5
+    assert sum(railway.sleeps) >= 25  # long enough to outlast the source attaching

@@ -13,6 +13,7 @@ read-back is.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -37,6 +38,7 @@ class RailwayCalls:
     read_config: Callable[[str], dict[str, Any]] = client.read_environment_config
     create_service: Callable[[str, str], str] = client.create_service
     apply_patch: Callable[..., None] = client.apply_patch
+    sleep: Callable[[float], None] = time.sleep
 
 
 def provision(
@@ -61,7 +63,7 @@ def provision(
     service_id = adopted or calls.create_service(project_id, spec.name)
     patch = {"services": {service_id: planned["services"][_PLANNED_ID]}}
     calls.apply_patch(environment_id, patch, message=f"provision cron {spec.name} ({spec.origin})")
-    _verify(calls.read_config(environment_id), service_id, patch)
+    _verify_settled(calls, environment_id, service_id, patch)
     how = "adopted empty service" if adopted else "service"
     return f"{preview}\n\napplied: {how} {spec.name} = {service_id} in {environment}"
 
@@ -80,6 +82,25 @@ _VERIFIED_DEPLOY_KEYS = ("startCommand", "cronSchedule", "restartPolicyType")
 #: Where the cron's code comes from — for a repo cron, the one input no read
 #: before the commit can check (Railway's token cannot see its GitHub app).
 _VERIFIED_SOURCE_KEYS = ("repo", "branch")
+
+
+#: Railway answers the commit before it has attached a repo source, so the
+#: first read-back can show the service without it (measured 2026-12-14: the
+#: source appeared a few seconds later). Re-read for up to ~30 s before calling
+#: a mismatch; a read-back that never matches is still refused.
+_READ_BACK_ATTEMPTS = 6
+_READ_BACK_PAUSE_SECONDS = 5.0
+
+
+def _verify_settled(calls: RailwayCalls, environment_id: str, service_id: str, patch: dict[str, Any]) -> None:
+    for attempt in range(_READ_BACK_ATTEMPTS):
+        try:
+            _verify(calls.read_config(environment_id), service_id, patch)
+            return
+        except VerifyError:
+            if attempt == _READ_BACK_ATTEMPTS - 1:
+                raise
+            calls.sleep(_READ_BACK_PAUSE_SECONDS)
 
 
 def _verify(config: dict[str, Any], service_id: str, patch: dict[str, Any]) -> None:
