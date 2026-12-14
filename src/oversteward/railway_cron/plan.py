@@ -33,7 +33,7 @@ class PlanError(ValueError):
 
 @dataclass(frozen=True)
 class CronSpec:
-    """What makes the new cron service distinct from the sibling it is cloned from."""
+    """What makes the new cron service distinct: its command, schedule, variables and origin."""
 
     name: str
     start_command: str

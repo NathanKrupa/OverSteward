@@ -5,6 +5,7 @@ branch: feat/railway-cron-from-repo
 issues: []
 session_kind: in-session-pickup
 duration: "1 session"
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=95897
 ---
 
 # Trajectory — provision a Railway cron built from its own repo
@@ -24,7 +25,9 @@ cron's source is the repo and branch, its build comes from the repo's own config
 variables are only the ones given. The restart policy is still forced to `NEVER`, a configured
 service of the same name is still a clash, and a `--branch` given with `--like` is refused rather
 than ignored. The preview and the commit message name the origin. Railway's API token cannot ask
-whether its GitHub app sees a private repo, so that is learned from the first build.
+whether its GitHub app sees a private repo, so that is learned from the first build. Review found
+the read-back checked the deploy keys and variable names but never the source, the one input no
+earlier read can confirm; it now refuses a re-read whose repo or branch differs from the commit.
 
 ## What worked
 
