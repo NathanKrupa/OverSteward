@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Sequence
+from datetime import datetime
 
 from oversteward.liveness.models import ServiceState
 
@@ -98,9 +99,21 @@ def read_project(
             status=str(service.get("status") or ""),
             stopped=bool(service.get("deploymentStopped")),
             deployment_id=str(service.get("deploymentId") or ""),
+            deployed_at=_created_at(service.get("latestDeployment")),
         )
         for service in payload
     )
+
+
+def _created_at(deployment: object) -> datetime | None:
+    """The deployment's zoned creation time, or None when Railway gave none it could read."""
+    if not isinstance(deployment, dict):
+        return None
+    try:
+        stamped = datetime.fromisoformat(str(deployment.get("createdAt") or ""))
+    except ValueError:
+        return None
+    return stamped if stamped.tzinfo is not None else None
 
 
 #: Log lines fetched to find the final one: enough to step over trailing blank lines.

@@ -12,6 +12,7 @@ down. :class:`Health` is that judgement, made once, here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -56,6 +57,8 @@ class ServiceState:
     stopped: bool
     #: The latest deployment's id, whose logs hold the crash; empty when Railway named none.
     deployment_id: str = ""
+    #: When the latest deployment was created; None when Railway gave no readable time.
+    deployed_at: datetime | None = None
 
     @property
     def health(self) -> Health:

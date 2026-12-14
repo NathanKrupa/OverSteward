@@ -1,5 +1,5 @@
 # ABOUTME: Tests for liveness heartbeats — a cron that must print a fresh row each run, read from its logs.
-# ABOUTME: A missing service, an absent row, a stale row and a blind verdict are each findings, never fine.
+# ABOUTME: Missing service, stale row, blind verdict: findings; no row only past a deploy's grace window.
 
 from __future__ import annotations
 
@@ -232,3 +232,64 @@ def test_a_heartbeat_read_asks_railway_for_sixty_lines():
     read_messages("pid-3", "production", CRON, runner=runner)
     (cmd,) = seen
     assert cmd[cmd.index("--lines") + 1] == "60"
+
+
+def _deployed(minutes_ago, status="SUCCESS"):
+    from datetime import timedelta
+
+    return ServiceState(
+        "threepio", "send-cap", status, True, deployment_id="dep-2",
+        deployed_at=NOW - timedelta(minutes=minutes_ago),
+    )
+
+
+def test_a_deployment_younger_than_the_max_age_with_no_row_is_awaiting_its_first_run():
+    beat = problems(["Starting Container"], states=(_deployed(17),))
+    assert beat.problem is None
+    assert beat.detail == "deployment 17 min old, no run yet"
+
+
+def test_a_deployment_older_than_the_max_age_with_no_row_is_a_finding():
+    beat = problems(["Starting Container"], states=(_deployed(181),))
+    assert beat.problem == "NO ROW"
+
+
+def test_a_deployment_stamped_in_the_future_gets_no_grace():
+    beat = problems([], states=(_deployed(-30),))
+    assert beat.problem == "NO ROW"
+
+
+def test_a_deployment_of_unknown_age_gets_no_grace():
+    beat = problems([], states=(CRON,))
+    assert beat.problem == "NO ROW"
+
+
+@pytest.mark.parametrize("status", ["CRASHED", "FAILED", "REMOVED"])
+def test_a_fresh_deployment_that_did_not_succeed_gets_no_grace(status):
+    beat = problems([], states=(_deployed(10, status),))
+    assert beat.problem == "NO ROW"
+
+
+def test_a_deployment_in_flight_is_awaiting_its_first_run():
+    beat = problems([], states=(_deployed(2, "DEPLOYING"),))
+    assert beat.problem is None
+
+
+@pytest.mark.parametrize(
+    ("minutes_ago", "problem"),
+    [(180, None), (-1, None), (-5, None), (-6, "NO ROW")],
+)
+def test_the_grace_window_ends_at_the_max_age_and_five_minutes_ahead(minutes_ago, problem):
+    beat = problems([], states=(_deployed(minutes_ago),))
+    assert beat.problem == problem
+
+
+def test_a_running_redeployed_cron_in_its_first_run_is_awaiting_its_row():
+    from datetime import timedelta
+
+    running = ServiceState(
+        "threepio", "send-cap", "SUCCESS", False, deployment_id="dep-2",
+        deployed_at=NOW - timedelta(minutes=10),
+    )
+    beat = problems([], states=(running,))
+    assert beat.problem is None

@@ -1,5 +1,5 @@
 # ABOUTME: MIDDLE service for liveness heartbeats — a cron that must print a fresh row on every run.
-# ABOUTME: Judges the newest row in the cron's log: missing service, no row, stale, unreadable or blind verdict.
+# ABOUTME: Judges the newest row in the cron's log: missing, no row, stale, unreadable or blind verdict.
 
 """Whether a scheduled job is still doing its work, not merely still deployed.
 
@@ -9,8 +9,11 @@ prints as its last line on every run (``send-cap run ts=… verdict=…``); the
 sweep finds the newest such row in the service's log and judges it by the
 row's own timestamp. A missing service, a log without the row, a row older
 than its maximum age, a row whose time cannot be read, and a row whose verdict
-says the job could not see are each a finding. A log that cannot be read at
-all is "could not look" and propagates, never a quiet heartbeat.
+says the job could not see are each a finding. One exception: a deploy starts a
+fresh log, so a log without the row from a deployment that is running, completed
+or in flight, created no more than the maximum age ago and no more than five
+minutes ahead of this clock, is awaiting its first run and reads healthy. A log that cannot be read at all is "could not look" and
+propagates, never a quiet heartbeat.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from oversteward.liveness.models import ServiceState
+from oversteward.liveness.models import Health, ServiceState
 
 if TYPE_CHECKING:
     from oversteward.liveness.check import ProjectRef
@@ -45,7 +48,9 @@ class Heartbeat:
 
 @dataclass(frozen=True, slots=True)
 class HeartbeatState:
-    """One heartbeat's judgement: ``problem`` is None when the row is fresh and sound."""
+    """One heartbeat's judgement: ``problem`` is None when the row is fresh and sound, or when a
+    sound deployment, created within the maximum age (and at most five minutes ahead), has not
+    yet reached its first run."""
 
     project: str
     service: str
@@ -74,13 +79,23 @@ def check_heartbeats(
                 results.append(_state(project, beat, MISSING, "no such service in the project"))
                 continue
             messages = read_messages(project.project_id, project.environment, state)
-            results.append(_judge(project, beat, messages, now))
+            results.append(_judge(project, beat, state, messages, now))
     return tuple(results)
 
 
-def _judge(project: ProjectRef, beat: Heartbeat, messages: list[str], now: datetime) -> HeartbeatState:
+def _judge(
+    project: ProjectRef, beat: Heartbeat, state: ServiceState, messages: list[str], now: datetime
+) -> HeartbeatState:
     rows = [m for m in messages if m.startswith(beat.prefix)]
     if not rows:
+        # A deploy starts a fresh log, so a cron redeployed since its last tick has no row yet.
+        # Only a running, completed or in-flight deployment, created no more than the row's max
+        # age ago and no more than five minutes ahead of this clock, waits; any other is NO ROW.
+        age = now - state.deployed_at if state.deployed_at is not None else None
+        sound = state.health in (Health.RUNNING, Health.COMPLETED, Health.IN_FLIGHT)
+        if sound and age is not None and -_CLOCK_SKEW <= age <= timedelta(hours=beat.max_age_hours):
+            minutes = round(age.total_seconds() / 60)
+            return _state(project, beat, None, f"deployment {minutes} min old, no run yet")
         return _state(project, beat, NO_ROW, f"no {beat.prefix.strip()!r} row in the recent log")
     fields = _fields(rows[-1][len(beat.prefix) :])
     try:
