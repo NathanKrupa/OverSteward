@@ -13,6 +13,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from oversteward.liveness.heartbeat import HeartbeatState
 
 #: Railway statuses that mean the deployment ended badly.
 _FAILED_STATUSES = frozenset({"CRASHED", "FAILED"})
@@ -69,11 +73,18 @@ class LivenessReport:
     """Every service state the sweep could read, across every project."""
 
     states: tuple[ServiceState, ...]
+    #: Each declared heartbeat's judgement: the cron is not only deployed but still printing its row.
+    heartbeats: tuple[HeartbeatState, ...] = ()
 
     @property
     def findings(self) -> tuple[ServiceState, ...]:
         """States an operator must act on: down, or in a state we cannot classify."""
         return tuple(s for s in self.states if s.health in (Health.DOWN, Health.UNKNOWN))
+
+    @property
+    def heartbeat_findings(self) -> tuple[HeartbeatState, ...]:
+        """Heartbeats that are missing, absent, stale, unreadable or blind."""
+        return tuple(b for b in self.heartbeats if b.problem is not None)
 
 
 __all__ = ["Health", "LivenessReport", "ServiceState"]

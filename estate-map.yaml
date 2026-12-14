@@ -840,12 +840,16 @@ capabilities:
   - 3p setup-fields
   - 3p setup-views
   - 3p tasks inbox
+  - 3p send-cap check
+  - 3p send-cap run
+  - 3p setup-roles
   locations:
   - {type: dashboard, ref: 'The CRM web app, behind Cloudflare Access', unverified: true}
   current_shape: 'Deployed 2026-12-08: Twenty v2.65.1 on Railway behind a Cloudflare tunnel and Access.
     Holds the outreach history (401 companies, 403 people, 413 notes, imported 2026-12-09) and the
-    Claude–Grokbot task channel (S-16). Mailbox sync, the send-cap check, the backup drill and liveness
-    coverage are not built yet.'
+    Claude–Grokbot task channel (S-16). The outreach mailbox syncs into it (2026-12-14); an hourly Railway
+    cron counts each day''s first-contact sends on a read-only auditor role, and the liveness sweep covers
+    the project and that cron''s heartbeat row. Breach alerts and the backup drill are not built yet.'
   target_shape: 'Deployed from a private spec, covered by the liveness and backup-health sweeps, read only
     through the `3p` CLI.'
 - id: gs.research-schema
@@ -2938,8 +2942,9 @@ liabilities:
     is-enabled ag-outreach.timer ag-outreach-discover.timer`'
   capabilities: [mm.resource-outreach]
 - id: L-CRM-1
-  text: 'CRM upgrades are manual, with no enforced cadence. The send cap is not built, and once built it
-    detects a breach, not prevents one. The outbound mail provider''s free daily quota is shared with
+  text: 'CRM upgrades are manual, with no enforced cadence. The send cap is an hourly check that detects a
+    breach after it happens and cannot prevent one, and a dead mailbox sync reads to it as zero sends
+    (the row''s newest-message time is the only tell). The outbound mail provider''s free daily quota is shared with
     another product''s mail. Without row-level rules, Grokbot''s role can read and edit every record and
     task, so client relationships stay out of the CRM and the task channel''s recipient rule binds Grokbot
     by instruction only'

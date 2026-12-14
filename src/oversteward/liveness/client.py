@@ -122,6 +122,46 @@ def _messages(raw: str, service: str) -> list[str]:
     return messages
 
 
+#: Log lines fetched for a heartbeat: enough to reach the newest row past a run's
+#: per-day lines (eight at most for the send-cap run) and the container's own.
+_HEARTBEAT_LOG_LINES = 60
+
+
+def read_messages(
+    project_id: str,
+    environment: str,
+    state: ServiceState,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+    lines: int = _HEARTBEAT_LOG_LINES,
+) -> list[str]:
+    """The recent non-blank log messages of the service's latest deployment, oldest first.
+
+    An empty list is an answer (the job printed nothing); a deployment with no id
+    or an unreadable payload raises, since that is "could not look".
+    """
+    if not state.deployment_id:
+        raise RailwayUnavailableError(f"railway named no deployment for {state.name}")
+    raw = runner(
+        [
+            "railway",
+            "logs",
+            state.deployment_id,
+            "--deployment",
+            "--json",
+            "--lines",
+            str(lines),
+            "--project",
+            project_id,
+            "--environment",
+            environment,
+            "--service",
+            state.name,
+        ]
+    )
+    return _messages(raw, state.name)
+
+
 def read_final_line(
     project_id: str,
     environment: str,
@@ -138,29 +178,10 @@ def read_final_line(
     an empty line would read as "a crash that matched nothing", not as "could
     not look".
     """
-    if not state.deployment_id:
-        raise RailwayUnavailableError(f"railway named no deployment for {state.name}")
-    raw = runner(
-        [
-            "railway",
-            "logs",
-            state.deployment_id,
-            "--deployment",
-            "--json",
-            "--lines",
-            str(_LOG_LINES),
-            "--project",
-            project_id,
-            "--environment",
-            environment,
-            "--service",
-            state.name,
-        ]
-    )
-    messages = _messages(raw, state.name)
+    messages = read_messages(project_id, environment, state, runner=runner, lines=_LOG_LINES)
     if not messages:
         raise RailwayUnavailableError(f"railway sent no log lines for {state.name}")
     return messages[-1]
 
 
-__all__ = ["RailwayConfigError", "RailwayUnavailableError", "read_final_line", "read_project"]
+__all__ = ["RailwayConfigError", "RailwayUnavailableError", "read_final_line", "read_messages", "read_project"]
