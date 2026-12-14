@@ -25,6 +25,12 @@ one stamped more than five minutes in the future is still `NO ROW`. The live swe
 `NO ROW` to that line on the same deployment. Seven mutants: six killed. The survivor was a
 redundant `Z` replace that Python 3.11's `fromisoformat` makes dead, and it was removed.
 
+Round 1 returned BLOCK. The module docstring, `HeartbeatState`'s docstring and the test module's
+ABOUTME still called a log without the row a finding; they now state the deployment-age grace.
+The grace also covered a fresh deployment that had CRASHED or FAILED, printing "no run yet" under
+its DOWN line; it now applies only to a running, completed or in-flight deployment. Neither edge
+of the window had a fixture, and fixtures now sit at both edges.
+
 ## What worked
 
 - [process] Running the sweep from the primary checkout straight after the merge: the false alarm surfaced in minutes, not at the next morning sweep.
