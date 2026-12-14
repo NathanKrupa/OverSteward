@@ -419,6 +419,16 @@ contexts:
 
   - name: "Threepio"
     id: threepio
+    # Railway project the liveness sweep checks (OS#353). The send-cap cron must
+    # print a fresh `send-cap run ` row each hour; a blind verdict is a finding.
+    railway:
+      project_id: af9e8d1f-1835-4cf9-b200-f3db3da99b1b
+      environment: production
+      heartbeats:
+        - service: send-cap
+          prefix: "send-cap run "
+          max_age_hours: 3
+          bad_verdicts: [unreadable, unconfigured]
     type: vscode
     repo: https://github.com/NathanKrupa/threepio.git
     branch: main

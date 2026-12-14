@@ -24,12 +24,16 @@ def render(report: LivenessReport) -> str:
         f"{tally[Health.UNKNOWN]} unknown"
     )
 
+    beats = f"{len(report.heartbeats)} heartbeat(s) checked"
     findings = report.findings
-    if not findings:
-        return f"All {checked} service(s) accounted for — {summary}."
+    stale = report.heartbeat_findings
+    if not findings and not stale:
+        healthy = "; ".join(f"{b.project}/{b.service} {b.detail}" for b in report.heartbeats)
+        tail = f" — {healthy}" if healthy else ""
+        return f"All {checked} service(s) accounted for — {summary}. {beats}{tail}."
 
     lines = [
-        f"{len(findings)} service(s) need attention ({checked} checked — {summary}):",
+        f"{len(findings) + len(stale)} finding(s) ({checked} service(s) checked — {summary}; {beats}):",
         "",
     ]
     for state in findings:
@@ -37,6 +41,11 @@ def render(report: LivenessReport) -> str:
             f"  {state.project}/{state.name}  {state.health.value.upper()}  "
             f"(status={state.status or '<none>'}, stopped={state.stopped})"
         )
+    for beat in stale:
+        lines.append(f"  {beat.project}/{beat.service}  {beat.problem}  ({beat.detail})")
+    for beat in report.heartbeats:
+        if beat.problem is None:
+            lines.append(f"  {beat.project}/{beat.service}  heartbeat ok  ({beat.detail})")
     return "\n".join(lines)
 
 

@@ -16,8 +16,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from oversteward.liveness.client import RailwayConfigError, read_final_line, read_project
+from oversteward.liveness.client import RailwayConfigError, read_final_line, read_messages, read_project
+from oversteward.liveness.heartbeat import Heartbeat, check_heartbeats
 from oversteward.liveness.models import LivenessReport, ServiceState
 
 
@@ -28,12 +30,15 @@ class ProjectRef:
     name: str
     project_id: str
     environment: str = "production"
+    heartbeats: tuple[Heartbeat, ...] = ()
 
 
 def sweep(
     projects: Sequence[ProjectRef],
     *,
     reader: Callable[..., tuple] = read_project,
+    log_reader: Callable[[str, str, ServiceState], list[str]] = read_messages,
+    now: datetime | None = None,
 ) -> LivenessReport:
     """Read every project and return one report.
 
@@ -50,7 +55,8 @@ def sweep(
     states: list = []
     for project in projects:
         states.extend(reader(project.name, project.project_id, project.environment))
-    return LivenessReport(states=tuple(states))
+    heartbeats = check_heartbeats(projects, states, now or datetime.now(UTC), log_reader)
+    return LivenessReport(states=tuple(states), heartbeats=heartbeats)
 
 
 def crash_line(

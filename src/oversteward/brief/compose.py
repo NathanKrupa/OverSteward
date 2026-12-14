@@ -245,7 +245,8 @@ def liveness_urgent(
     is_open: Callable[[KnownIssue], bool] = lambda _issue: False,
     final_line: FinalLineReader = crash_line,
 ) -> tuple[str, ...]:
-    """One line per Railway service that is down or in a state nothing classifies.
+    """One line per Railway service that is down or in a state nothing classifies,
+    then one per declared heartbeat that is missing, absent, stale, unreadable or blind.
 
     A service whose exact ``<project>/<service>`` key is in ``known`` is marked
     ``KNOWN→<repo>#n`` only while that issue is open and, for a signed entry,
@@ -256,15 +257,21 @@ def liveness_urgent(
     """
     known = known or {}
     by_name = {project.name: project for project in projects}
-    return tuple(
+    report = sweeper(projects)
+    services = tuple(
         _urgent_line(
             state,
             known.get(f"{state.project}/{state.name}"),
             is_open,
             lambda state=state: final_line(by_name[state.project], state),
         )
-        for state in sweeper(projects).findings
+        for state in report.findings
     )
+    beats = tuple(
+        f"Railway: {b.project} / {b.service} heartbeat {b.problem} ({b.detail})"
+        for b in report.heartbeat_findings
+    )
+    return services + beats
 
 
 def question_text(thread: AskThread) -> str:
