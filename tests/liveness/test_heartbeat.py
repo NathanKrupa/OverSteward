@@ -282,3 +282,14 @@ def test_a_deployment_in_flight_is_awaiting_its_first_run():
 def test_the_grace_window_ends_at_the_max_age_and_five_minutes_ahead(minutes_ago, problem):
     beat = problems([], states=(_deployed(minutes_ago),))
     assert beat.problem == problem
+
+
+def test_a_running_redeployed_cron_in_its_first_run_is_awaiting_its_row():
+    from datetime import timedelta
+
+    running = ServiceState(
+        "threepio", "send-cap", "SUCCESS", False, deployment_id="dep-2",
+        deployed_at=NOW - timedelta(minutes=10),
+    )
+    beat = problems([], states=(running,))
+    assert beat.problem is None

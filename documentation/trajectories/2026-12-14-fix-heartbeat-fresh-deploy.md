@@ -5,6 +5,7 @@ branch: fix/heartbeat-fresh-deploy
 issues: []
 session_kind: in-session-pickup
 duration: "1 session"
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=79393
 ---
 
 # Trajectory — a cron redeployed since its last tick is awaiting its first run, not dead

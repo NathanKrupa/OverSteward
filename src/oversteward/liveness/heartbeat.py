@@ -11,8 +11,8 @@ row's own timestamp. A missing service, a log without the row, a row older
 than its maximum age, a row whose time cannot be read, and a row whose verdict
 says the job could not see are each a finding. One exception: a deploy starts a
 fresh log, so a log without the row from a deployment that is running, completed
-or in flight, and no older than the maximum age, is awaiting its first run and
-reads healthy. A log that cannot be read at all is "could not look" and
+or in flight, created no more than the maximum age ago and no more than five
+minutes ahead of this clock, is awaiting its first run and reads healthy. A log that cannot be read at all is "could not look" and
 propagates, never a quiet heartbeat.
 """
 
@@ -49,7 +49,8 @@ class Heartbeat:
 @dataclass(frozen=True, slots=True)
 class HeartbeatState:
     """One heartbeat's judgement: ``problem`` is None when the row is fresh and sound, or when a
-    sound deployment younger than the maximum age has not yet reached its first run."""
+    sound deployment, created within the maximum age (and at most five minutes ahead), has not
+    yet reached its first run."""
 
     project: str
     service: str
@@ -87,8 +88,9 @@ def _judge(
 ) -> HeartbeatState:
     rows = [m for m in messages if m.startswith(beat.prefix)]
     if not rows:
-        # A deploy starts a fresh log, so a cron redeployed since its last tick has no row yet:
-        # that is a finding only once the deployment is older than the row may be.
+        # A deploy starts a fresh log, so a cron redeployed since its last tick has no row yet.
+        # Only a running, completed or in-flight deployment, created no more than the row's max
+        # age ago and no more than five minutes ahead of this clock, waits; any other is NO ROW.
         age = now - state.deployed_at if state.deployed_at is not None else None
         sound = state.health in (Health.RUNNING, Health.COMPLETED, Health.IN_FLIGHT)
         if sound and age is not None and -_CLOCK_SKEW <= age <= timedelta(hours=beat.max_age_hours):
