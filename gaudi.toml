@@ -10,6 +10,11 @@
 #                shows 47. The count tracked how many sessions were open
 #                rather than anything about the code.
 #   .venv/**   — installed dependencies, not our code.
+#   reports/**, scratchpad/** — local working space. Tracked files there are
+#                prose and data; the Python is untracked one-off probes that
+#                belong to no commit. tests/test_local_scratch_excluded.py
+#                fails if tracked Python ever lands there, since this
+#                exclude would hide it from the gate.
 #
 # NOTE: aigranthelper excludes all of `.claude/**` because there the directory
 # is purely local state. In OverSteward it is not — `.claude/hooks/` and
@@ -19,4 +24,6 @@
 exclude = [
     ".claude/worktrees/**",
     ".venv/**",
+    "reports/**",
+    "scratchpad/**",
 ]
