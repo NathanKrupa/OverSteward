@@ -1,10 +1,10 @@
 # ABOUTME: Proves bare pytest and gaudi, run with this repo's own config, never reach local scratch.
-# ABOUTME: Untracked reports/ and scratchpad/ hold one-off scripts that must never be imported or linted.
+# ABOUTME: reports/ and scratchpad/ hold untracked one-off scripts that must never be imported or linted.
 
-"""Untracked scratch stays out of the gates.
+"""Local scratch stays out of the gates.
 
-`reports/` and `scratchpad/` are local, untracked working space. They hold
-one-off operational scripts, some of which act on a live system at import time.
+`reports/` and `scratchpad/` are local working space. What is tracked there is
+prose and data; the Python is untracked one-off operational scripts, some of which act on a live system at import time.
 A bare `pytest` from the primary checkout recursed into them because no
 `testpaths` was set, so any file there named like a test was imported. gaudi
 walked them too, so a clean tracked tree reported errors that belonged to no
@@ -99,3 +99,15 @@ def test_gaudi_skips_scratch_but_still_reports_the_same_code_elsewhere(tmp_path:
     out = _gaudi_paths(tmp_path)
     assert "linted.py" in out, f"the decoy cannot fire, so the exclusion is unproven:\n{out}"
     assert "skipped.py" not in out, out
+
+
+def test_no_tracked_python_lives_in_scratch() -> None:
+    """The gaudi exclude is safe only while every Python file there is untracked."""
+    result = subprocess.run(
+        ["git", "ls-files", "--", *(f"{name}/*.py" for name in SCRATCH_DIRS)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "", f"tracked Python under an excluded directory escapes gaudi:\n{result.stdout}"

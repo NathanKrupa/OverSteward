@@ -36,8 +36,8 @@ packages = ["src/oversteward"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
-# The two test roots. Without them a bare `pytest` recurses into untracked
-# local scratch (reports/, scratchpad/), whose one-off scripts can act on a
+# The two test roots. Without them a bare `pytest` recurses into local
+# working space (reports/, scratchpad/), whose untracked one-off scripts can act on a
 # live system when imported. shared/scripts/dev holds the canonical dev
 # family's own tests, some reached through no tests/dev link.
 testpaths = ["tests", "shared/scripts/dev"]
