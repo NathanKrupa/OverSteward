@@ -10,6 +10,9 @@
 #                shows 47. The count tracked how many sessions were open
 #                rather than anything about the code.
 #   .venv/**   — installed dependencies, not our code.
+#   reports/**, scratchpad/** — untracked local working space: one-off
+#                probes and analyses that belong to no commit, so their
+#                findings say nothing about the tracked tree.
 #
 # NOTE: aigranthelper excludes all of `.claude/**` because there the directory
 # is purely local state. In OverSteward it is not — `.claude/hooks/` and
@@ -19,4 +22,6 @@
 exclude = [
     ".claude/worktrees/**",
     ".venv/**",
+    "reports/**",
+    "scratchpad/**",
 ]
