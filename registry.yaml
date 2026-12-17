@@ -186,6 +186,12 @@ contexts:
       - herald
     references_always_on:
       - estate-map/aigranthelper.md
+    # The repo's north-star vision, read at `branch` (OS#893), as grantspider's
+    # is. The dev, architect and reviewer cards find it through
+    # `scripts/registry.py north-star aigranthelper`; `scorecard:` is declared
+    # once AG has a command printing its seven rows as JSON.
+    north_star:
+      doc: docs/designs/north-star-vision.md
     skills_always_on:
       - create-todoist-task
       - questions
