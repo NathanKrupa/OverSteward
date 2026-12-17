@@ -76,7 +76,7 @@
 - `exchequer.counting-house` · live · Private counting-house — `exchequer pull` billing connectors, CSV ledgers, monthly close; zero LLM tokens.
 - `os.registry` · live · The manifest of managed contexts, and the read-only gather and diff behind /sync-status.
 - `os.dev-family-sow` · live · Canonical worktree/guard/env scripts and hooks, deployed to repos by sow; nightly `sync_repos` timer.
-- `os.session-sweeps` · live · The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health, CI red, Grokbot's issues and CRM tasks, and the operator-steps channel to Todoist.
+- `os.session-sweeps` · live · The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health, CI red, Grokbot's issues and CRM tasks, the weekly north-star review, and the operator-steps channel to Todoist.
 - `os.backup` · live · The laptop backups: a daily restic backup of /home/natha carrying a rebuild manifest of the system layer, and the backup health sweep.
 - `os.telegraph` · live · Membrane over the GitHub-issue bus (Epic Conductor + cross-repo issue filer); transport is Claude Code Remote Control.
 - `os.vintner` · live · `/pipeline-status` GS→AG funnel; reads one read-only DSN (`VINTNER_RESEARCH_DATABASE_URL`, GS Neon).

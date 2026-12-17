@@ -2254,14 +2254,16 @@ capabilities:
 - id: os.session-sweeps
   kind: code
   purpose: 'The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health,
-    CI red, Grokbot''s issues and CRM tasks, and the operator-steps channel to Todoist.'
+    CI red, Grokbot''s issues and CRM tasks, the weekly north-star review, and the operator-steps channel
+    to Todoist.'
   status: live
   invariants: [I-24]
   claims:
     oversteward: [src/oversteward/sentry/, src/oversteward/liveness/, src/oversteward/ag_ops/, src/oversteward/stage_health/,
       src/oversteward/ci_red/, src/oversteward/grokbot/, scripts/sentry_triage.py, scripts/service_liveness.py,
       scripts/ag_ops_triage.py, scripts/stage_health.py, scripts/ci_red.py, scripts/grokbot_triage.py,
-      scripts/operator_steps.py, shared/scripts/sentry/]
+      scripts/operator_steps.py, shared/scripts/sentry/, scripts/north_star_review.py, src/oversteward/north_star/review.py,
+      src/oversteward/north_star/sources.py, src/oversteward/north_star/render.py]
   entry_points:
   - scripts/sentry_triage.py sweep
   - scripts/service_liveness.py
@@ -2269,11 +2271,15 @@ capabilities:
   - scripts/stage_health.py sweep
   - scripts/ci_red.py sweep
   - scripts/grokbot_triage.py sweep
+  - scripts/north_star_review.py
   - scripts/operator_steps.py list
   current_shape: Six sweep packages (29 modules, 4,709 lines, measured 2026-12-05), each with its own
     connector, service and renderer, plus operator_steps.py (270 lines). They share an exit-code convention
     written in CLAUDE.md, not in code. Two keep a verdict ledger of the same shape (stage_health, ci_red),
     copied, not shared; the grokbot sweep keeps its verdicts as marked comments on the issues themselves.
+    The weekly north-star review (OS#891) keeps a third shape, an append-only ledger outside git with a
+    closing row per run; its modules sit in src/oversteward/north_star/ beside the declaration reader
+    os.registry owns.
   target_shape: One sweep runner that owns the exit-code contract and the recorded-verdict ledger, so
     a new sweep is a source and a renderer.
 - id: os.backup
