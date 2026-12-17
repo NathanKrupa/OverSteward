@@ -105,6 +105,12 @@ Run these checks. Any failure → refuse to dispatch, report the reason to the u
 - `printf '%s\n' "$body" | grep -Eiq '^[[:space:]>*-]*\**Capability\**[[:blank:]]*:[^[:alnum:]]*[[:alnum:]]'`
 - No match: tell Nathan the issue names no `Capability: <id>` line and carry the note into the dispatch report. `scripts/estate_map.py status` derives each capability's in-flight work from that line first, then from the paths a PR changes or the body names, so a missing line only costs attribution. Do not add the line yourself, and do not stop the dispatch.
 
+**North-star line (a notice, never a refusal — OS#892):**
+- `.venv/bin/python scripts/intake.py north-star <repo> <n>` (from the OverSteward checkout)
+- A repo that declares a north star in `registry.yaml` (`scripts/registry.py north-star <repo>`) asks each issue to name the scorecard row it moves on a `North star: <row>` line, or `hygiene` / `ops` for maintenance that serves no single row. The command reads the line with `north_star_line` in `src/oversteward/intake/north_star.py`, the one matcher the weekly north-star review also uses; a line inside a fenced code block does not count.
+- A printed `NOTICE:` line: relay it to Nathan and carry it into the dispatch report. Do not add the line yourself, and do not stop the dispatch. A repo that declares no north star prints that it expects no line, and gets no notice.
+- Exit 0 is a measured answer either way. Exit 1 means GitHub could not be read or `#<n>` is not open — report it as a failed read, never as a missing line; exit 2 is an unknown repo or a malformed `north_star:` declaration. None of the three stops the dispatch.
+
 If all preflights pass: proceed.
 
 ### 3. Run the agent (foreground)

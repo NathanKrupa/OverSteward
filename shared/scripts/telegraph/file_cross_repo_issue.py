@@ -21,6 +21,13 @@ Every filed issue also carries ``agent-finding`` unless the caller says Nathan
 filed it himself (``--no-agent-finding``) — OS#613. The default is the agent
 case, so an agent that forgets a flag still files a labelled issue.
 
+When the target repo declares a north star in OverSteward's ``registry.yaml``
+(``scripts/registry.py north-star <repo>`` exits 0), the filer names the
+scorecard row the issue moves, or ``hygiene`` / ``ops``, with ``--north-star``,
+and the body carries a ``North star: <row>`` line (OS#892). The row is the
+filer's judgement and this file cannot read the registry, so the caller passes
+it; a blank row is refused rather than written as a line that names nothing.
+
 Pure composition is split from the ``gh`` subprocess call so the logic is
 unit-tested without GitHub. Stdlib-only by design: this file is byte-copied to
 repos that do not have the ``oversteward`` package installed.
@@ -35,6 +42,7 @@ from collections.abc import Callable, Sequence
 
 DEFAULT_LABEL = "needs-scoping"
 AGENT_FINDING = "agent-finding"
+NORTH_STAR = "North star:"
 
 
 def compose_labels(
@@ -58,6 +66,20 @@ def compose_body(body: str, source_repo: str | None, backlink: str | None) -> st
     origin = backlink or "(no link provided)"
     footer = f"\n\n---\nFiled by the {source_repo} agent via The Telegraph. Origin: {origin}"
     return body + footer
+
+
+def with_north_star(body: str, row: str | None) -> str:
+    """Add a ``North star: <row>`` line: after a leading ``Capability:`` line, else first."""
+    if row is None:
+        return body
+    named = row.strip()
+    if not named or "\n" in named or "\r" in named:
+        raise ValueError("--north-star must name one scorecard row, or hygiene / ops")
+    line = f"{NORTH_STAR} {named}"
+    first, newline, rest = body.partition("\n")
+    if first.strip().lower().startswith("capability:"):
+        return f"{first}\n{line}{newline}{rest}"
+    return f"{line}\n\n{body}" if body else line
 
 
 def build_issue_argv(
@@ -105,6 +127,7 @@ def file_cross_repo_issue(
     source_repo: str | None = None,
     backlink: str | None = None,
     agent_finding: bool = True,
+    north_star: str | None = None,
     run: Callable[[Sequence[str]], str] | None = None,
 ) -> str:
     """File an issue into ``target_repo`` and return its URL.
@@ -113,7 +136,7 @@ def file_cross_repo_issue(
     """
     runner = run or _run_gh
     labels = compose_labels(label, source_repo, agent_finding=agent_finding)
-    full_body = compose_body(body, source_repo, backlink)
+    full_body = compose_body(with_north_star(body, north_star), source_repo, backlink)
     argv = build_issue_argv(target_repo, title, full_body, labels)
     return parse_issue_url(runner(argv))
 
@@ -136,6 +159,12 @@ def main(
         action="store_false",
         help="Nathan is filing this himself; omit the agent-finding label",
     )
+    parser.add_argument(
+        "--north-star",
+        default=None,
+        help="the scorecard row the issue moves, or hygiene / ops; give it when "
+        "the target repo declares a north star (scripts/registry.py north-star)",
+    )
     args = parser.parse_args(argv)
     try:
         url = file_cross_repo_issue(
@@ -146,8 +175,12 @@ def main(
             source_repo=args.source_repo,
             backlink=args.backlink,
             agent_finding=args.agent_finding,
+            north_star=args.north_star,
             run=run,
         )
+    except ValueError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
     except subprocess.CalledProcessError as exc:
         sys.stderr.write(exc.stderr or "gh issue create failed\n")
         return exc.returncode or 1

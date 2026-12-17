@@ -73,3 +73,45 @@ def test_the_reviewer_catalogue_entry_and_its_worked_example() -> None:
     assert "names the existing path it retires: no finding." in prose
     # Exit 2 of the lookup must never be read as "declares none".
     assert "exit 2 means the lookup failed" in prose
+
+
+# --- the North star: line on issues (OS#892) ---------------------------------
+
+SKILL = REPO_ROOT / "shared" / "skills" / "dispatch" / "SKILL.md"
+
+
+def _preflight_blocks() -> dict[str, str]:
+    """Each bold-headed block of dispatch SKILL.md §2, by heading, up to the proceed line."""
+    text = SKILL.read_text(encoding="utf-8")
+    start = text.index("### 2. Preflight")
+    end = text.index("If all preflights pass: proceed.", start)
+    assert end < text.index("### 3. Run the agent", start)
+    blocks: dict[str, str] = {}
+    for chunk in text[start:end].split("\n**")[1:]:
+        heading, _, rest = chunk.partition("**")
+        blocks[heading] = " ".join(rest.split())
+    return blocks
+
+
+def test_the_preflight_north_star_block_is_a_notice_that_never_stops_the_dispatch() -> None:
+    blocks = _preflight_blocks()
+    heading = "North-star line (a notice, never a refusal — OS#892):"
+    assert heading in blocks, "§2 lost its North-star notice before the launch in §3"
+    block = blocks[heading]
+    assert "`.venv/bin/python scripts/intake.py north-star <repo> <n>`" in block
+    assert "Do not add the line yourself, and do not stop the dispatch." in block
+    assert "None of the three stops the dispatch." in block
+    assert "refuse" not in block.replace("never a refusal", "")
+
+
+def test_the_preflight_names_the_one_matcher_and_no_inline_regex() -> None:
+    block = _preflight_blocks()["North-star line (a notice, never a refusal — OS#892):"]
+    assert "`north_star_line` in `src/oversteward/intake/north_star.py`" in block
+    assert "grep" not in block
+
+
+def test_the_architect_brief_carries_the_north_star_line_only_for_a_declared_repo() -> None:
+    prose = _prose(ARCHITECT)
+    assert "When the target repo declares a north star (read step 4), its second line is" in prose
+    assert "`North star: <row>`" in prose
+    assert "A repo that declares none gets no such line." in prose

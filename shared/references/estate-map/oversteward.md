@@ -31,7 +31,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `os.memory-deploy` · live · steward-memory → `~/.claude/projects/*/memory/`.
   - memory_deploy.py (108 lines). → hold
 - `os.dispatch` · live · Issue intake and in-session pickup: the dispatch playbook, the architect card, the tribe-first queue, /project-status and the abandoned-work sweep.
-  - intake/ (9 modules, 781 lines) ranks ci-red, then tribe work first (OS#613), and its line.py refuses dispatch while a ci-red or dispatch-paused issue is open (OS#658); shelve/ (5, 1,122) sweeps idle PRs. → One statement of the in-flight rule (L-DOC-1), and in-flight work derived from GitHub per capability (OS#640, PR 5).
+  - intake/ (10 modules, 865 lines) ranks ci-red, then tribe work first (OS#613), and its line.py refuses dispatch while a ci-red or dispatch-paused issue is open (OS#658); north_star.py reads an issue's `North star:` row for a preflight notice, never a refusal (OS#892); shelve/ (5, 1,122) sweeps idle PRs. → One statement of the in-flight rule (L-DOC-1), and in-flight work derived from GitHub per capability (OS#640, PR 5).
 - `os.estate-reports` · live · Nathan's views of the estate: the nightly Estate Brief vault note and the Estate Board.
   - brief/ (3 modules, 588 lines) and board/ (7, 1,141), each with its own GitHub client; the brief reads through the board's gh runner. → hold
 - `os.page-judging` · live · Seeing estate pages as a visitor and a rater would: the signed probe through Cloudflare, the Gemini quality-rater pass, and the design bench.

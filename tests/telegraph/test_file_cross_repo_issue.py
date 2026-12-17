@@ -224,3 +224,81 @@ def test_main_no_agent_finding_flag_drops_it_for_nathans_own_filing():
     argv = ["--repo", "owner/repo", "--title", "T", "--no-agent-finding"]
     assert filer.main(argv, run=fake_run) == 0
     assert "agent-finding" not in _labels_of(captured["argv"])
+
+
+# --- North star: line (OS#892) ---------------------------------------------
+
+
+def _body_of(argv):
+    return argv[argv.index("--body") + 1]
+
+
+def test_with_north_star_follows_a_leading_capability_line():
+    body = filer.with_north_star("Capability: ag.studio\n\n## Why\nx", "Match quality")
+    assert body == "Capability: ag.studio\nNorth star: Match quality\n\n## Why\nx"
+
+
+def test_with_north_star_follows_a_capability_only_body():
+    assert filer.with_north_star("Capability: ag.studio", "ops") == (
+        "Capability: ag.studio\nNorth star: ops"
+    )
+
+
+def test_with_north_star_leads_a_body_without_a_capability_line():
+    assert filer.with_north_star("## Why\nx", "hygiene") == "North star: hygiene\n\n## Why\nx"
+    assert filer.with_north_star("", "hygiene") == "North star: hygiene"
+
+
+def test_with_north_star_leaves_the_body_alone_without_a_row():
+    assert filer.with_north_star("## Why\nx", None) == "## Why\nx"
+
+
+@pytest.mark.parametrize("row", ["", "   ", "Match\nquality", "ops\rhygiene"])
+def test_with_north_star_refuses_a_row_that_names_nothing_or_spans_lines(row):
+    with pytest.raises(ValueError, match="--north-star must name one scorecard row"):
+        filer.with_north_star("B", row)
+
+
+def test_the_emitted_line_is_one_the_intake_matcher_reads():
+    from oversteward.intake.north_star import north_star_line
+
+    body = filer.with_north_star("Capability: ag.studio\n## Acceptance", "  Match quality ")
+    assert north_star_line(body) == "Match quality"
+
+
+def test_main_files_the_north_star_line_into_the_body():
+    captured = {}
+
+    def fake_run(argv):
+        captured["argv"] = argv
+        return "https://github.com/owner/repo/issues/5\n"
+
+    argv = ["--repo", "owner/repo", "--title", "T", "--body", "B", "--north-star", "ops"]
+    assert filer.main(argv, run=fake_run) == 0
+    assert _body_of(captured["argv"]).startswith("North star: ops\n\nB")
+
+
+def test_main_files_no_north_star_line_unless_asked():
+    captured = {}
+
+    def fake_run(argv):
+        captured["argv"] = argv
+        return "https://github.com/owner/repo/issues/6\n"
+
+    assert filer.main(["--repo", "owner/repo", "--title", "T", "--body", "B"], run=fake_run) == 0
+    assert "North star" not in _body_of(captured["argv"])
+
+
+def test_main_refuses_a_blank_north_star_and_files_nothing(capsys):
+    calls = []
+
+    def fake_run(argv):
+        calls.append(argv)
+        return "https://github.com/owner/repo/issues/7\n"
+
+    argv = ["--repo", "owner/repo", "--title", "T", "--north-star", " "]
+    assert filer.main(argv, run=fake_run) == 2
+    err = capsys.readouterr().err
+    assert "--north-star must name one scorecard row" in err
+    assert "Traceback" not in err
+    assert calls == []
