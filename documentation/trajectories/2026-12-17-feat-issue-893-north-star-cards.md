@@ -5,7 +5,8 @@ branch: feat/issue-893-north-star-cards
 issues:
   - oversteward#893
 session_kind: in-session-pickup
-duration: 60min
+duration: 75min
+reviewer: PASS-WITH-FINDINGS findings=1 tokens=70000 (harness usage 1474683)
 ---
 
 # Trajectory — the dev, architect and reviewer cards look up a repo's north star from registry.yaml
@@ -52,12 +53,13 @@ reuse the key and the reader.
 ## What worked
 
 - [design] Putting the reader beside the CLI that consumes it in the same PR — the helper has a caller from day one instead of waiting for OS#891, so nothing ships unwired.
-- [tooling] A by-file mutation script over the reader and the CLI (15 mutants) and over the card pins (6 mutants) — every mutant killed by a named test, read from the FAILED list rather than the exit code.
+- [tooling] A by-file mutation script over the reader and the CLI (15 mutants) and over the card pins (6 mutants) — every mutant I wrote was killed by a named test, read from the FAILED list rather than the exit code.
 - [process] Comparing `estate_map.py check` findings line-for-line with an `origin/master` baseline worktree — separated the one new orphan from 13 inherited findings in a single diff.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [process][minutes] The issue's reviewer check keyed on the PR body, which the assembled review input never contains — the reviewer could not have applied it as written → remedy: entry 16 accepts the issue or the diff, and the dev card asks for the retirement in the trajectory note.
+- [process][minutes] Round 1 (PASS-WITH-FINDINGS) found a `pin`: the CLI's `scorecard=` line had no test, because no repo declares a scorecard yet and my mutant list followed the reader's branches, not each printed line → remedy: a mutant per output line of a CLI, including lines only an optional key reaches; fixed with two tests (deleting the line, printing it unconditionally).
 - [tooling][trivial] The volatile-facts card guard flagged "exit 1 means the repo" as an inventory count — a numeric exit code followed by a countable noun reads like a count → remedy: none; reword the sentence.
 
 ## What was learned

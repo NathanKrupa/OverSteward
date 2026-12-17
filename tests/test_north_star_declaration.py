@@ -175,3 +175,20 @@ def test_a_malformed_declaration_exits_2_not_1(tmp_path: Path, capsys: pytest.Ca
     assert captured.out == ""
     assert "Traceback" not in captured.err
     assert "spider" in captured.err
+
+
+def test_a_declared_scorecard_is_printed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    registry = tmp_path / "registry.yaml"
+    registry.write_text(
+        "version: 2\ncontexts:\n  - id: spider\n    branch: staging\n    north_star:\n"
+        "      doc: d.md\n      scorecard: spider dev north-star-scorecard --json\n",
+        encoding="utf-8",
+    )
+    assert _script()._cli(["north-star", "spider"], registry_path=registry) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "scorecard=spider dev north-star-scorecard --json" in out
+
+
+def test_an_undeclared_scorecard_prints_no_scorecard_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert _script()._cli(["north-star", "grantspider"]) == 0
+    assert not [line for line in capsys.readouterr().out.splitlines() if line.startswith("scorecard=")]
