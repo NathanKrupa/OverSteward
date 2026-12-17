@@ -1848,9 +1848,13 @@ capabilities:
     - src/grantspider/orchestration/gov_opportunity_embedding_assets.py
     - src/grantspider/orchestration/gov_opportunity_search_index_assets.py
     - src/grantspider/orchestration/page_chunk_embedding_assets.py
+  invariants: [I-9]
   current_shape: '18 modules, 4,510 lines; 4 feature PRs in 90 days. A source hash marks stale embeddings for
     a nightly re-embed; foundations and open opportunities are reindexed by alias swap.'
-  target_shape: hold
+  target_shape: 'Voyage AI `voyage-4-lite` (512-d, `document`/`query`) via shared
+    `grantspider.connectors.voyage_embeddings` (S-2; I-9 exception, Nathan 2026-12-16); v2 source text,
+    geo-eligibility (`giving_states`, `is_national_funder`), `match_*_v2`, dirty-flag Dagster assets
+    replacing Railway torch crons, enriched Typesense (GS#4441).'
 - id: gs.authority-map
   kind: code
   purpose: 'The government-funder map: every public body that has funded in the last two years, federal
@@ -2474,13 +2478,13 @@ seams:
   label: grantspider → aigranthelper (code)
   producer: [grantspider]
   consumer: [aigranthelper]
-  flows: 'AG pins GS by SHA (`requirements.txt:463`, matched by `research_schema.lock`) and imports `grantspider.models`,
-    `connectors.b2_storage` and `services.db_backup` at runtime. A push to GS main fires `repository_dispatch:
-    gs-master-bump`; AG''s bump workflow rejects non-`refs/heads/main` refs and force-updates one draft
-    PR onto AG `staging`'
+  flows: 'AG pins GS by SHA (`requirements.txt:463`, `research_schema.lock`) and imports `grantspider.models`,
+    `connectors.b2_storage`, `services.db_backup` (plus `connectors.voyage_embeddings` once Epic 1 promotes,
+    GS#4441). GS `main` push fires `repository_dispatch: gs-master-bump`; AG''s workflow rejects non-`main`
+    refs and updates one draft bump PR onto AG `staging`'
   cite: GS `.github/workflows/notify-ag-on-main.yml:25-49`; AG `.github/workflows/bump-gs-pin.yml:28,79,203,212`,
     `apps/research/apps.py:26`, `apps/ops/management/commands/backup_database.py:52,93`
-  invariants: [I-18, I-19, I-20]
+  invariants: [I-9, I-18, I-19, I-20]
 - id: S-3
   label: grantspider → aigranthelper (schema drift)
   producer: [grantspider]
@@ -2646,10 +2650,12 @@ invariants:
   capabilities: [gs.research-schema, gs.safety]
 - id: I-9
   status: live
-  text: wphelper is the canonical connector home; other repos import rather than duplicate. **Violated
-    by ai-assistants** (L-AA-1)
+  text: 'wphelper is the canonical connector home; other repos import rather than duplicate. **Violated
+    by ai-assistants** (L-AA-1). **Exception (Nathan, 2026-12-16, GS#4441):** shared
+    `grantspider.connectors.voyage_embeddings` lives in grantspider (AG pins GS via S-2; GS does not
+    depend on wphelper)'
   cite: wphelper `src/wphelper/`; memory `project_wphelper_is_connector_home`
-  capabilities: [wp.connectors, aa.almoner, ag.search-indexing, ag.home-ab-testing]
+  capabilities: [wp.connectors, aa.almoner, ag.search-indexing, ag.home-ab-testing, gs.embeddings-search]
 - id: I-10
   status: live
   text: wphelper does not author content; orchestrating primitives is OK
@@ -2685,14 +2691,11 @@ invariants:
   capabilities: [os.dispatch]
 - id: I-16
   status: live
-  text: 'Required CI checks are mostly off, by design: null on AG main/staging, GS main/staging, OverSteward
-    master, fiscus main. **Exception:** gaudi main requires lint/security/test. GS `ci` is a post-merge watchdog
-    and so is AG `ci.yml`, not a gate: on a PR each checks out the test merge (`github.sha`), diffs from its
-    first parent (`HEAD^1`), and keeps `HEAD_SHA` on the PR head only where `ci-red-alert` names the run
-    to `ci_red.py`; a red run files a `ci-red` issue. That shape is on `staging` in both repos (GS#3707,
-    AG#2848); `main` gets it at the next promote'
-  cite: GitHub branch-protection API, 2026-10-31; GS main/staging re-read 2026-11-05 after the staging requirement
-    was removed (GS#3525); GS and AG `origin/staging:.github/workflows/ci.yml`, read 2026-11-13
+  text: 'Required CI checks are off by design on AG/GS main+staging, OverSteward master and fiscus main
+    (**exception:** gaudi main requires lint/security/test). GS `ci` and AG `ci.yml` are post-merge
+    watchdogs: PRs check out `github.sha`, diff `HEAD^1`, and `ci-red-alert` files a `ci-red` issue on red
+    (on `staging` via GS#3707, AG#2848; `main` at next promote)'
+  cite: GitHub branch-protection API (2026-10-31; GS#3525); GS/AG `origin/staging:.github/workflows/ci.yml`
   capabilities: [os.dispatch, gs.dev-gates, ag.dev-gates]
 - id: I-17
   status: live
@@ -2735,18 +2738,12 @@ invariants:
   capabilities: [ag.accounts, ag.platform, ag.notifications]
 - id: I-23
   status: live
-  text: 'An open `ci-red` issue stops the line on its repo: dispatch refuses every issue but that `ci-red`
-    issue and one declaring `Closes #<m>` for it, and an open `dispatch-paused` issue refuses everything.
-    A dispatch past `ci-red` needs `--override`, recorded as a comment on each open `ci-red` issue.
-    The promote guard refuses opening or merging a GS or AG staging→main promote while one is open
-    (a merge is a promote when GitHub reports base `main` and a head carrying staging, and one it
-    cannot read is refused), though not the later merge `gh pr merge --auto` leaves to GitHub; it is
-    registered in OverSteward, and in GS and AG on `staging`; sessions in a GS or
-    AG primary checkout on `main` lack it until the next promote. GS files `ci-red` issues for PRs into
-    `staging`, AG for PRs into `staging` and `main`'
-  cite: '`src/oversteward/intake/line.py` (`stop_line`), `scripts/intake.py line`; `scripts/ci_red.py`
-    (the `ci-red` sweep); `shared/skills/dispatch/SKILL.md` §2, `playbook.md` step 8;
-    `shared/scripts/dev/guard_promote_ci_red.py`, deployed as `.claude/hooks/guard_promote_ci_red.py`'
+  text: 'An open `ci-red` issue stops the line: dispatch allows only that issue or one with `Closes #<m>`
+    (`dispatch-paused` blocks all; `--override` comments on each `ci-red`). The promote guard blocks opening
+    or merging a GS/AG staging→main promote while `ci-red` is open (not later `gh pr merge --auto`), active
+    in OverSteward and GS/AG `staging` (primary `main` gets it on promote). GS files `ci-red` on `staging`
+    PRs; AG on `staging` and `main`'
+  cite: '`src/oversteward/intake/line.py`, `scripts/intake.py`, `scripts/ci_red.py`, `shared/scripts/dev/guard_promote_ci_red.py`'
   capabilities: [os.dispatch, ag.dev-gates, gs.dev-gates]
 - id: I-24
   status: live
