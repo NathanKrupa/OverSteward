@@ -335,12 +335,14 @@ def pull_lines(pulls: Sequence[MergedPull], scorecard: Scorecard) -> tuple[PullL
     return tuple(lines)
 
 
-def flags(
-    changes: Sequence[RowChange], pulls: Sequence[PullLine], has_previous: bool
-) -> tuple[str, ...]:
-    """The week's two warnings: PRs merged with no row moving, and PRs mostly naming no row."""
+def flags(changes: Sequence[RowChange], pulls: Sequence[PullLine]) -> tuple[str, ...]:
+    """The week's two warnings: PRs merged with no row moving, and PRs mostly naming no row.
+
+    With no verdict to compare against every row reads ``new``, which counts as
+    moved, so the first review never raises the first flag.
+    """
     found = []
-    if has_previous and pulls and not any(change.moved for change in changes):
+    if pulls and not any(change.moved for change in changes):
         found.append(
             f"no scorecard row moved this week, with {len(pulls)} PR(s) merged"
         )
@@ -397,7 +399,7 @@ def review_one(
     review.previous_values = previous
     review.changes = compare(scorecard, previous)
     review.pulls = pull_lines(pulls, scorecard)
-    review.flags = flags(review.changes, review.pulls, previous is not None)
+    review.flags = flags(review.changes, review.pulls)
     return review
 
 

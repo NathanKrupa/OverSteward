@@ -402,7 +402,7 @@ def test_a_measured_run_writes_its_values_beside_its_closing_row(tmp_path, capsy
 def test_a_malformed_ledger_line_is_exit_one(tmp_path, capsys):
     ledger_path = tmp_path / "state" / "ledger.jsonl"
     ledger_path.parent.mkdir(parents=True)
-    ledger_path.write_text('{"event": "reviewed", "at": "2026-12-16T00:00:00"}\n')
+    ledger_path.write_text(json.dumps(reviewed_row(NOW)).replace("+00:00", "") + "\n")
     code = script.main([], registry_path=registry_file(tmp_path),
                        ledger=NorthStarLedger(ledger_path), now=lambda: NOW,
                        run_scorecard=Scorecards(), merged_pulls=Pulls())
@@ -416,7 +416,8 @@ def test_a_malformed_ledger_line_is_exit_one(tmp_path, capsys):
         '{"event": "opened", "at": "2026-12-16T00:00:00+00:00"}',
         '{"event": "reviewed", "at": "2026-12-16T00:00:00+00:00", "repo": "grantspider"}',
         '{"event": "reviewed", "at": "2026-12-16T00:00:00+00:00", "repo": "g", "values": []}',
-        '{"event": "closed", "at": "2026-12-16T00:00:00"}',
+        '{"event": "closed", "run": "r1", "at": "2026-12-16T00:00:00"}',
+        '{"event": "measured", "at": "2026-12-16T00:00:00+00:00", "repo": "g", "values": {}}',
         "not json",
     ],
 )

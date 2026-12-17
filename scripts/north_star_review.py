@@ -13,7 +13,8 @@
   declares no scorecard command. ``record`` also exits 2 on a verdict it
   refuses, having written nothing.
 
-Every sweep appends its closing row to the ledger, zero included.
+Every sweep that could read the registry and the ledger appends its closing row,
+zero included; one that could not leaves none, and so reads as a run that never happened.
 """
 
 from __future__ import annotations
