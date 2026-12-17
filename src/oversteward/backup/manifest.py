@@ -27,11 +27,20 @@ it was. The home backup turns that into a failed run with no ``restic.last-ok``.
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from oversteward.backup.home import Runner
+
+class CommandResult(Protocol):
+    """What a command runner returns: home's ``RunResult`` is one."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+Runner = Callable[[Sequence[str]], CommandResult]
 
 #: Where the manifest lives, relative to the backed-up source.
 MANIFEST_RELATIVE = Path(".local/state/oversteward/rebuild-manifest")
@@ -151,11 +160,13 @@ def capture(target: Path, run: Runner, root: Path = Path("/")) -> tuple[str, ...
 
 __all__ = [
     "COMMANDS",
+    "CommandResult",
     "DEFAULT_MANIFEST_DIR",
     "ENTRIES",
     "MANIFEST_RELATIVE",
     "OPTIONAL_PATHS",
     "REQUIRED_FILES",
     "ManifestFailed",
+    "Runner",
     "capture",
 ]

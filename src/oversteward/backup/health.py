@@ -163,8 +163,12 @@ def disk_free(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 
-def directory_bytes(path: Path) -> int:
-    """Bytes held by the files under ``path``; a file pruned while it is walked is skipped."""
+def directory_bytes(path: Path, stat: Callable[[str], os.stat_result] = os.lstat) -> int:
+    """Bytes held by the files under ``path``.
+
+    A file gone between the listing and its ``stat`` is skipped: the daily
+    backup's prune deletes packs, and may run while this walks.
+    """
 
     def _fail(exc: OSError) -> None:
         raise exc
@@ -173,7 +177,7 @@ def directory_bytes(path: Path) -> int:
     for folder, _dirs, files in os.walk(path, onerror=_fail):
         for name in files:
             try:
-                total += os.lstat(os.path.join(folder, name)).st_size
+                total += stat(os.path.join(folder, name)).st_size
             except FileNotFoundError:
                 continue
     return total

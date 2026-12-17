@@ -471,6 +471,30 @@ class TestFreeSpace:
         (repo / "data" / "ab" / "pack").write_bytes(b"p" * 300)
         assert health.directory_bytes(repo) == 310
 
+    def test_a_pack_pruned_mid_walk_is_skipped_and_others_still_counted(self, tmp_path):
+        repo = tmp_path / "repo"
+        (repo / "data").mkdir(parents=True)
+        (repo / "data" / "kept").write_bytes(b"k" * 40)
+        (repo / "data" / "pruned").write_bytes(b"p" * 500)
+
+        def _stat(name: str):
+            if name.endswith("pruned"):
+                raise FileNotFoundError(name)
+            return os.lstat(name)
+
+        assert health.directory_bytes(repo, stat=_stat) == 40
+
+    def test_a_stat_that_fails_otherwise_raises(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "config").write_bytes(b"c")
+
+        def _stat(name: str):
+            raise PermissionError(name)
+
+        with pytest.raises(PermissionError):
+            health.directory_bytes(repo, stat=_stat)
+
     def test_an_unlistable_repository_directory_raises(self, tmp_path):
         with pytest.raises(OSError):
             health.directory_bytes(tmp_path / "absent")
