@@ -1,10 +1,14 @@
-# ABOUTME: MIDDLE service for the daily live restic backup of /home — snapshot, prune, prove a restore.
-# ABOUTME: restic.last-ok is written only after a restored file's sha256 matches its source.
+# ABOUTME: MIDDLE service for the daily live restic backup of /home — manifest, snapshot, prune, proven restore.
+# ABOUTME: restic.last-ok is written only after the rebuild manifest and a sha256-checked restore both held.
 
 """Back up ``/home/natha`` with restic while the distro runs, and prove it worked.
 
-One run is four steps, each of which must succeed before the next starts:
+One run is five steps, each of which must succeed before the next starts:
 
+0. Capture the rebuild manifest (:mod:`oversteward.backup.manifest`) into its
+   directory under the source, so the snapshot carries the system layer a
+   fresh distro is rebuilt from. A manifest that cannot be captured in full
+   fails the run before restic starts.
 1. ``restic backup`` of the source, with the regenerable trees excluded.
 2. ``restic forget`` with the retention policy and ``--prune``.
 3. Restore one randomly chosen file from the *new* snapshot into a temporary
@@ -27,11 +31,12 @@ carry the key beside the repository it unlocks.
 Exit codes:
 
 * **0** — ok: snapshot taken, retention applied, restore verified, marker written.
-* **1** — failed: a restic step failed, a source file could not be read, the
-  restore did not match, or the mirror marker could not be written. No primary
-  marker is written.
+* **1** — failed: the manifest could not be captured in full, a restic step
+  failed, a source file could not be read, the restore did not match, or the
+  mirror marker could not be written. No primary marker is written.
 * **2** — not configured: the key, the repository, restic or the source is
-  missing, so nothing was attempted. Never reads as ok.
+  missing, or the manifest directory lies outside the backed-up source, so
+  nothing was attempted. Never reads as ok.
 """
 
 from __future__ import annotations
@@ -46,6 +51,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+from oversteward.backup import manifest
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -97,11 +104,20 @@ class HomeBackupConfig:
     restic: Path = DEFAULT_RESTIC
     #: Where the marker's mirror goes; ``None`` means the password file's directory.
     mirror_dir: Path | None = None
+    #: Where the rebuild manifest goes; ``None`` means its place under the source.
+    manifest_dir: Path | None = None
 
     @property
     def mirror(self) -> Path:
         """The directory the marker is mirrored into."""
         return self.mirror_dir if self.mirror_dir is not None else self.password_file.parent
+
+    @property
+    def manifest(self) -> Path:
+        """The directory the rebuild manifest is captured into."""
+        if self.manifest_dir is not None:
+            return self.manifest_dir
+        return self.source / manifest.MANIFEST_RELATIVE
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +150,7 @@ class StepFailed(Exception):
 
 Runner = Callable[[Sequence[str]], RunResult]
 Chooser = Callable[[Sequence[Path]], Path]
+Capturer = Callable[[Path], object]
 
 
 def run_command(argv: Sequence[str]) -> RunResult:
@@ -174,6 +191,22 @@ def verify_candidates(source: Path, started: float) -> list[Path]:
     return sorted(found)
 
 
+def capture_manifest(target: Path) -> tuple[str, ...]:
+    """Capture the rebuild manifest from this distro into ``target``."""
+    return manifest.capture(target, run_command)
+
+
+def _manifest_problem(config: HomeBackupConfig) -> str | None:
+    """Why the manifest would not reach the snapshot, or ``None`` when it would."""
+    source = config.source.resolve()
+    target = config.manifest.resolve()
+    if not target.is_relative_to(source) or target == source:
+        return f"manifest dir {config.manifest} is not inside the backed-up source {config.source}"
+    if _is_excluded(target, source):
+        return f"manifest dir {config.manifest} is under an excluded tree"
+    return None
+
+
 def preflight(config: HomeBackupConfig) -> list[str]:
     """Everything missing before a run can start; empty means configured."""
     problems = []
@@ -187,6 +220,8 @@ def preflight(config: HomeBackupConfig) -> list[str]:
         problems.append(f"{config.repository} is not an initialised restic repository")
     if not config.source.is_dir():
         problems.append(f"source directory missing: {config.source}")
+    elif problem := _manifest_problem(config):
+        problems.append(problem)
     return problems
 
 
@@ -316,13 +351,21 @@ def _ok_headline(config: HomeBackupConfig, summary: dict, chosen: Path, digest: 
     )
 
 
+def _capture(config: HomeBackupConfig, capture: Capturer) -> None:
+    try:
+        capture(config.manifest)
+    except manifest.ManifestFailed as failure:
+        raise StepFailed("manifest", str(failure)) from None
+
+
 def run_backup(
     config: HomeBackupConfig = HomeBackupConfig(),
     run: Runner = run_command,
     choose: Chooser = random.SystemRandom().choice,
     now: Callable[[], datetime] = datetime.now,
+    capture: Capturer = capture_manifest,
 ) -> BackupOutcome:
-    """Run backup, forget, verify and the marker in order; stop at the first failure."""
+    """Run manifest, backup, forget, verify and the marker in order; stop at the first failure."""
     problems = preflight(config)
     if problems:
         return BackupOutcome(
@@ -332,6 +375,7 @@ def run_backup(
         )
     started = now().timestamp()
     try:
+        _capture(config, capture)
         summary = _backup(config, run)
         _forget(config, run)
         chosen, digest = _verify(config, run, summary["snapshot_id"], choose, started)
@@ -343,7 +387,11 @@ def run_backup(
     return BackupOutcome(
         EXIT_OK,
         _ok_headline(config, summary, chosen, digest),
-        (f"marker: {marker}", f"mirror: {config.mirror / LAST_OK_NAME}"),
+        (
+            f"manifest: {config.manifest}",
+            f"marker: {marker}",
+            f"mirror: {config.mirror / LAST_OK_NAME}",
+        ),
     )
 
 
@@ -367,9 +415,11 @@ __all__ = [
     "SOURCE_EXCLUDES",
     "VERIFY_GLOBS",
     "BackupOutcome",
+    "Capturer",
     "HomeBackupConfig",
     "RunResult",
     "StepFailed",
+    "capture_manifest",
     "exclude_patterns",
     "preflight",
     "render",
