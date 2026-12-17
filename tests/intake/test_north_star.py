@@ -23,6 +23,9 @@ STAR = NorthStar(repo="aigranthelper", branch="staging", doc="docs/north-star.md
         ("> **North star**: Coverage", "Coverage"),
         ("**North star: Match quality**", "Match quality"),
         ("North star: Match quality  \r", "Match quality"),
+        ("North star: `hygiene`", "hygiene"),
+        ("North star: _ops_", "ops"),
+        ("- **North star:** `Match quality`", "Match quality"),
     ],
 )
 def test_a_named_row_matches_and_is_returned(body: str, row: str) -> None:
@@ -68,6 +71,24 @@ def test_a_fence_closes_only_on_its_own_character_and_length() -> None:
 
 def test_an_info_string_line_inside_a_fence_does_not_close_it() -> None:
     assert north_star_line("```\n```python\nNorth star: inside\n```") is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "- Example:\n    ```\n    North star: Match quality\n    ```",
+        "> ```\n> North star: Match quality\n> ```",
+        "- ```\n  North star: Match quality\n  ```",
+        "1. ~~~\n   North star: ops\n   ~~~",
+    ],
+    ids=["list-indented", "blockquote", "list-marker", "numbered-tilde"],
+)
+def test_a_fence_inside_a_list_item_or_blockquote_hides_the_line(body: str) -> None:
+    assert north_star_line(body) is None
+
+
+def test_a_line_after_a_blockquote_fence_closes_matches() -> None:
+    assert north_star_line("> ```\n> North star: inside\n> ```\nNorth star: ops") == "ops"
 
 
 def test_an_unclosed_fence_hides_the_rest_of_the_body() -> None:
