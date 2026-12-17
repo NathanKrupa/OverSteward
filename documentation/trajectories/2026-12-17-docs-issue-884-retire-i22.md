@@ -5,7 +5,8 @@ branch: docs/issue-884-retire-i22
 issues:
   - oversteward#884
 session_kind: in-session-pickup
-duration: 60min
+duration: 75min
+reviewer: PASS findings=0 tokens=1846077
 ---
 
 # Trajectory — retire I-22, add the AG staging boot-guard invariant, rewrite the docs-author capture flow
