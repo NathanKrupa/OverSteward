@@ -657,3 +657,49 @@ def test_a_scorecard_that_cannot_be_started_is_unreadable(tmp_path, capsys):
     code, out, *_ = run_sweep(tmp_path, capsys, scorecards=broken)
     assert code == 1
     assert "scorecard could not be read — could not run it" in out
+
+
+def test_last_week_reads_the_verdict_and_record_the_measurement_when_both_are_in_the_ledger(
+    tmp_path, capsys
+):
+    rows = [
+        reviewed_row(NOW - timedelta(days=8), **{"Match quality": 1}),
+        *measured_rows(NOW - timedelta(days=1), "r-unrecorded", **{"Match quality": 2}),
+    ]
+    scorecards = Scorecards(0, scorecard_doc(**{"Match quality": 5}))
+    code, out, _, ledger, *_ = run_sweep(tmp_path, capsys, scorecards=scorecards, ledger_rows=rows)
+    assert code == 0
+    line = next(line for line in out.splitlines() if line.strip().startswith("Match quality"))
+    assert line.split()[2:5] == ["5", "1", "+4"]
+    recorded = record(ledger, ["grantspider"], "grantspider", "on course", NOW)
+    assert recorded["values"] == {"Match quality": 5}
+
+
+def test_record_copies_the_newest_measurement_whatever_its_place_in_the_file(tmp_path, capsys):
+    rows = [*measured_rows(NOW - timedelta(hours=1), "r-new", a=2),
+            *measured_rows(NOW - timedelta(hours=5), "r-old", a=1)]
+    code, _, _, ledger = run_record(tmp_path, capsys, rows)
+    assert code == 0
+    assert ledger.rows()[-1]["measured_run"] == "r-new"
+
+
+def test_a_first_review_with_a_null_valued_row_raises_no_flag(tmp_path, capsys):
+    doc = json.dumps({"schema": "north-star-scorecard/1", "measured_at": "x",
+                      "rows": [{"row": "Match quality", "value": None, "target": 10,
+                                "status": "unmeasured", "evidence": None}]})
+    pulls = Pulls(pull(1, "North star: Match quality"))
+    code, out, *_ = run_sweep(tmp_path, capsys, scorecards=Scorecards(0, doc), pulls=pulls)
+    assert code == 0
+    assert "FLAG" not in out
+
+
+def test_merged_pulls_refuses_a_count_that_changed_between_pages():
+    pages = [search_page([pr_node(1)], 2, "c1"), search_page([pr_node(2)], 1)]
+    calls = []
+
+    def run(args):
+        calls.append(args)
+        return pages[len(calls) - 1]
+
+    with pytest.raises(TruncatedReadError, match="GitHub counts 1, 2"):
+        GithubMergedPulls(run=run)(GS, "staging", NOW)
