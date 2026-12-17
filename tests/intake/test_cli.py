@@ -1,4 +1,4 @@
-# ABOUTME: Tests for scripts/intake.py — the queue, displaced, backfill and labels verbs and exit codes.
+# ABOUTME: Tests for scripts/intake.py: queue, displaced, north-star, backfill, labels, exit codes.
 # ABOUTME: GitHub is replaced by injected fakes; the setup shell is run end to end against a stub gh.
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import pytest
 
 from oversteward.board.config import RepoRef
 from oversteward.intake.github import GhError
+from oversteward.north_star import NorthStar, NorthStarDeclarationError
 
 from .conftest import gh_row
 
@@ -76,7 +77,11 @@ class FakeGitHub:
         self.posted.append((full_name, number, body))
 
 
-def _deps(fake, repos=(AG, OS)):
+def _no_north_star(repo_id):
+    return None
+
+
+def _deps(fake, repos=(AG, OS), north_star=_no_north_star):
     return cli.Deps(
         repos=list(repos),
         list_issues=fake.list_issues,
@@ -84,6 +89,7 @@ def _deps(fake, repos=(AG, OS)):
         upsert_label=fake.upsert_label,
         issue_comments=fake.issue_comments,
         comment_issue=fake.comment_issue,
+        north_star=north_star,
     )
 
 
@@ -125,6 +131,88 @@ def test_an_unknown_repo_exits_two(capsys):
     fake = FakeGitHub({})
     assert cli.main(["displaced", "nope", "1"], deps=_deps(fake)) == 2
     assert "nope" in capsys.readouterr().err
+
+
+# --- north-star ------------------------------------------------------------
+
+AG_STAR = NorthStar(repo="aigranthelper", branch="staging", doc="docs/vision.md", scorecard=None)
+STAR_ISSUES = [
+    gh_row(20, title="Unnamed", body="Capability: ag.studio\n## Acceptance"),
+    gh_row(21, title="Named", body="Capability: ag.studio\n**North star:** Match quality"),
+]
+
+
+def _declares_ag(repo_id):
+    return AG_STAR if repo_id == "aigranthelper" else None
+
+
+def _star_deps(fake):
+    return _deps(fake, north_star=_declares_ag)
+
+
+def test_north_star_notice_names_the_issue_and_the_line_and_exits_zero(capsys):
+    fake = FakeGitHub({AG.full_name: STAR_ISSUES})
+    assert cli.main(["north-star", "aigranthelper", "20"], deps=_star_deps(fake)) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("NOTICE: aigranthelper#20 names no `North star: <row>` line")
+    assert "never a refusal" in out
+
+
+def test_north_star_prints_the_named_row_without_a_notice(capsys):
+    fake = FakeGitHub({AG.full_name: STAR_ISSUES})
+    assert cli.main(["north-star", "aigranthelper", "21"], deps=_star_deps(fake)) == 0
+    out = capsys.readouterr().out
+    assert out == "aigranthelper#21 North star: Match quality\n"
+
+
+def test_north_star_for_an_undeclared_repo_gives_no_notice_and_reads_nothing(capsys):
+    fake = FakeGitHub({}, broken=frozenset({OS.full_name}))
+    assert cli.main(["north-star", "oversteward", "20"], deps=_star_deps(fake)) == 0
+    out = capsys.readouterr().out
+    assert "NOTICE" not in out
+    assert out == "oversteward declares no north star: no `North star:` line expected\n"
+
+
+def test_north_star_exits_one_when_the_target_is_not_open(capsys):
+    fake = FakeGitHub({AG.full_name: STAR_ISSUES})
+    assert cli.main(["north-star", "aigranthelper", "99"], deps=_star_deps(fake)) == 1
+    captured = capsys.readouterr()
+    assert "aigranthelper#99 is not an open issue" in captured.err
+    assert "NOTICE" not in captured.out
+
+
+def test_north_star_exits_one_when_github_cannot_be_read(capsys):
+    fake = FakeGitHub({}, broken=frozenset({AG.full_name}))
+    assert cli.main(["north-star", "aigranthelper", "20"], deps=_star_deps(fake)) == 1
+    captured = capsys.readouterr()
+    assert "gh failed" in captured.err
+    assert "NOTICE" not in captured.out
+
+
+def test_north_star_exits_two_for_an_unknown_repo(capsys):
+    fake = FakeGitHub({})
+    assert cli.main(["north-star", "nope", "1"], deps=_star_deps(fake)) == 2
+    assert "unknown repo 'nope'" in capsys.readouterr().err
+
+
+def test_north_star_exits_two_on_a_malformed_declaration(capsys):
+    def malformed(repo_id):
+        raise NorthStarDeclarationError("aigranthelper: north_star must be a mapping")
+
+    fake = FakeGitHub({AG.full_name: STAR_ISSUES})
+    deps = _deps(fake, north_star=malformed)
+    assert cli.main(["north-star", "aigranthelper", "20"], deps=deps) == 2
+    captured = capsys.readouterr()
+    assert "north_star must be a mapping" in captured.err
+    assert "Traceback" not in captured.err
+    assert captured.out == ""
+
+
+def test_the_live_north_star_lookup_reads_the_registry():
+    deps = cli._live_deps()
+    star = deps.north_star("grantspider")
+    assert star is not None and star.doc
+    assert deps.north_star("oversteward") is None
 
 
 # --- queue -----------------------------------------------------------------

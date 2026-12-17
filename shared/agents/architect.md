@@ -200,6 +200,13 @@ from open issues and PRs at read time, and this line is the one attribution it
 takes over inferring from named paths. `/dispatch` warns when an issue lacks it,
 and never refuses.
 
+When the target repo declares a north star (read step 4), its second line is
+`North star: <row>`, naming the scorecard row the `Scope` section says the plan
+moves, or `hygiene` / `ops` for maintenance that serves no single row. A repo
+that declares none gets no such line. `/dispatch` warns when a declared repo's
+issue lacks it (`scripts/intake.py north-star`), and never refuses; the weekly
+north-star review reads the same line off each merged PR.
+
 **Bounded by `output_max_lines`.** Count what you are about to return — pipe it
 through `wc -l` — before you answer; a ceiling nobody measures against is prose.
 Over it, tighten `Changes` first: an entry may lose its rationale and keep its

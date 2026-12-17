@@ -2404,8 +2404,9 @@ capabilities:
   entry_points: [/dispatch, /project-status, scripts/intake.py, scripts/shelve_sweep.py]
   invariants: [I-1, I-2, I-3, I-12, I-13, I-15, I-16, I-23]
   liabilities: [H1-2, L-DOC-1]
-  current_shape: intake/ (9 modules, 781 lines) ranks ci-red, then tribe work first (OS#613), and its
-    line.py refuses dispatch while a ci-red or dispatch-paused issue is open (OS#658); shelve/ (5, 1,122)
+  current_shape: intake/ (10 modules, 865 lines) ranks ci-red, then tribe work first (OS#613), and its
+    line.py refuses dispatch while a ci-red or dispatch-paused issue is open (OS#658); north_star.py reads
+    an issue's `North star:` row for a preflight notice, never a refusal (OS#892); shelve/ (5, 1,122)
     sweeps idle PRs. The playbook and SKILL.md disagree on whether a docs/ PR blocks dispatch (L-DOC-1), and
     /project-status lacks cycle time (H1-2).
   target_shape: One statement of the in-flight rule (L-DOC-1), and in-flight work derived from GitHub
