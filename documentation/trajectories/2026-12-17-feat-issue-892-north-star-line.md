@@ -5,7 +5,8 @@ branch: feat/issue-892-north-star-line
 issues:
   - oversteward#892
 session_kind: in-session-pickup
-duration: 60min
+duration: 75min
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness usage 1077341)
 ---
 
 # Trajectory — issues name the north-star row they move, with a dispatch preflight notice
@@ -53,6 +54,14 @@ builds the line, its one matcher, and the notice on top of that reader.
   `ERROR`, and the CLI's own `ERROR:` stderr, echoed in pytest's captured
   output, matched. Matching `ERROR ` (pytest's own error prefix) and printing
   each run's summary line showed three ordinary kills.
+- Round 1 (PASS-WITH-FINDINGS, two defects). A fence opened after a
+  blockquote `>` or a list indent did not hide the line inside it, though the
+  docstring, the SKILL notice and the acceptance all say a fenced line does
+  not count; and a row in backticks came back with a trailing backtick, which
+  OS#891 would count as a different row. The fence pattern now allows any
+  blockquote, indent or list-marker prefix, and the row loses trailing
+  emphasis and code-span markup. Each fix landed with a test seen red first,
+  and the re-run mutation pass (33 mutants) adds four that each kill.
 
 ## What worked
 
@@ -61,6 +70,8 @@ builds the line, its one matcher, and the notice on top of that reader.
 - [tooling] A cross-test between the stdlib filer and the intake matcher — the filer cannot import the matcher, so the test is the only thing that keeps the line it writes readable by the line's one reader.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
+
+- [functional][minutes] The fence rule copied CommonMark's top-level form (`^ {0,3}`) while the line rule accepted any `>` or list prefix, so a fenced example inside a list item still counted as a declaration — two rules reading one body disagreed on what a line's prefix may be → remedy: give the fence and the line the same prefix vocabulary, and fixture each container (list, blockquote, numbered).
 
 - [tooling][minutes] The mutation classifier read the CLI's `ERROR:` stderr lines, echoed in pytest's captured output, as pytest collection errors and called three real kills INVALID — a prefix match on `ERROR` cannot tell the two apart → remedy: match `ERROR ` with the space, and print pytest's summary line beside every verdict.
 
