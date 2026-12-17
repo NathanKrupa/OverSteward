@@ -57,8 +57,12 @@ Every publish snapshots the prior state into `HelpArticleRevision` (append-only)
 mistake is recoverable and the admin renders a readable unified diff. That is the safety
 net, not your permission slip.
 
-**Staging and production share one database** (aigranthelper #1482). There is no
-rehearsal environment for content; the repo file *is* the rehearsal.
+**Staging has its own database**, `aigranthelper_staging` (aigranthelper #3372, since
+2026-12-17; estate invariant I-25). Help content still flows one way only: the promote
+publishes your draft into production's database, and Docs Refresh copies production's
+published articles, their screenshot rows and the live home-page blocks *into* staging's
+(see *Screenshots*). Staging's help centre is a copy of production's, not a rehearsal of
+it; the repo file *is* the rehearsal.
 
 **Never run `manage.py import_docs`.** It overwrites `title`, `summary`, `body`,
 `published` and `order` from a stale on-disk corpus that is no longer the read path, and
@@ -115,14 +119,36 @@ shape. The `screenshots:` frontmatter manifest is gone (#1459); a draft file car
 frontmatter at all.
 
 Capture is the **Docs Refresh** workflow (`.github/workflows/docs-refresh.yml`). It runs
-on every push to `main` and on `workflow_dispatch` from any branch, captures against
-staging (production 404s the smoke-login endpoint by design), and fills `storage_key`
-and `annotations`. Once your migration has deployed to staging, trigger it yourself and
-read the run:
+on every push to `main` and on `workflow_dispatch`, and captures against staging
+(production 404s the smoke-login endpoint by design). It works across two databases
+(aigranthelper #3393, #3395, #3403; `docs/DOCS_REFRESH.md` § Running it in CI):
+
+- **It seeds and photographs staging.** The demo accounts are seeded into staging's own
+  database, and the browser shoots staging's pages.
+- **It reads and fills production's help rows.** Under `config.settings.docs_refresh`,
+  every `docs` model goes through a `help_content` alias to the database production
+  serves, so `storage_key` and `annotations` land on the rows production renders. The run
+  refuses, by the names the servers report, to seed any database but staging's or to read
+  help rows from staging's (`apps/docs/services/capture_databases.py`).
+- **Then it copies public content into staging.** The `sync-staging` job copies published
+  articles, their screenshot rows and the live home-page blocks from production's database
+  into staging's, after a capture that succeeded. Dispatching with `sync_only=true` runs
+  the copy alone.
+
+Because the work list is production's rows, a row your data migration declares is
+captured only once the promote has applied that migration to production; the promote's
+own run picks it up. A run you dispatch before then cannot see it. Dispatch one yourself
+to re-capture rows production already holds, and read the run:
 
 ```bash
 gh workflow run docs-refresh.yml --repo NathanKrupa/aigranthelper --ref staging
 ```
+
+**Until the staging→main promote that carries aigranthelper #3403 (due 2026-12-22),
+never dispatch Docs Refresh from `main`:** `main`'s copy of the workflow predates the
+two-database flow. `git -C /home/natha/aigranthelper ls-tree origin/main
+config/settings/docs_refresh.py` prints nothing until that promote lands; once it lists
+the file, this paragraph is obsolete and should be deleted.
 
 It prunes only B2 blobs no row claims. A declared row whose capture failed is **kept**
 and reported as "Declared but not captured" — fix the route, selector or context; never
