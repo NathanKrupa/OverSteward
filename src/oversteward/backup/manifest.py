@@ -1,5 +1,5 @@
-# ABOUTME: MIDDLE service capturing the rebuild manifest — packages, apt sources and keys, wsl.conf, units.
-# ABOUTME: Written under /home so restic carries it; any capture that fails leaves no manifest, never a partial.
+# ABOUTME: MIDDLE service capturing the rebuild manifest — packages, apt, wsl.conf, units.
+# ABOUTME: Written under /home so restic carries it; a failed capture leaves no partial.
 
 """Capture what a fresh distro is rebuilt from, beside the home the restic backup carries.
 

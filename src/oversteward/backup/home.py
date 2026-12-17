@@ -1,5 +1,5 @@
-# ABOUTME: MIDDLE service for the daily live restic backup of /home — manifest, snapshot, prune, proven restore.
-# ABOUTME: restic.last-ok is written only after the rebuild manifest and a sha256-checked restore both held.
+# ABOUTME: MIDDLE service for the daily live restic backup of /home — manifest, snapshot, prune.
+# ABOUTME: restic.last-ok is written only after a full manifest and a sha256-checked restore.
 
 """Back up ``/home/natha`` with restic while the distro runs, and prove it worked.
 

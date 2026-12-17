@@ -1,5 +1,5 @@
-# ABOUTME: Tests for the rebuild manifest — every entry captured, or none: a failed capture leaves no partial.
-# ABOUTME: A fake root and a fake command runner stand in for the distro; nothing reads the real /etc.
+# ABOUTME: Tests for the rebuild manifest — every entry captured, or none at all.
+# ABOUTME: A fake root and fake command runner stand in for the distro; the real /etc is never read.
 
 """The manifest is what a fresh distro is rebuilt from, so a partial one is worse than none.
 
@@ -106,7 +106,7 @@ class TestCompleteCapture:
     def test_a_flat_sources_list_alone_is_enough(self, tmp_path):
         root = _root(tmp_path)
         (root / "etc/apt/sources.list.d/ubuntu.sources").unlink()
-        (root / "etc/apt/sources.list").write_text("deb http://archive.ubuntu.com/ubuntu noble main\n")
+        (root / "etc/apt/sources.list").write_text("deb http://archive.ubuntu.com/ubuntu noble\n")
         target = _capture(tmp_path, root=root)
         assert (target / "apt" / "sources.list").read_text().startswith("deb ")
 

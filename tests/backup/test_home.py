@@ -1,4 +1,4 @@
-# ABOUTME: Tests for the daily restic backup of /home — preflight, manifest, retention, verified restore.
+# ABOUTME: Tests for the daily restic backup of /home — preflight, manifest, retention, restore.
 # ABOUTME: A fake restic drives the unit tests; one real-restic run uses a throwaway repo in tmp_path.
 
 """``restic.last-ok`` may only appear after a snapshot was taken, pruned and proved.
@@ -450,7 +450,8 @@ class TestManifestStep:
         config = _setup(tmp_path)
         _run(config, FakeRestic())
         before = _last_ok(config).read_bytes()
-        outcome = _run(config, FakeRestic(), FakeCapture(error="dpkg --get-selections printed nothing"))
+        failing = FakeCapture(error="dpkg --get-selections printed nothing")
+        outcome = _run(config, FakeRestic(), failing)
         assert outcome.exit_code == EXIT_FAILED
         assert _last_ok(config).read_bytes() == before
 
