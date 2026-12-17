@@ -5,7 +5,8 @@ branch: feat/issue-895-retire-wsl-export
 issues:
   - oversteward#895
 session_kind: in-session-pickup
-duration: 60min
+duration: 90min
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness usage 2926391: input 53, cache creation 128251, cache read 2781462, output 16625)
 ---
 
 # Trajectory — retire the WSL export; the restic backup carries the rebuild manifest
@@ -51,6 +52,10 @@ the system layer, and the export leg comes out everywhere (OS#895).
 - The claim check before review found one false claim of mine: the runbook said
   the PostgreSQL apt key ships in `postgresql-common`, but `dpkg -S` says no
   package owns it. Corrected to name where its setup script put it.
+
+- Round-1 review: PASS-WITH-FINDINGS, two pins. The manifest row had no test at exactly
+  48 h, and none for an absent or unparseable entry time. Both are now pinned, and each
+  kills the reviewer's own mutant (`>` to `>=`; the narrowed `except`).
 
 ## What worked
 
