@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import stat
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +28,7 @@ from oversteward.north_star.sources import (
     MergedPull,
     ScorecardCli,
     ScorecardRun,
+    ScorecardUnavailableError,
     search_query,
 )
 
@@ -623,3 +625,34 @@ def test_claude_md_runs_the_north_star_review_at_session_start():
         ".venv/bin/python scripts/north_star_review.py      # whether the work still serves its north star"
     ]
     assert "**North-star review** (`scripts/north_star_review.py`" in section
+
+
+def test_a_ledger_that_cannot_be_written_is_exit_one(tmp_path, capsys):
+    blocker = tmp_path / "state"
+    blocker.write_text("a file where the ledger's directory should be")
+    code = script.main([], registry_path=registry_file(tmp_path),
+                       ledger=NorthStarLedger(blocker / "ledger.jsonl"), now=lambda: NOW,
+                       run_scorecard=Scorecards(), merged_pulls=Pulls())
+    assert code == 1
+    assert "could not read or write the ledger" in capsys.readouterr().err
+
+
+def test_a_scorecard_that_cannot_be_started_is_unreadable(tmp_path, capsys):
+    def refuse(argv, **kwargs):
+        raise FileNotFoundError(argv[0])
+
+    with pytest.raises(ScorecardUnavailableError, match="could not run `scorecard --json`"):
+        ScorecardCli(run=refuse)(COMMAND, tmp_path)
+
+    def timeout(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    with pytest.raises(ScorecardUnavailableError, match="timed out"):
+        ScorecardCli(run=timeout, timeout=1)(COMMAND, tmp_path)
+
+    def broken(command, checkout):
+        raise ScorecardUnavailableError("could not run it")
+
+    code, out, *_ = run_sweep(tmp_path, capsys, scorecards=broken)
+    assert code == 1
+    assert "scorecard could not be read — could not run it" in out
