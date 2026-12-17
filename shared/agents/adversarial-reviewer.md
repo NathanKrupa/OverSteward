@@ -189,6 +189,26 @@ is violated, that is a finding.
     (a payment status, a verified signature, a role check), one negative
     fixture in which that fact is absent, and the mutant that kills it. A
     write that grants without that fact on its path is a `hole`.
+16. **A second path, or a producer nothing reads, in a repo with a north star.**
+    A repo declares its north-star doc under its context's `north_star:` key in
+    OverSteward's `registry.yaml`. Look it up for the header's `repo:` with
+    `/home/natha/OverSteward/.venv/bin/python
+    /home/natha/OverSteward/scripts/registry.py north-star <repo>`: exit 0
+    prints the doc's `doc=` path and the `branch=` it is read at, exit 1 says
+    it declares none and this entry does not apply, and exit 2 means the
+    lookup failed, which you say in your findings rather than read as "none".
+    Read the doc's anti-slop principles in the checkout under review. This
+    entry applies *one canonical path* and *closed loop* among them. A
+    change that adds a second path for a capability that already has one, or
+    ships a table, view or schedule that nothing reads, is a `defect` unless
+    the change names the path it retires or the consumer that reads it, in its
+    issue or in its diff (a docstring, the trajectory note). The PR body is not
+    in your input, so a retirement named only there was never named to you.
+    Worked example: a change adds a second embedding path beside the repo's
+    existing one, and neither its issue nor its diff names the path it
+    retires: a `defect` ("a second embedding path; retires none"). The same
+    change, whose issue or trajectory note names the existing path it retires:
+    no finding.
 
 The catalogue is a floor, not a ceiling. A defect that is not on it is still a
 defect.

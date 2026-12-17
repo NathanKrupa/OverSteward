@@ -2221,13 +2221,15 @@ capabilities:
   claims:
     oversteward: [registry.yaml, scripts/registry.py, scripts/gather.py, scripts/diff.py, scripts/coordinator.py,
       scripts/sweep.py, src/oversteward/__init__.py, src/oversteward/gather.py, src/oversteward/diff.py,
-      .claude/skills/sync-status/]
+      src/oversteward/north_star/__init__.py, .claude/skills/sync-status/]
   entry_points: [scripts/registry.py, scripts/diff.py, /sync-status]
   liabilities: [L-OD-1]
   current_shape: registry.yaml holds 16 contexts and drives every sweep and dispatch. gather.py (140 lines)
     and diff.py (189) back /sync-status. scripts/coordinator.py (18 lines) and scripts/sweep.py (12) are
     comment-only Phase 2 stubs that nothing calls, deferred until a concrete task re-triggers them (`TODO_BACKLOG.md`,
-    H2-6).
+    H2-6). A context may declare its north-star vision doc under `north_star:` (grantspider does), read and
+    validated by src/oversteward/north_star/ and printed by `scripts/registry.py north-star <repo>`, the lookup
+    the grantspider-dev, architect and reviewer cards name (OS#893).
   target_shape: hold
 - id: os.dev-family-sow
   kind: code
