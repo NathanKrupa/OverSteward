@@ -5,7 +5,8 @@ branch: feat/issue-891-north-star-review
 issues:
   - oversteward#891
 session_kind: in-session-pickup
-duration: see final report (measured from the start stamp)
+duration: 25min
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown (harness usage: output 13826, cache read 1264074, cache creation 122365)
 ---
 
 # Trajectory — a weekly north-star review as the tenth session-start sweep
@@ -44,6 +45,13 @@ reach each check alone. The third indicted the code: the first flag's
 "has a prior verdict" guard was redundant, because a row with no prior value
 already reads as moved, so the guard was removed rather than pinned.
 
+Round 1 came back PASS-WITH-FINDINGS with three pins, each a mutant that the
+suite left green: last week's column and `record` both read the right row only
+because no fixture held a verdict and a newer measurement together; a first
+review's null-valued row relied on an untested `has_previous` term; and the
+merged-PR read's changed-count conjunct had no fixture. Each got one fixture,
+and each reviewer mutant was re-run red against it.
+
 ## What worked
 
 - [design] Injecting the clock, the scorecard runner and the merged-PR reader into one `sweep()` — every acceptance bullet became a fixture test with no network, and the live registry run needed nothing but a scratch `HOME` for the ledger.
@@ -52,11 +60,13 @@ already reads as moved, so the guard was removed rather than pinned.
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [functional][minutes] Ledger-parse fixtures that were malformed in two ways at once — the first check raised before the one under test, so mutating the second check left them green → remedy: build each negative fixture malformed in exactly the one way its check refuses.
+- [process][minutes] The reviewer wait loop watched a fixed `review1.done` name in the session scratchpad, which an earlier run had already left there — it ended at once, and the verdict check ran on an empty capture and recorded a blind round that never happened → remedy: wait on the reviewer's PID (`timeout N tail --pid`), never on a fixed-name marker in a shared scratchpad.
 - [process][trivial] `git checkout -b` after `cd <worktree>` was refused by the main-worktree guard — the hook judged the command before the `cd` took effect → remedy: rename the session branch with `git -C <worktree> branch -m`.
 
 ## What was learned
 
 - [design] A survivor on a guard that another rule already implies is a redundancy finding, not a missing test — removing the guard is the fix, pinning it adds decoration → promote: none.
+- [functional] A selector fixture must hold every row kind the selector chooses between — a "newest verdict" test with no measured rows cannot tell the verdict from the measurement → promote: none.
 - [process] Changing the session-start sweep count ripples into three other sweeps' doctrine tests that assert the heading — grep the tests for the heading before scoping the file count → promote: none.
 
 ## Tools
