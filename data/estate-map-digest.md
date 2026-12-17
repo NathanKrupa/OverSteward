@@ -77,7 +77,7 @@
 - `os.registry` · live · The manifest of managed contexts, and the read-only gather and diff behind /sync-status.
 - `os.dev-family-sow` · live · Canonical worktree/guard/env scripts and hooks, deployed to repos by sow; nightly `sync_repos` timer.
 - `os.session-sweeps` · live · The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health, CI red, Grokbot's issues and CRM tasks, and the operator-steps channel to Todoist.
-- `os.backup` · live · The laptop backups: a readiness-gated monthly WSL export, a daily restic backup of /home/natha, and the backup health sweep.
+- `os.backup` · live · The laptop backups: a daily restic backup of /home/natha carrying a rebuild manifest of the system layer, and the backup health sweep.
 - `os.telegraph` · live · Membrane over the GitHub-issue bus (Epic Conductor + cross-repo issue filer); transport is Claude Code Remote Control.
 - `os.vintner` · live · `/pipeline-status` GS→AG funnel; reads one read-only DSN (`VINTNER_RESEARCH_DATABASE_URL`, GS Neon).
 - `os.dream-kaizen` · live · Transcript → memory consolidation (systemd timer); kaizen queue from Fiscus lesson clusters + `kaizen` issues, plus the skill miner and trajectory-tag lint.

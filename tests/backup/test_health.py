@@ -1,5 +1,5 @@
-# ABOUTME: Tests for the backup health sweep — snapshot, verified restore, export, E: free, AG/GS restores.
-# ABOUTME: A fake restic/systemctl runner, an injected clock and free-space reader drive every fixture.
+# ABOUTME: Tests for the backup health sweep — snapshot, verified restore, manifest, E: free, AG/GS restores.
+# ABOUTME: A fake restic/systemctl runner, an injected clock and disk readers drive every fixture.
 
 """Each RED row has a fixture on both sides of its edge, and each exit code its own case.
 
@@ -33,14 +33,17 @@ from oversteward.backup.health import (
     render,
 )
 from oversteward.backup.home import HomeBackupConfig, RunResult, run_backup
+from oversteward.backup import manifest
+from oversteward.backup.manifest import ENTRIES, MANIFEST_RELATIVE
+from tests.backup.test_manifest import FakeRunner as FakeManifestRunner
+from tests.backup.test_manifest import _root as manifest_root
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2030, 1, 20, 12, 0, 0, tzinfo=timezone.utc)
 LATEST_ID = "d0bfed749b71339d8602f0b865fba0c4a617e66fd7e193894b84eda3b7d148fa"
 OTHER_ID = "112625f1d6e6e77d3af8a95e50c88570e74ac01b9f1db18e1e24a29ffa50571b"
-DISTRO = "Ubuntu-24.04"
 KEY_TEXT = "correct horse battery staple"
-ARCHIVE_BYTES = 1000
+REPO_BYTES = 1000
 AG_MARKER = "aigranthelper.last-ok"
 GS_MARKER = "grantspider.last-ok"
 DUMP_KEY = "db-backups/research/20300101T030000Z_scheduled.dump"
@@ -64,14 +67,9 @@ def _restore_text(restored: datetime, created: datetime | None = None, key: str 
     return f"{_utc(restored)} {_utc(created)} {key}\n"
 
 
-def _archive_name(day) -> str:
-    return f"{DISTRO}_{day.isoformat()}.tar"
-
-
 def _setup(tmp_path: Path) -> BackupHealthConfig:
-    """A healthy estate: fresh snapshot, matching marker and mirror, a 10-day-old export."""
-    export_dir = tmp_path / "E" / "WSLBackups"
-    repo = export_dir / "restic"
+    """A healthy estate: fresh snapshot holding a fresh manifest, matching marker and mirror."""
+    repo = tmp_path / "E" / "WSLBackups" / "restic"
     repo.mkdir(parents=True)
     (repo / "config").write_bytes(b"restic repo config")
     key = tmp_path / "C" / "WslResilience" / "restic.key"
@@ -86,9 +84,6 @@ def _setup(tmp_path: Path) -> BackupHealthConfig:
     marker = _marker_text(NOW - timedelta(hours=7))
     (state / "restic.last-ok").write_text(marker)
     (key.parent / "restic.last-ok").write_text(marker)
-    export_day = (NOW - timedelta(days=10)).date()
-    (export_dir / _archive_name(export_day)).write_bytes(b"x" * ARCHIVE_BYTES)
-    (key.parent / "export.last-ok").write_text(f"{export_day.isoformat()}\r\n")
     restores = tmp_path / "estate-restore"
     restores.mkdir()
     for name in (AG_MARKER, GS_MARKER):
@@ -98,8 +93,7 @@ def _setup(tmp_path: Path) -> BackupHealthConfig:
         key=key,
         restic=restic,
         state_dir=state,
-        export_dir=export_dir,
-        distro=DISTRO,
+        manifest_dir=tmp_path / "home" / MANIFEST_RELATIVE,
         restore_marker_dir=restores,
     )
 
@@ -113,8 +107,21 @@ def _snapshots_json(age: timedelta | None, snapshot_id: str = LATEST_ID) -> str:
     ) + "\n"
 
 
+def _node(path: Path, kind: str, age: timedelta) -> str:
+    when = (NOW - age).astimezone(timezone(timedelta(hours=-5)))
+    return json.dumps({
+        "name": path.name, "type": kind, "path": str(path),
+        "mtime": when.isoformat(), "message_type": "node", "struct_type": "node",
+    })
+
+
 class FakeRunner:
-    """Answers ``restic snapshots`` and ``systemctl --user show``; records every call."""
+    """Answers ``restic snapshots``, ``restic ls`` and ``systemctl --user show``; records calls.
+
+    ``restic ls`` answers as restic does for the manifest directory: the snapshot,
+    the directory itself, then its direct children, each captured ``manifest_age``
+    ago unless ``entry_ages`` names another age for it.
+    """
 
     def __init__(
         self,
@@ -124,10 +131,20 @@ class FakeRunner:
         snapshots: RunResult | None = None,
         service_state: str = "inactive",
         systemctl: RunResult | None = None,
+        manifest_age: timedelta = timedelta(hours=7),
+        entries: dict[str, str] | None = None,
+        entry_ages: dict[str, timedelta] | None = None,
+        manifest_dir_present: bool = True,
+        ls: RunResult | None = None,
     ):
         self.calls: list[list[str]] = []
         self.snapshots = snapshots or RunResult(0, _snapshots_json(snapshot_age, snapshot_id), "")
         self.systemctl = systemctl or RunResult(0, f"ActiveState={service_state}\n", "")
+        self.manifest_age = manifest_age
+        self.entries = ENTRIES if entries is None else entries
+        self.entry_ages = entry_ages or {}
+        self.manifest_dir_present = manifest_dir_present
+        self.ls = ls
 
     def __call__(self, argv: Sequence[str]) -> RunResult:
         argv = list(argv)
@@ -136,16 +153,32 @@ class FakeRunner:
             return self.systemctl
         if argv[1] == "snapshots":
             return self.snapshots
+        if argv[1] == "ls":
+            return self.ls or RunResult(0, self._ls(Path(argv[5])), "")
         raise AssertionError(f"unexpected command {argv}")
+
+    def _ls(self, where: Path) -> str:
+        lines = [json.dumps({"id": LATEST_ID, "message_type": "snapshot",
+                             "struct_type": "snapshot"})]
+        if self.manifest_dir_present:
+            lines.append(_node(where, "dir", self.manifest_age))
+            lines += [
+                _node(where / name, kind, self.entry_ages.get(name, self.manifest_age))
+                for name, kind in self.entries.items()
+            ]
+        return "\n".join(lines) + "\n"
 
 
 def _free(multiple: float):
-    return lambda _path: int(ARCHIVE_BYTES * multiple)
+    return lambda _path: int(REPO_BYTES * multiple)
 
 
-def _check(config: BackupHealthConfig, runner: FakeRunner | None = None, *, free=2.0):
+def _check(
+    config: BackupHealthConfig, runner: FakeRunner | None = None, *, free=2.0, size=REPO_BYTES
+):
     return check_health(
-        config, run=runner or FakeRunner(), now=lambda: NOW, free_bytes=_free(free)
+        config, run=runner or FakeRunner(), now=lambda: NOW, free_bytes=_free(free),
+        repo_bytes=lambda _path: size,
     )
 
 
@@ -164,16 +197,22 @@ class TestHealthy:
         report = _check(_setup(tmp_path))
         assert report.exit_code == EXIT_MEASURED, render(report)
         assert [row.name for row in report.rows] == [
-            "snapshot", "verified restore", "export", "E: free", "AG restore", "GS restore",
+            "snapshot", "verified restore", "manifest", "E: free", "AG restore", "GS restore",
         ]
         assert _red_names(report) == []
         assert render(report).splitlines()[0] == "6 backup checks measured — 0 RED"
+
+    def test_the_retired_export_prints_no_row_and_no_note(self, tmp_path):
+        text = render(_check(_setup(tmp_path))).replace(str(tmp_path), "<tmp>").lower()
+        assert "export" not in text
+        assert "note" not in text
+        assert ".tar" not in text
 
     def test_snapshots_are_read_lock_free_with_the_repo_and_key(self, tmp_path):
         config = _setup(tmp_path)
         runner = FakeRunner()
         _check(config, runner)
-        (call,) = [c for c in runner.calls if c[0] == str(config.restic)]
+        (call,) = [c for c in runner.calls if c[0] == str(config.restic) and c[1] == "snapshots"]
         assert call[1:5] == ["snapshots", "--json", "--latest", "1"]
         assert "--no-lock" in call
         assert call[call.index("--repo") + 1] == str(config.repo)
@@ -204,7 +243,9 @@ class TestSnapshot:
         report = _check(_setup(tmp_path), runner)
         assert _row(report, "snapshot").status == "RUNNING"
         assert "snapshot" not in _red_names(report)
-        assert ["systemctl", "--user", "show", "home-backup.service"] == runner.calls[-1][:4]
+        assert ["systemctl", "--user", "show", "home-backup.service"] in [
+            call[:4] for call in runner.calls
+        ]
 
     def test_a_repository_with_no_snapshot_is_red(self, tmp_path):
         report = _check(_setup(tmp_path), FakeRunner(snapshot_age=None))
@@ -304,109 +345,182 @@ class TestVerifiedRestore:
         moved = BackupHealthConfig(
             repo=config.repo, key=config.key, restic=config.restic,
             state_dir=config.state_dir, mirror_dir=elsewhere,
-            export_dir=config.export_dir, distro=DISTRO,
-            restore_marker_dir=config.restore_marker_dir,
+            manifest_dir=config.manifest_dir, restore_marker_dir=config.restore_marker_dir,
         )
         assert _row(_check(moved), "verified restore").status == "OK"
 
 
-class TestExport:
-    def _only_archive(self, config: BackupHealthConfig, age_days: int, size: int = ARCHIVE_BYTES):
-        for old in config.export_dir.glob("*.tar"):
-            old.unlink()
-        day = (NOW - timedelta(days=age_days)).date()
-        (config.export_dir / _archive_name(day)).write_bytes(b"x" * size)
-        (config.key.parent / "export.last-ok").write_text(day.isoformat())
-
-    def test_44_days_old_is_green(self, tmp_path):
-        config = _setup(tmp_path)
-        self._only_archive(config, 44)
-        assert _row(_check(config), "export").status == "OK"
-
-    def test_exactly_45_days_old_is_still_green(self, tmp_path):
-        config = _setup(tmp_path)
-        self._only_archive(config, 45)
-        assert _row(_check(config), "export").status == "OK"
-
-    def test_46_days_old_is_red(self, tmp_path):
-        config = _setup(tmp_path)
-        self._only_archive(config, 46)
-        assert _row(_check(config), "export").status == "RED"
-
-    def test_a_zero_byte_archive_is_red(self, tmp_path):
-        config = _setup(tmp_path)
-        self._only_archive(config, 3, size=0)
-        assert _row(_check(config), "export").status == "RED"
-
-    def test_no_archive_is_red(self, tmp_path):
-        config = _setup(tmp_path)
-        for old in config.export_dir.glob("*.tar"):
-            old.unlink()
-        assert _row(_check(config), "export").status == "RED"
-
-    def test_the_newest_archive_is_chosen_by_its_filename_date(self, tmp_path):
-        config = _setup(tmp_path)
-        self._only_archive(config, 3)
-        stale = config.export_dir / _archive_name((NOW - timedelta(days=60)).date())
-        stale.write_bytes(b"")  # touched last, so it has the newest mtime
-        row = _row(_check(config), "export")
+class TestManifest:
+    def test_a_fresh_complete_manifest_is_green(self, tmp_path):
+        row = _row(_check(_setup(tmp_path)), "manifest")
         assert row.status == "OK", row.detail
+        assert f"all {len(ENTRIES)} entries" in row.detail
 
-    def test_another_distros_archive_is_not_this_ones_export(self, tmp_path):
+    def test_the_latest_snapshot_is_listed_lock_free_at_the_manifest_dir(self, tmp_path):
         config = _setup(tmp_path)
-        self._only_archive(config, 60)
-        fresh = (NOW - timedelta(days=1)).date().isoformat()
-        (config.export_dir / f"Debian_{fresh}.tar").write_bytes(b"x")
-        assert _row(_check(config), "export").status == "RED"
+        runner = FakeRunner()
+        _check(config, runner)
+        (call,) = [c for c in runner.calls if c[0] == str(config.restic) and c[1] == "ls"]
+        assert call[1:6] == ["ls", "--json", "--no-lock", LATEST_ID, str(config.manifest_dir)]
+        assert call[call.index("--repo") + 1] == str(config.repo)
+        assert call[call.index("--password-file") + 1] == str(config.key)
 
-    def test_an_absent_export_marker_is_a_note_not_red(self, tmp_path):
+    def test_a_snapshot_without_the_manifest_is_red(self, tmp_path):
+        row = _row(_check(_setup(tmp_path), FakeRunner(manifest_dir_present=False)), "manifest")
+        assert row.status == "RED"
+        assert "holds no rebuild manifest" in row.detail
+
+    @pytest.mark.parametrize("missing", sorted(ENTRIES))
+    def test_a_snapshot_lacking_one_entry_is_red(self, tmp_path, missing):
+        entries = {name: kind for name, kind in ENTRIES.items() if name != missing}
+        row = _row(_check(_setup(tmp_path), FakeRunner(entries=entries)), "manifest")
+        assert row.status == "RED"
+        assert f"lacks {missing}" in row.detail
+
+    def test_an_entry_of_the_wrong_type_is_red(self, tmp_path):
+        entries = {**ENTRIES, "apt": "file"}
+        row = _row(_check(_setup(tmp_path), FakeRunner(entries=entries)), "manifest")
+        assert row.status == "RED"
+        assert "lacks apt" in row.detail
+
+    def test_a_manifest_captured_47_hours_ago_is_green(self, tmp_path):
+        runner = FakeRunner(manifest_age=timedelta(hours=47))
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "OK"
+
+    def test_a_manifest_captured_exactly_48_hours_ago_is_still_green(self, tmp_path):
+        runner = FakeRunner(manifest_age=timedelta(hours=48))
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "OK"
+
+    @pytest.mark.parametrize("mtime", [None, "not a time"], ids=["absent", "unparseable"])
+    def test_an_entry_with_an_unreadable_time_is_could_not_read_not_a_crash(
+        self, tmp_path, mtime
+    ):
         config = _setup(tmp_path)
-        (config.key.parent / "export.last-ok").unlink()
-        row = _row(_check(config), "export")
-        assert row.status == "OK"
-        assert any("export.last-ok" in note for note in row.notes)
+        lines = []
+        for line in FakeRunner()._ls(config.manifest_dir).splitlines():
+            node = json.loads(line)
+            if node.get("path") == str(config.manifest_dir / "wsl.conf"):
+                node.pop("mtime")
+                if mtime is not None:
+                    node["mtime"] = mtime
+            lines.append(json.dumps(node))
+        report = _check(config, FakeRunner(ls=RunResult(0, "\n".join(lines) + "\n", "")))
+        assert _row(report, "manifest").status == "COULD NOT READ"
+        assert "mtime unreadable" in render(report)
+        assert _row(report, "snapshot").status == "OK"
+        assert report.exit_code == EXIT_COULD_NOT_READ
 
-    def test_an_export_marker_naming_another_date_is_a_note_not_red(self, tmp_path):
-        config = _setup(tmp_path)
-        (config.key.parent / "export.last-ok").write_text("2029-12-01\r\n")
-        row = _row(_check(config), "export")
-        assert row.status == "OK"
-        assert any("2029-12-01" in note for note in row.notes)
+    def test_a_manifest_captured_49_hours_ago_is_red(self, tmp_path):
+        runner = FakeRunner(manifest_age=timedelta(hours=49))
+        row = _row(_check(_setup(tmp_path), runner), "manifest")
+        assert row.status == "RED"
+        assert "limit 48 h" in row.detail
 
-    def test_a_matching_export_marker_adds_no_note(self, tmp_path):
-        assert _row(_check(_setup(tmp_path)), "export").notes == ()
+    def test_the_oldest_entry_decides_the_age(self, tmp_path):
+        # A stale entry beside fresh ones means that part of the system layer stopped refreshing.
+        runner = FakeRunner(entry_ages={"wsl.conf": timedelta(hours=49)})
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "RED"
+
+    def test_a_manifest_dated_in_the_future_is_red(self, tmp_path):
+        runner = FakeRunner(manifest_age=-timedelta(hours=1))
+        row = _row(_check(_setup(tmp_path), runner), "manifest")
+        assert row.status == "RED"
+        assert "in the future" in row.detail
+
+    def test_no_snapshot_is_red(self, tmp_path):
+        row = _row(_check(_setup(tmp_path), FakeRunner(snapshot_age=None)), "manifest")
+        assert row.status == "RED"
+        assert "no snapshot" in row.detail
+
+    def test_restic_ls_failing_is_could_not_read(self, tmp_path):
+        runner = FakeRunner(ls=RunResult(1, "", "Fatal: repository locked"))
+        report = _check(_setup(tmp_path), runner)
+        assert _row(report, "manifest").status == "COULD NOT READ"
+        assert report.exit_code == EXIT_COULD_NOT_READ
+        assert "repository locked" in render(report)
+
+    def test_unparseable_ls_output_is_could_not_read(self, tmp_path):
+        runner = FakeRunner(ls=RunResult(0, "not json\n", ""))
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "COULD NOT READ"
+
+    def test_an_unreadable_snapshot_list_makes_the_row_could_not_read(self, tmp_path):
+        runner = FakeRunner(snapshots=RunResult(1, "", "Fatal: wrong password"))
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "COULD NOT READ"
 
 
 class TestFreeSpace:
-    def test_1_0x_the_newest_archive_is_red(self, tmp_path):
-        assert _row(_check(_setup(tmp_path), free=1.0), "E: free").status == "RED"
+    def test_free_space_equal_to_the_repository_is_green(self, tmp_path):
+        assert _row(_check(_setup(tmp_path), free=1.0), "E: free").status == "OK"
 
-    def test_1_2x_the_newest_archive_is_green(self, tmp_path):
-        assert _row(_check(_setup(tmp_path), free=1.2), "E: free").status == "OK"
-
-    def test_no_archive_to_size_against_is_red(self, tmp_path):
-        config = _setup(tmp_path)
-        for old in config.export_dir.glob("*.tar"):
-            old.unlink()
-        assert _row(_check(config), "E: free").status == "RED"
-
-    def test_a_zero_byte_newest_archive_leaves_nothing_to_size_against_so_red(self, tmp_path):
-        # A zero-byte archive is a failed export, and a full drive is one way to fail.
-        config = _setup(tmp_path)
-        (config.export_dir / _archive_name((NOW - timedelta(days=1)).date())).write_bytes(b"")
-        report = check_health(config, run=FakeRunner(), now=lambda: NOW, free_bytes=lambda _p: 0)
+    def test_free_space_a_byte_short_of_the_repository_is_red(self, tmp_path):
+        report = check_health(
+            _setup(tmp_path), run=FakeRunner(), now=lambda: NOW,
+            free_bytes=lambda _p: REPO_BYTES - 1, repo_bytes=lambda _p: REPO_BYTES,
+        )
         row = _row(report, "E: free")
         assert row.status == "RED"
-        assert "zero bytes" in row.detail
+        assert "room for a fresh one" in row.detail
 
-    def test_free_space_is_read_on_the_export_drive(self, tmp_path):
+    def test_an_empty_repository_leaves_nothing_to_size_against_so_red(self, tmp_path):
+        row = _row(_check(_setup(tmp_path), free=1000.0, size=0), "E: free")
+        assert row.status == "RED"
+        assert "empty repository" in row.detail
+
+    def test_both_readers_are_pointed_at_the_repository(self, tmp_path):
         config = _setup(tmp_path)
-        seen: list[Path] = []
+        seen: list[tuple[str, Path]] = []
         check_health(
             config, run=FakeRunner(), now=lambda: NOW,
-            free_bytes=lambda path: seen.append(path) or ARCHIVE_BYTES * 2,
+            free_bytes=lambda path: seen.append(("free", path)) or REPO_BYTES * 2,
+            repo_bytes=lambda path: seen.append(("size", path)) or REPO_BYTES,
         )
-        assert seen == [config.export_dir]
+        assert seen == [("free", config.repo), ("size", config.repo)]
+
+    def test_a_repository_that_cannot_be_sized_is_could_not_read(self, tmp_path):
+        def _unreadable(_path):
+            raise PermissionError("permission denied")
+
+        report = check_health(
+            _setup(tmp_path), run=FakeRunner(), now=lambda: NOW,
+            free_bytes=_free(2.0), repo_bytes=_unreadable,
+        )
+        assert _row(report, "E: free").status == "COULD NOT READ"
+        assert report.exit_code == EXIT_COULD_NOT_READ
+
+    def test_the_repository_is_sized_by_its_files_on_disk(self, tmp_path):
+        repo = tmp_path / "repo"
+        (repo / "data" / "ab").mkdir(parents=True)
+        (repo / "config").write_bytes(b"c" * 10)
+        (repo / "data" / "ab" / "pack").write_bytes(b"p" * 300)
+        assert health.directory_bytes(repo) == 310
+
+    def test_a_pack_pruned_mid_walk_is_skipped_and_others_still_counted(self, tmp_path):
+        repo = tmp_path / "repo"
+        (repo / "data").mkdir(parents=True)
+        (repo / "data" / "kept").write_bytes(b"k" * 40)
+        (repo / "data" / "pruned").write_bytes(b"p" * 500)
+
+        def _stat(name: str):
+            if name.endswith("pruned"):
+                raise FileNotFoundError(name)
+            return os.lstat(name)
+
+        assert health.directory_bytes(repo, stat=_stat) == 40
+
+    def test_a_stat_that_fails_otherwise_raises(self, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "config").write_bytes(b"c")
+
+        def _stat(name: str):
+            raise PermissionError(name)
+
+        with pytest.raises(PermissionError):
+            health.directory_bytes(repo, stat=_stat)
+
+    def test_an_unlistable_repository_directory_raises(self, tmp_path):
+        with pytest.raises(OSError):
+            health.directory_bytes(tmp_path / "absent")
 
 
 class TestNotConfigured:
@@ -429,31 +543,17 @@ class TestNotConfigured:
 
 
 class TestCouldNotRead:
-    def test_export_dir_missing_is_exit_1(self, tmp_path):
-        # The repository lives elsewhere here, so only the export dir's absence is in play.
-        config = _setup(tmp_path)
-        repo = tmp_path / "R" / "restic"
-        shutil.move(config.repo, repo)
-        shutil.rmtree(config.export_dir)
-        apart = BackupHealthConfig(
-            repo=repo, key=config.key, restic=config.restic, state_dir=config.state_dir,
-            export_dir=config.export_dir, distro=DISTRO,
-            restore_marker_dir=config.restore_marker_dir,
-        )
-        report = _check(apart)
-        assert report.exit_code == EXIT_COULD_NOT_READ
-        assert report.rows == ()
-        assert f"{config.export_dir} missing - export drive not mounted?" in render(report)
-
     def test_the_repos_parent_missing_is_exit_1_not_2(self, tmp_path):
         config = _setup(tmp_path)
         unmounted = BackupHealthConfig(
             repo=tmp_path / "F" / "WSLBackups" / "restic", key=config.key,
             restic=config.restic, state_dir=config.state_dir,
-            export_dir=config.export_dir, distro=DISTRO,
-            restore_marker_dir=config.restore_marker_dir,
+            manifest_dir=config.manifest_dir, restore_marker_dir=config.restore_marker_dir,
         )
-        assert _check(unmounted).exit_code == EXIT_COULD_NOT_READ
+        report = _check(unmounted)
+        assert report.exit_code == EXIT_COULD_NOT_READ
+        assert report.rows == ()
+        assert "backup drive not mounted?" in render(report)
 
     def test_restic_exiting_1_is_exit_1(self, tmp_path):
         runner = FakeRunner(snapshots=RunResult(1, "", "Fatal: wrong password"))
@@ -468,13 +568,13 @@ class TestCouldNotRead:
         assert [(row.name, row.status) for row in report.rows] == [
             ("snapshot", "COULD NOT READ"),
             ("verified restore", "COULD NOT READ"),
-            ("export", "OK"),
+            ("manifest", "COULD NOT READ"),
             ("E: free", "OK"),
             ("AG restore", "OK"),
             ("GS restore", "OK"),
         ]
         assert render(report).splitlines()[0] == (
-            "COULD NOT READ - 2 of 6 backup checks unreadable; 4 measured — 0 RED"
+            "COULD NOT READ - 3 of 6 backup checks unreadable; 3 measured — 0 RED"
         )
 
     def test_unparseable_snapshot_json_is_exit_1(self, tmp_path):
@@ -550,7 +650,6 @@ class TestRestoreRows:
         assert "no restore drill has passed" in row.detail
         assert str(config.restore_marker_dir / marker) in row.detail
         assert command in row.detail
-        assert row.notes == ()
         assert command in render(report)
 
     def test_a_dump_created_after_the_restore_is_red(self, tmp_path, row_name, marker, command):
@@ -680,7 +779,7 @@ class TestRestoreMarkerContract:
         restored = datetime.fromisoformat(example.split(" ")[0])
         report = check_health(
             config, run=FakeRunner(), now=lambda: restored + timedelta(days=1),
-            free_bytes=_free(2.0),
+            free_bytes=_free(2.0), repo_bytes=lambda _p: REPO_BYTES,
         )
         assert _row(report, "GS restore").status == "OK", render(report)
 
@@ -709,7 +808,7 @@ def _args(config: BackupHealthConfig) -> list[str]:
         "--key", str(config.key),
         "--restic", str(config.restic),
         "--state-dir", str(config.state_dir),
-        "--export-dir", str(config.export_dir),
+        "--manifest-dir", str(config.manifest_dir),
         "--restore-marker-dir", str(config.restore_marker_dir),
     ]
 
@@ -787,25 +886,22 @@ class TestRealRestic:
              "--password-file", str(config.key), "--quiet"],
             check=True, capture_output=True,
         )
+        root = manifest_root(tmp_path)
         backed_up = run_backup(
             HomeBackupConfig(
                 source=source, repository=config.repo, password_file=config.key,
                 state_dir=config.state_dir, restic=Path(REAL_RESTIC),
-            )
+            ),
+            capture=lambda target: manifest.capture(target, FakeManifestRunner(), root=root),
         )
         assert backed_up.exit_code == 0, backed_up.headline
-        today = datetime.now().astimezone().date()
-        for old in config.export_dir.glob("*.tar"):
-            old.unlink()
-        (config.export_dir / _archive_name(today)).write_bytes(b"x")
-        (config.key.parent / "export.last-ok").write_text(today.isoformat())
         for name in (AG_MARKER, GS_MARKER):
             (config.restore_marker_dir / name).write_text(
                 _restore_text(datetime.now(timezone.utc) - timedelta(days=1))
             )
         real = BackupHealthConfig(
             repo=config.repo, key=config.key, restic=Path(REAL_RESTIC),
-            state_dir=config.state_dir, export_dir=config.export_dir, distro=DISTRO,
+            state_dir=config.state_dir, manifest_dir=source / MANIFEST_RELATIVE,
             restore_marker_dir=config.restore_marker_dir,
         )
         report = check_health(real, run=FakeRunnerPassthrough())
@@ -813,6 +909,31 @@ class TestRealRestic:
         assert report.exit_code == EXIT_MEASURED, text
         assert text.splitlines()[0] == "6 backup checks measured — 0 RED", text
         assert KEY_TEXT not in text
+
+    def test_a_real_snapshot_without_the_manifest_is_red(self, tmp_path):
+        config = _setup(tmp_path)
+        shutil.rmtree(config.repo)
+        source = tmp_path / "home"
+        (source / "notes").mkdir(parents=True)
+        (source / "notes" / "a.txt").write_text("no manifest here")
+        subprocess.run(
+            [REAL_RESTIC, "init", "--repo", str(config.repo),
+             "--password-file", str(config.key), "--quiet"],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            [REAL_RESTIC, "backup", str(source), "--repo", str(config.repo),
+             "--password-file", str(config.key), "--quiet"],
+            check=True, capture_output=True,
+        )
+        real = BackupHealthConfig(
+            repo=config.repo, key=config.key, restic=Path(REAL_RESTIC),
+            state_dir=config.state_dir, manifest_dir=source / MANIFEST_RELATIVE,
+            restore_marker_dir=config.restore_marker_dir,
+        )
+        row = _row(check_health(real, run=FakeRunnerPassthrough()), "manifest")
+        assert row.status == "RED"
+        assert "holds no rebuild manifest" in row.detail
 
 
 class FakeRunnerPassthrough:

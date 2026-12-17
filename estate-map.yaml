@@ -2278,16 +2278,16 @@ capabilities:
     a new sweep is a source and a renderer.
 - id: os.backup
   kind: code
-  purpose: 'The laptop backups: a readiness-gated monthly WSL export, a daily restic backup of /home/natha,
-    and the backup health sweep.'
+  purpose: 'The laptop backups: a daily restic backup of /home/natha carrying a rebuild manifest of the
+    system layer, and the backup health sweep.'
   status: live
   claims:
-    oversteward: [src/oversteward/backup/, scripts/backup_health.py, scripts/backup_home.py, scripts/backup_ready.py,
-      ops/wsl/]
-  entry_points: [scripts/backup_health.py, scripts/backup_home.py, scripts/backup_ready.py]
+    oversteward: [src/oversteward/backup/, scripts/backup_health.py, scripts/backup_home.py, ops/wsl/]
+  entry_points: [scripts/backup_health.py, scripts/backup_home.py]
   liabilities: [L-WSL-1]
-  current_shape: backup/ (4 modules, 1,271 lines) shipped in OS#581-583. Docker Desktop volumes sit outside
-    both backups and nothing open tracks the gap (L-WSL-1).
+  current_shape: backup/ (4 modules, 1,189 lines) shipped in OS#581-583; OS#895 retired the full-distro
+    export, which never ran on a busy distro, for the rebuild manifest. Docker Desktop volumes sit outside
+    the backup and nothing open tracks the gap (L-WSL-1).
   target_shape: Docker Desktop volumes either covered by a backup or recorded as deliberately unbacked,
     with an issue either way.
 - id: os.telegraph
@@ -2958,7 +2958,7 @@ liabilities:
 - id: L-MKT-1
   text: 'The resource-page outreach code is tracked and tested in marketing-manager, but its state (ledgers,
     drafts, contact addresses) and its installed systemd units are still untracked files in the primary
-    OverSteward checkout, with the laptop backups (restic and the WSL export) as their only copies. Both
+    OverSteward checkout, with the laptop''s restic backup as their only copy. Both
     timers are disabled on Nathan''s order; the cutover to the private data repo, run with sends off,
     closes this'
   owner: oversteward (ops)
@@ -3005,11 +3005,11 @@ liabilities:
   tracking: exchequer `src/exchequer/connectors/railway.py:2`, `src/exchequer/services/pull.py:38`
   capabilities: [exchequer.counting-house]
 - id: L-WSL-1
-  text: Docker Desktop volumes (compose databases) live in the `docker-desktop` distro, outside both the
-    monthly export and the daily restic of `/home/natha`. OS#581–583 shipped the backups and closed; **nothing
-    open tracks this gap**
+  text: Docker Desktop volumes (compose databases) live in the `docker-desktop` distro, outside the daily
+    restic backup of `/home/natha`. OS#581–583 shipped the backups and closed; **nothing open tracks this
+    gap**
   owner: oversteward (ops)
-  tracking: '`documentation/runbooks/wsl-recovery.md:192`'
+  tracking: '`documentation/runbooks/wsl-recovery.md:195`'
   capabilities: [os.backup]
 - id: L-DOC-1
   text: 'Dead pointers: `documentation/issue-to-pr-workflow.md` and `documentation/repos/` never existed

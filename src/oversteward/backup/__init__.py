@@ -1,2 +1,2 @@
-# ABOUTME: Backup services — the WSL export readiness gate and the daily restic backup of /home.
-# ABOUTME: The Windows-side export asks readiness first; the systemd home-backup timer runs home.
+# ABOUTME: Backup services — the daily restic backup of /home, its rebuild manifest, and the health sweep.
+# ABOUTME: The systemd home-backup timer runs home, which captures the manifest before each snapshot.

@@ -40,7 +40,7 @@ function Invoke-Gate {
 Write-Host '=== Current WSL version (pre-update) ===' -ForegroundColor Cyan
 & wsl.exe --version
 
-Write-Warning 'A recent `Backup-Wsl.ps1` export is your real safety net. If you are not sure one exists, stop and run it first.'
+Write-Warning 'A current restic backup is your real safety net: inside the distro, scripts/backup_health.py must show no RED snapshot, verified restore or manifest row. If you are not sure, stop and check it first.'
 $answer = Read-Host 'Proceed with wsl --update? (yes/no)'
 if ($answer -ne 'yes') {
     Write-Host 'Aborted by operator. Nothing changed.'
@@ -67,5 +67,5 @@ if ((Invoke-Gate) -eq 0) {
     exit 2
 }
 
-Write-Error 'STILL BROKEN after rollback. Follow documentation/runbooks/wsl-recovery.md (installer repair, or reinstall + `wsl --import` from your latest E:\WSLBackups export).'
+Write-Error 'STILL BROKEN after rollback. Follow documentation/runbooks/wsl-recovery.md (installer repair, or a fresh distro rebuilt from the restic backup and its manifest).'
 exit 3

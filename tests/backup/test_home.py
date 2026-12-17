@@ -1,4 +1,4 @@
-# ABOUTME: Tests for the daily restic backup of /home — preflight, retention, self-verifying restore.
+# ABOUTME: Tests for the daily restic backup of /home — preflight, manifest, retention, restore.
 # ABOUTME: A fake restic drives the unit tests; one real-restic run uses a throwaway repo in tmp_path.
 
 """``restic.last-ok`` may only appear after a snapshot was taken, pruned and proved.
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import shutil
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from oversteward.backup import home
+from oversteward.backup import home, manifest
 from oversteward.backup.home import (
     EXIT_FAILED,
     EXIT_NOT_CONFIGURED,
@@ -33,6 +34,9 @@ from oversteward.backup.home import (
     run_backup,
     verify_candidates,
 )
+from oversteward.backup.manifest import ManifestFailed
+from tests.backup.test_manifest import FakeRunner as FakeManifestRunner
+from tests.backup.test_manifest import _root as manifest_root
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OPS = REPO_ROOT / "ops" / "wsl"
@@ -119,8 +123,27 @@ class FakeRestic:
         return [call[1] for call in self.calls]
 
 
-def _run(config: HomeBackupConfig, fake: FakeRestic):
-    return run_backup(config, run=fake, choose=lambda items: items[0], now=lambda: FIXED_NOW)
+class FakeCapture:
+    """Stands in for the manifest capture: records the target, writes one file, or fails."""
+
+    def __init__(self, error: str | None = None):
+        self.targets: list[Path] = []
+        self.error = error
+
+    def __call__(self, target: Path) -> tuple[str, ...]:
+        self.targets.append(target)
+        if self.error is not None:
+            raise ManifestFailed(self.error)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "dpkg-selections.txt").write_text("bash install\n")
+        return ("dpkg-selections.txt",)
+
+
+def _run(config: HomeBackupConfig, fake: FakeRestic, capture=None):
+    return run_backup(
+        config, run=fake, choose=lambda items: items[0], now=lambda: FIXED_NOW,
+        capture=capture or FakeCapture(),
+    )
 
 
 def _last_ok(config: HomeBackupConfig) -> Path:
@@ -371,7 +394,7 @@ class TestFailedRun:
 
         outcome = run_backup(
             config, run=FakeRestic(restore_bytes=b"blob content"), choose=_choose_then_gc,
-            now=lambda: FIXED_NOW,
+            now=lambda: FIXED_NOW, capture=FakeCapture(),
         )
         assert outcome.exit_code == EXIT_FAILED
         assert "vanished" in outcome.headline
@@ -389,6 +412,82 @@ class TestFailedRun:
 
 
 # --- excludes and verify candidates ----------------------------------------
+
+
+class TestManifestStep:
+    def test_the_manifest_is_captured_before_restic_starts(self, tmp_path):
+        config = _setup(tmp_path)
+        fake = FakeRestic()
+        restic_calls_at_capture: list[list[list[str]]] = []
+
+        def _capture(target: Path):
+            restic_calls_at_capture.append(list(fake.calls))
+            return FakeCapture()(target)
+
+        outcome = _run(config, fake, _capture)
+        assert outcome.exit_code == EXIT_OK, home.render(outcome)
+        assert restic_calls_at_capture == [[]]
+        assert fake.commands() == ["backup", "forget", "restore"]
+
+    def test_the_manifest_goes_under_the_source_by_default(self, tmp_path):
+        config = _setup(tmp_path)
+        capture = FakeCapture()
+        outcome = _run(config, FakeRestic(), capture)
+        assert capture.targets == [config.source / manifest.MANIFEST_RELATIVE]
+        assert f"manifest: {config.manifest}" in home.render(outcome)
+
+    def test_a_failed_capture_fails_the_run_before_restic_with_no_marker(self, tmp_path):
+        config = _setup(tmp_path)
+        fake = FakeRestic()
+        outcome = _run(config, fake, FakeCapture(error="apt-mark showmanual exited 100: E: broken"))
+        assert outcome.exit_code == EXIT_FAILED
+        assert outcome.headline == "FAILED - manifest: apt-mark showmanual exited 100: E: broken"
+        assert fake.calls == []
+        assert not _last_ok(config).exists()
+        assert not (config.mirror / "restic.last-ok").exists()
+
+    def test_a_failed_capture_leaves_an_earlier_marker_untouched(self, tmp_path):
+        config = _setup(tmp_path)
+        _run(config, FakeRestic())
+        before = _last_ok(config).read_bytes()
+        failing = FakeCapture(error="dpkg --get-selections printed nothing")
+        outcome = _run(config, FakeRestic(), failing)
+        assert outcome.exit_code == EXIT_FAILED
+        assert _last_ok(config).read_bytes() == before
+
+    def test_the_real_capture_is_the_default(self):
+        default = inspect.signature(run_backup).parameters["capture"].default
+        assert default is home.capture_manifest
+
+    @pytest.mark.parametrize(
+        ("where", "reason"),
+        [
+            (lambda config: config.source.parent / "elsewhere", "not inside the backed-up source"),
+            (lambda config: config.source, "not inside the backed-up source"),
+            (lambda config: config.source / ".cache" / "manifest", "under an excluded tree"),
+            (lambda config: config.source / "a" / "node_modules" / "m", "under an excluded tree"),
+        ],
+        ids=["outside", "the-source-itself", "anchored-exclude", "anywhere-exclude"],
+    )
+    def test_a_manifest_dir_restic_would_not_carry_is_not_configured(self, tmp_path, where, reason):
+        base = _setup(tmp_path)
+        config = HomeBackupConfig(
+            source=base.source, repository=base.repository, password_file=base.password_file,
+            state_dir=base.state_dir, restic=base.restic, manifest_dir=where(base),
+        )
+        fake = FakeRestic()
+        capture = FakeCapture()
+        outcome = _run(config, fake, capture)
+        assert outcome.exit_code == EXIT_NOT_CONFIGURED
+        assert any(reason in line for line in outcome.details), outcome.details
+        assert capture.targets == []
+        assert fake.calls == []
+
+    def test_the_default_manifest_path_is_not_excluded(self):
+        source = Path("/home/someone")
+        config = HomeBackupConfig(source=source)
+        assert config.manifest == source / ".local/state/oversteward/rebuild-manifest"
+        assert home._manifest_problem(config) is None
 
 
 class TestExcludes:
@@ -593,6 +692,12 @@ def _real_setup(tmp_path: Path) -> HomeBackupConfig:
     )
 
 
+def _real_capture(tmp_path: Path):
+    """The real manifest capture, reading a fake root through a fake command runner."""
+    root = manifest_root(tmp_path)
+    return lambda target: manifest.capture(target, FakeManifestRunner(), root=root)
+
+
 def _snapshot_files(config: HomeBackupConfig) -> list[str]:
     out = subprocess.run(
         [str(config.restic), "ls", "latest", "--repo", str(config.repository),
@@ -606,7 +711,7 @@ def _snapshot_files(config: HomeBackupConfig) -> list[str]:
 class TestRealRestic:
     def test_a_real_run_snapshots_prunes_verifies_and_marks(self, tmp_path):
         config = _real_setup(tmp_path)
-        outcome = run_backup(config)
+        outcome = run_backup(config, capture=_real_capture(tmp_path))
         text = home.render(outcome)
         assert outcome.exit_code == EXIT_OK, text
         assert KEY_TEXT not in text
@@ -617,6 +722,8 @@ class TestRealRestic:
         assert str(config.source / LOOSE_OBJECT) in files
         for excluded in [".cache", "node_modules", ".venv"]:
             assert not any(f"/{excluded}" in f for f in files), excluded
+        for name in manifest.ENTRIES:
+            assert str(config.manifest / name) in files, name
         expected = hashlib.sha256(b"blob content").hexdigest()
         assert expected[:12] in text
 
@@ -628,30 +735,10 @@ class TestRealRestic:
         locked.write_text("x")
         locked.chmod(0)
         try:
-            outcome = run_backup(config)
+            outcome = run_backup(config, capture=_real_capture(tmp_path))
         finally:
             locked.chmod(0o600)
         assert outcome.exit_code == EXIT_FAILED
         assert str(locked) in home.render(outcome)
         assert not _last_ok(config).exists()
 
-
-class TestExportSeesTheBackup:
-    def test_a_running_home_backup_makes_the_export_gate_busy(self, tmp_path):
-        # The service's comment promises the monthly export never kills a backup in flight.
-        from oversteward.backup.readiness import systemd_jobs
-
-        shutil.copy(OPS / "home-backup.service", tmp_path / "home-backup.service")
-        seen: list[list[str]] = []
-
-        def _show(argv):
-            seen.append(list(argv))
-            units = argv[4:]
-            return "\n\n".join(
-                f"Id={unit}\nActiveState={'activating' if unit == 'home-backup.service' else 'inactive'}"
-                f"\nSubState={'start' if unit == 'home-backup.service' else 'dead'}"
-                for unit in units
-            )
-
-        blockers = systemd_jobs(run=_show, unit_dir=tmp_path)
-        assert [b.detail for b in blockers] == ["home-backup.service activating/start"]

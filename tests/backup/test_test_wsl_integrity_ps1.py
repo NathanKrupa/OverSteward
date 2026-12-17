@@ -1,20 +1,21 @@
-# ABOUTME: Tests for ops/wsl/Test-WslIntegrity.ps1, the logon canary, and the installer's logon task.
+# ABOUTME: Tests for ops/wsl/Test-WslIntegrity.ps1, the logon canary, and the installer that registers it.
 # ABOUTME: Text checks always run; behaviour runs the real gate under Windows PowerShell with wsl.exe faked.
 
 """The logon canary must alert on a stale backup even when WSL is dead.
 
 The gate reads only Windows paths: the VM-platform VHDs under
-``$env:ProgramFiles``, the C: mirror of ``restic.last-ok`` that the daily home
-backup writes, and the dated archives on the export drive. Each behaviour test
-builds those three in a temp dir, points ``$env:ProgramFiles`` at it, shadows
-``wsl.exe`` with a PowerShell function, and runs the real script, so nothing
-reaches the real platform. Times are computed inside PowerShell, from UTC, so a
-fixture's age is exact whatever the clock's zone or a DST change in between.
+``$env:ProgramFiles`` and the C: mirror of ``restic.last-ok`` that the daily home
+backup writes. The full-distro archive it once also read is retired (OS#895).
+Each behaviour test builds those in a temp dir, points ``$env:ProgramFiles`` at
+it, shadows ``wsl.exe`` with a PowerShell function, and runs the real script, so
+nothing reaches the real platform. Times are computed inside PowerShell, from
+UTC, so a fixture's age is exact whatever the clock's zone or a DST change.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from datetime import timedelta
 from pathlib import Path
@@ -22,32 +23,52 @@ from pathlib import Path
 import pytest
 
 from oversteward.backup import health
-from tests.backup.test_backup_wsl_ps1 import _POWERSHELL, _code, _win, windows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE = REPO_ROOT / "ops" / "wsl" / "Test-WslIntegrity.ps1"
 INSTALLER = REPO_ROOT / "ops" / "wsl" / "Install-WslResilience.ps1"
 UPDATER = REPO_ROOT / "ops" / "wsl" / "Update-WslSafely.ps1"
 
-DISTRO = "Fake-Distro"
+# Split so the retirement grep below finds the installer's one line and not this file.
+RETIRED_TASKS = ("WSL Weekly Backup", "WSL " + "Monthly Backup")
+RETIRED_SCRIPT = "Backup-" + "Wsl.ps1"
+RETIREMENT_PATTERN = "|".join(
+    ["wsl --" + "export", r"export\.last" + "-ok", "Backup-" + "Wsl", "WSL " + "Monthly Backup"]
+)
 VHD_DIALOG_LITERAL = "system.vhd/modules.vhd may be missing"
+
+
+def _code(path: Path) -> str:
+    """Script text with comment-only lines and <# ... #> help blocks removed."""
+    text = re.sub(r"<#.*?#>", "", path.read_text(encoding="utf-8"), flags=re.S)
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+_POWERSHELL = shutil.which("powershell.exe")
+_WSLPATH = shutil.which("wslpath")
+
+windows = pytest.mark.skipif(
+    _POWERSHELL is None or _WSLPATH is None,
+    reason="needs powershell.exe and wslpath (WSL interop) to run the script",
+)
+
+
+def _win(path: Path) -> str:
+    return subprocess.run(
+        [_WSLPATH, "-w", str(path)], capture_output=True, text=True, check=True
+    ).stdout.strip()
 
 
 # --- text checks: always run ------------------------------------------------
 
 
 class TestThresholdParity:
-    """health.py and the gate hold the backups to one standard, with no shared file."""
+    """health.py and the gate hold the backup to one standard, with no shared file."""
 
     def test_restic_hours_match_the_sweep(self):
         match = re.search(r"\[int\]\$ResticMaxHours\s*=\s*(\d+)\b", _code(GATE))
         assert match, "Test-WslIntegrity.ps1 declares no -ResticMaxHours default"
         assert timedelta(hours=int(match[1])) == health.SNAPSHOT_MAX_AGE
-
-    def test_export_days_match_the_sweep(self):
-        match = re.search(r"\[int\]\$ExportMaxDays\s*=\s*(\d+)\b", _code(GATE))
-        assert match, "Test-WslIntegrity.ps1 declares no -ExportMaxDays default"
-        assert timedelta(days=int(match[1])) == health.EXPORT_MAX_AGE
 
 
 class TestGateText:
@@ -61,8 +82,14 @@ class TestGateText:
     def test_defaults_name_the_live_locations(self):
         code = _code(GATE)
         assert re.search(r"\[string\]\$StateDir\s*=\s*\(Join-Path \$env:LOCALAPPDATA 'WslResilience'\)", code)
-        assert re.search(r"\[string\]\$BackupDest\s*=\s*'E:\\WSLBackups'", code)
-        assert re.search(r"\[string\]\$Distro\s*=\s*'Ubuntu-24.04'", code)
+
+    def test_the_retired_export_check_is_gone(self):
+        # The gate must never again alert on a full-distro archive (OS#895).
+        code = _code(GATE)
+        assert "EXPORT" not in code
+        assert ".tar" not in code
+        for param in ("$BackupDest", "$Distro", "$ExportMaxDays"):
+            assert param not in code, param
 
     def test_parses_the_marker_as_pr_a_writes_it(self):
         assert "'yyyy-MM-dd\\THH:mm:ss'" in _code(GATE)
@@ -77,18 +104,51 @@ class TestInstallerText:
     def test_the_logon_trigger_is_delayed_thirty_minutes(self):
         assert re.search(r"\$logonTrigger\.Delay\s*=\s*'PT30M'", _code(INSTALLER))
 
-    def test_the_gate_is_given_the_state_dir_backup_dest_and_distro(self):
+    def test_the_gate_is_given_only_the_state_dir(self):
         code = _code(INSTALLER)
         line = next(line for line in code.splitlines() if line.lstrip().startswith("$logonCmd ="))
         assert "-StateDir '$InstallDir'" in line
-        assert "-BackupDest '$BackupDest'" in line
-        assert "-Distro '$Distro'" in line
+        assert "-BackupDest" not in line
+        assert "-Distro" not in line
 
     def test_the_verify_line_is_still_printed(self):
         assert "Get-ScheduledTask -TaskName 'WSL *'" in _code(INSTALLER)
 
-    def test_the_backup_task_keeps_its_name(self):
-        assert "-TaskName 'WSL Monthly Backup'" in _code(INSTALLER)
+    def test_the_only_task_registered_is_the_logon_check(self):
+        names = re.findall(r"Register-ScheduledTask\s+-TaskName\s+'([^']+)'", _code(INSTALLER))
+        assert names == ["WSL Integrity Check"]
+
+    def test_both_retired_backup_tasks_are_unregistered(self):
+        code = _code(INSTALLER)
+        retired = re.search(r"\$retired\s*=\s*@\{\s*Tasks\s*=\s*@\(([^)]*)\)", code)
+        assert retired, "the installer names no retired tasks"
+        assert re.findall(r"'([^']+)'", retired[1]) == list(RETIRED_TASKS)
+        assert re.search(r"Unregister-ScheduledTask\s+-TaskName\s+\$task\s+-Confirm:\$false", code)
+
+    def test_the_retired_script_is_not_deployed(self):
+        line = next(line for line in _code(INSTALLER).splitlines() if line.startswith("$scripts ="))
+        assert re.findall(r"'([^']+)'", line) == [
+            "Test-WslIntegrity.ps1", "Update-WslSafely.ps1", "Set-WslUpdatePolicy.ps1"
+        ]
+        assert RETIRED_SCRIPT not in line
+
+
+class TestTheExportIsRetiredEverywhere:
+    def test_only_the_installers_retirement_line_names_it(self):
+        # OS#895's acceptance grep: nothing outside the trajectories and reports may still
+        # prescribe the export, its marker, its script or its task, but the line removing them.
+        found = subprocess.run(
+            ["git", "grep", "-n", "-i", "-E", RETIREMENT_PATTERN, "--",
+             ".", ":!documentation/trajectories", ":!reports"],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+        )
+        assert found.returncode in (0, 1), found.stderr
+        hits = [line.split(":", 2) for line in found.stdout.splitlines()]
+        assert [(path, text.strip()) for path, _number, text in hits] == [
+            ("ops/wsl/Install-WslResilience.ps1",
+             "$retired = @{ Tasks = @('" + "', '".join(RETIRED_TASKS) + "'); Script = '"
+             + RETIRED_SCRIPT + "' }"),
+        ]
 
 
 class TestUpdaterText:
@@ -110,10 +170,6 @@ function Set-Marker([double]$hoursAgo) {
 function Set-Marker-Raw([string]$raw) {
     [IO.File]::WriteAllText((Join-Path '__STATE__' 'restic.last-ok'), $raw)
 }
-function New-Archive([int]$daysAgo, [string]$content) {
-    $name = '__DISTRO___' + (Get-Date).Date.AddDays(-$daysAgo).ToString('yyyy-MM-dd') + '.tar'
-    [IO.File]::WriteAllText((Join-Path '__DEST__' $name), $content)
-}
 __PRELUDE__
 $out = & '__GATE__' __ARGS__ *>&1 | Out-String
 $code = $LASTEXITCODE
@@ -121,7 +177,7 @@ Write-Output $out
 exit $code
 """
 
-_HEALTHY = "Set-Marker 1; New-Archive 2 'archive'"
+_HEALTHY = "Set-Marker 1"
 
 
 def _platform(tmp_path: Path, system_vhd: bytes = b"vhd") -> Path:
@@ -138,26 +194,15 @@ def _run_gate(
     system_vhd: bytes = b"vhd",
     wsl_code: int = 0,
     extra: str = "",
-    make_dest: bool = True,
-    gate_args: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     pf = _platform(tmp_path, system_vhd)
     state = tmp_path / "state"
-    dest = tmp_path / "dest"
     state.mkdir()
-    if make_dest:
-        dest.mkdir()
-    args = (
-        f"-StateDir '{_win(state)}' -BackupDest '{_win(dest)}' -Distro '{DISTRO}' {extra}"
-        if gate_args
-        else extra
-    )
+    args = f"-StateDir '{_win(state)}' {extra}"
     harness = (
         _GATE_HARNESS.replace("__PRELUDE__", prelude)
         .replace("__PF__", _win(pf))
         .replace("__STATE__", _win(state))
-        .replace("__DEST__", _win(dest))
-        .replace("__DISTRO__", DISTRO)
         .replace("__WSLCODE__", str(wsl_code))
         .replace("__GATE__", _win(GATE))
         .replace("__ARGS__", args)
@@ -184,34 +229,40 @@ class TestPlatformBehaviour:
         assert "ZERO-LENGTH:" in proc.stdout
         assert "system.vhd" in proc.stdout
 
-    def test_a_healthy_platform_and_current_backups_pass(self, tmp_path):
+    def test_a_healthy_platform_and_a_current_backup_pass(self, tmp_path):
         proc = _run_gate(tmp_path)
         assert proc.returncode == 0, _said(proc)
         assert "RESTIC" not in proc.stdout
-        assert "EXPORT" not in proc.stdout
+
+    def test_no_archive_anywhere_no_longer_produces_an_export_problem(self, tmp_path):
+        # The retired leg's own failure state: no archive and no -BackupDest given. Before
+        # OS#895 the gate read E:\WSLBackups by default and failed EXPORT on this machine.
+        proc = _run_gate(tmp_path)
+        assert proc.returncode == 0, _said(proc)
+        assert "EXPORT" not in _said(proc)
 
 
 @windows
 class TestResticBehaviour:
     def test_a_mirror_49_hours_old_fails_naming_restic(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 49; New-Archive 2 'a'")
+        proc = _run_gate(tmp_path, prelude="Set-Marker 49")
         assert proc.returncode == 1, _said(proc)
         assert "RESTIC: last verified backup" in proc.stdout
         assert "limit 48 h" in proc.stdout
 
     def test_a_mirror_47_hours_old_passes(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 47; New-Archive 2 'a'")
+        proc = _run_gate(tmp_path, prelude="Set-Marker 47")
         assert proc.returncode == 0, _said(proc)
         assert "RESTIC" not in proc.stdout
 
     def test_a_mirror_dated_in_the_future_fails(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker -2; New-Archive 2 'a'")
+        proc = _run_gate(tmp_path, prelude="Set-Marker -2")
         assert proc.returncode == 1, _said(proc)
         assert "RESTIC:" in proc.stdout
         assert "in the future" in proc.stdout
 
     def test_an_absent_mirror_fails(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="New-Archive 2 'a'")
+        proc = _run_gate(tmp_path, prelude="")
         assert proc.returncode == 1, _said(proc)
         assert "RESTIC: no verified backup on record" in proc.stdout
 
@@ -221,7 +272,7 @@ class TestResticBehaviour:
         ids=["not-a-date", "space-not-T", "empty"],
     )
     def test_an_unparseable_mirror_fails(self, tmp_path, raw):
-        proc = _run_gate(tmp_path, prelude=f"Set-Marker-Raw '{raw}'; New-Archive 2 'a'")
+        proc = _run_gate(tmp_path, prelude=f"Set-Marker-Raw '{raw}'")
         assert proc.returncode == 1, _said(proc)
         assert "RESTIC:" in proc.stdout
         assert "unparseable" in proc.stdout
@@ -229,75 +280,15 @@ class TestResticBehaviour:
     def test_only_the_first_token_is_the_timestamp(self, tmp_path):
         # PR A writes "<stamp> <snapshot id>\n"; a CRLF rewrite must not break it.
         stamp = "[DateTime]::UtcNow.AddHours(-1).ToLocalTime().ToString(\"yyyy-MM-dd'T'HH:mm:ss\")"
-        prelude = f"Set-Marker-Raw (({stamp}) + ' d0bfed74' + [char]13 + [char]10); New-Archive 2 'a'"
+        prelude = f"Set-Marker-Raw (({stamp}) + ' d0bfed74' + [char]13 + [char]10)"
         proc = _run_gate(tmp_path, prelude=prelude)
         assert proc.returncode == 0, _said(proc)
-
-
-@windows
-class TestExportBehaviour:
-    def test_an_archive_46_days_old_fails_naming_export(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 1; New-Archive 46 'a'")
-        assert proc.returncode == 1, _said(proc)
-        assert "EXPORT:" in proc.stdout
-        assert "46 days old (limit 45 days)" in proc.stdout
-
-    def test_an_archive_44_days_old_passes(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 1; New-Archive 44 'a'")
-        assert proc.returncode == 0, _said(proc)
-        assert "EXPORT" not in proc.stdout
-
-    def test_a_zero_byte_newest_archive_fails(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 1; New-Archive 50 'old'; New-Archive 1 ''")
-        assert proc.returncode == 1, _said(proc)
-        assert "EXPORT:" in proc.stdout
-        assert "zero bytes" in proc.stdout
-
-    def test_the_newest_is_chosen_by_the_date_in_its_name(self, tmp_path):
-        # A stale archive written last must not hide behind its write time.
-        prelude = (
-            "Set-Marker 1; New-Archive 2 'new'; New-Archive 60 'old'; "
-            "(Get-Item -LiteralPath (Join-Path '__DEST__' ('__DISTRO___' + "
-            "(Get-Date).Date.AddDays(-2).ToString('yyyy-MM-dd') + '.tar'))).LastWriteTime = "
-            "(Get-Date).AddDays(-90)"
-        )
-        proc = _run_gate(tmp_path, prelude=prelude)
-        assert proc.returncode == 0, _said(proc)
-
-    def test_no_archive_fails(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 1")
-        assert proc.returncode == 1, _said(proc)
-        assert f"EXPORT: no {DISTRO}_YYYY-MM-DD.tar" in proc.stdout
-
-    def test_another_distros_archive_does_not_count(self, tmp_path):
-        prelude = (
-            "Set-Marker 1; [IO.File]::WriteAllText((Join-Path '__DEST__' "
-            "('Other-Distro_' + (Get-Date).ToString('yyyy-MM-dd') + '.tar')), 'a')"
-        )
-        proc = _run_gate(tmp_path, prelude=prelude)
-        assert proc.returncode == 1, _said(proc)
-        assert f"EXPORT: no {DISTRO}_YYYY-MM-DD.tar" in proc.stdout
-
-    def test_the_distro_name_matches_case_sensitively_as_the_sweep_does(self, tmp_path):
-        prelude = (
-            "Set-Marker 1; [IO.File]::WriteAllText((Join-Path '__DEST__' "
-            "('" + DISTRO.lower() + "_' + (Get-Date).ToString('yyyy-MM-dd') + '.tar')), 'a')"
-        )
-        proc = _run_gate(tmp_path, prelude=prelude)
-        assert proc.returncode == 1, _said(proc)
-        assert f"EXPORT: no {DISTRO}_YYYY-MM-DD.tar" in proc.stdout
-
-    def test_an_unreachable_backup_dest_fails(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 1", make_dest=False)
-        assert proc.returncode == 1, _said(proc)
-        assert "EXPORT: backup destination" in proc.stdout
-        assert "unreachable" in proc.stdout
 
 
 @windows
 class TestPlatformOnly:
     def test_platform_only_ignores_stale_backups(self, tmp_path):
-        proc = _run_gate(tmp_path, prelude="Set-Marker 99", make_dest=False, extra="-PlatformOnly")
+        proc = _run_gate(tmp_path, prelude="Set-Marker 99", extra="-PlatformOnly")
         assert proc.returncode == 0, _said(proc)
 
     def test_platform_only_still_fails_a_broken_platform(self, tmp_path):
@@ -306,7 +297,7 @@ class TestPlatformOnly:
         assert "ZERO-LENGTH:" in proc.stdout
 
 
-# --- the installer's logon task, end to end ---------------------------------
+# --- the installer, end to end ----------------------------------------------
 
 _INSTALL_HARNESS = r"""
 $ErrorActionPreference = 'Stop'
@@ -324,9 +315,28 @@ function New-ScheduledTaskSettingsSet { [pscustomobject]@{} }
 function Get-ScheduledTask { $null }
 function Register-ScheduledTask { throw 'Register-ScheduledTask reached under test' }
 function Unregister-ScheduledTask { throw 'Unregister-ScheduledTask reached under test' }
-& '__INSTALLER__' -InstallDir '__INSTALL__' -BackupDest '__DEST__' -Distro '__DISTRO__' -WhatIf *> $null
+& '__INSTALLER__' -InstallDir '__INSTALL__' -WhatIf *> $null
 foreach ($a in $global:Actions) { Write-Output "ACTION: $($a.Argument)" }
 foreach ($t in $global:Triggers) { if ($t.AtLogOn) { Write-Output "LOGON-DELAY: $($t.Delay)" } }
+"""
+
+# A full run, -WhatIf off: every task cmdlet is faked and records what it was asked to do.
+# Get-ScheduledTask reports every name as present, as on a machine an earlier install set up.
+_RETIRE_HARNESS = r"""
+$ErrorActionPreference = 'Stop'
+$global:Calls = New-Object System.Collections.ArrayList
+function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]@{} }
+function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User)
+    [pscustomobject]@{ Delay = $null } }
+function New-ScheduledTaskSettingsSet { param([switch]$StartWhenAvailable) [pscustomobject]@{} }
+function Get-ScheduledTask { param($TaskName, $ErrorAction) [pscustomobject]@{ TaskName = $TaskName } }
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, $Description,
+        [switch]$Force)
+    [void]$global:Calls.Add("REGISTERED: $TaskName"); [pscustomobject]@{} }
+function Unregister-ScheduledTask { param($TaskName, $Confirm)
+    [void]$global:Calls.Add("UNREGISTERED: $TaskName") }
+& '__INSTALLER__' -InstallDir '__INSTALL__' *> $null
+foreach ($c in $global:Calls) { Write-Output $c }
 """
 
 _DIALOG_HARNESS = r"""
@@ -344,28 +354,27 @@ __COMMAND__
 """
 
 
-def _install(tmp_path: Path, gate: bytes | None = None) -> tuple[str, str, Path, Path]:
-    """Run the installer under -WhatIf with the task cmdlets faked; return its logon command."""
-    install = tmp_path / "install"
-    dest = tmp_path / "dest"
-    install.mkdir()
-    dest.mkdir()
-    # -WhatIf skips the deploy, so put the gate where the deploy would have.
-    (install / GATE.name).write_bytes(GATE.read_bytes() if gate is None else gate)
-    harness = (
-        _INSTALL_HARNESS.replace("__INSTALLER__", _win(INSTALLER))
-        .replace("__INSTALL__", _win(install))
-        .replace("__DEST__", _win(dest))
-        .replace("__DISTRO__", DISTRO)
-    )
-    wrapper = tmp_path / "install.ps1"
-    wrapper.write_text(harness, encoding="utf-8")
-    proc = subprocess.run(
-        [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win(wrapper)],
+def _powershell(script: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win(script)],
         capture_output=True,
         text=True,
         timeout=120,
     )
+
+
+def _install(tmp_path: Path, gate: bytes | None = None) -> tuple[str, str, Path]:
+    """Run the installer under -WhatIf with the task cmdlets faked; return its logon command."""
+    install = tmp_path / "install"
+    install.mkdir()
+    # -WhatIf skips the deploy, so put the gate where the deploy would have.
+    (install / GATE.name).write_bytes(GATE.read_bytes() if gate is None else gate)
+    harness = _INSTALL_HARNESS.replace("__INSTALLER__", _win(INSTALLER)).replace(
+        "__INSTALL__", _win(install)
+    )
+    wrapper = tmp_path / "install.ps1"
+    wrapper.write_text(harness, encoding="utf-8")
+    proc = _powershell(wrapper)
     assert proc.returncode == 0, _said(proc)
     logon = [
         line.removeprefix("ACTION: ")
@@ -381,45 +390,74 @@ def _install(tmp_path: Path, gate: bytes | None = None) -> tuple[str, str, Path,
     assert len(delays) == 1, proc.stdout
     command = re.fullmatch(r'.*-Command "(.*)"', logon[0].strip())
     assert command, logon[0]
-    return command[1], delays[0], install, dest
+    return command[1], delays[0], install
 
 
 def _logon(tmp_path: Path, prelude: str, gate: bytes | None = None) -> str | None:
     """Run the installed logon command against a faked machine; return the dialog, if any."""
-    command, _delay, install, dest = _install(tmp_path, gate)
+    command, _delay, install = _install(tmp_path, gate)
     assert command.count("[System.Windows.MessageBox]::Show(") == 1, command
     dialog = tmp_path / "dialog.txt"
     pf = _platform(tmp_path)
     harness = (
         _DIALOG_HARNESS.replace("__DIALOG__", _win(dialog))
         .replace("__PF__", _win(pf))
-        .replace("__PRELUDE__", prelude.replace("__STATE__", _win(install)).replace("__DEST__", _win(dest)))
+        .replace("__PRELUDE__", prelude.replace("__STATE__", _win(install)))
         .replace("__COMMAND__", command.replace("[System.Windows.MessageBox]::Show(", "[FakeBox]::Show("))
     )
     wrapper = tmp_path / "logon.ps1"
     wrapper.write_text(harness, encoding="utf-8")
-    proc = subprocess.run(
-        [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", _win(wrapper)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    proc = _powershell(wrapper)
     assert "reached under test" not in _said(proc)
     return dialog.read_text(encoding="utf-8") if dialog.exists() else None
 
 
 _MARKER = (
     "[IO.File]::WriteAllText((Join-Path '__STATE__' 'restic.last-ok'), "
-    "[DateTime]::UtcNow.AddHours(-{hours}).ToLocalTime().ToString(\"yyyy-MM-dd'T'HH:mm:ss\") + ' ab`n'); "
-    "[IO.File]::WriteAllText((Join-Path '__DEST__' ('" + DISTRO + "_' + "
-    "(Get-Date).Date.AddDays(-2).ToString('yyyy-MM-dd') + '.tar')), 'a')"
+    "[DateTime]::UtcNow.AddHours(-{hours}).ToLocalTime().ToString(\"yyyy-MM-dd'T'HH:mm:ss\") + ' ab`n')"
 )
+
+
+@windows
+class TestInstallerRetiresTheExport:
+    """A real installer run on a machine an earlier install left the export tasks on."""
+
+    def _run(self, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], Path]:
+        install = tmp_path / "install"
+        install.mkdir()
+        (install / RETIRED_SCRIPT).write_text("# deployed by an earlier install\n")
+        harness = _RETIRE_HARNESS.replace("__INSTALLER__", _win(INSTALLER)).replace(
+            "__INSTALL__", _win(install)
+        )
+        wrapper = tmp_path / "retire.ps1"
+        wrapper.write_text(harness, encoding="utf-8")
+        proc = _powershell(wrapper)
+        assert proc.returncode == 0, _said(proc)
+        return proc, install
+
+    def _said_lines(self, proc: subprocess.CompletedProcess[str], prefix: str) -> list[str]:
+        return [line.removeprefix(prefix).strip() for line in proc.stdout.splitlines()
+                if line.startswith(prefix)]
+
+    def test_both_retired_tasks_are_unregistered(self, tmp_path):
+        proc, _install_dir = self._run(tmp_path)
+        assert self._said_lines(proc, "UNREGISTERED: ") == list(RETIRED_TASKS)
+
+    def test_only_the_logon_check_is_registered(self, tmp_path):
+        proc, _install_dir = self._run(tmp_path)
+        assert self._said_lines(proc, "REGISTERED: ") == ["WSL Integrity Check"]
+
+    def test_the_retired_script_is_removed_and_the_rest_deployed(self, tmp_path):
+        _proc, install = self._run(tmp_path)
+        assert sorted(path.name for path in install.iterdir()) == [
+            "Set-WslUpdatePolicy.ps1", "Test-WslIntegrity.ps1", "Update-WslSafely.ps1"
+        ]
 
 
 @windows
 class TestInstalledLogonTask:
     def test_the_logon_trigger_waits_thirty_minutes(self, tmp_path):
-        _command, delay, _install_dir, _dest = _install(tmp_path)
+        _command, delay, _install_dir = _install(tmp_path)
         assert delay == "PT30M"
 
     def test_a_stale_backup_shows_the_gate_output_in_the_dialog(self, tmp_path):

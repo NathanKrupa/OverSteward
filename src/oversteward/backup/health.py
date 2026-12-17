@@ -1,5 +1,5 @@
-# ABOUTME: MIDDLE service for the backup health sweep — restic, the export, and the AG/GS restore drills.
-# ABOUTME: Runner, clock and free-space reader are injected; "could not read" never prints as measured.
+# ABOUTME: MIDDLE service for the backup health sweep — restic, manifest, E: free, AG/GS drills.
+# ABOUTME: Runner, clock and disk readers are injected; "could not read" never prints as measured.
 
 """Measure whether the estate's backups are current and its databases restorable, from the distro.
 
@@ -14,14 +14,17 @@ Six rows, each OK or RED (the snapshot row may also read RUNNING):
    older than 48 hours or in the future; when it names a snapshot other than
    the repository's latest; and when its C: mirror is absent or differs, which
    leaves the Windows logon check reading stale news ("logon canary blind").
-3. **export** — the newest ``<distro>_YYYY-MM-DD.tar`` by the date in its name.
-   RED when there is none, it is zero bytes, or it is older than 45 days.
-   ``export.last-ok`` absent or naming another date is a NOTE: the export
-   writes that marker, but an archive made before it did is still an archive.
-4. **E: free** — free space on the export drive. RED below 1.1 times the
-   newest archive, because the next export is written before the old one is
-   pruned. With no archive to size against, or a newest archive of zero bytes,
-   it is RED too: unmeasured is not ok.
+3. **manifest** — the rebuild manifest (:mod:`oversteward.backup.manifest`) in
+   the repository's latest snapshot, listed lock-free. RED when there is no
+   snapshot, when the snapshot lacks the manifest directory or any of its
+   entries (or holds one as the wrong type), and when its oldest entry was
+   captured more than 48 hours ago or is dated in the future.
+4. **E: free** — free space on the drive holding the repository. RED below
+   1.0 times the repository's size on disk: the room a fresh repository needs
+   to take a full copy of the latest snapshot if this one has to be replaced,
+   since this repository already stores that snapshot, with the same
+   compression, inside its own size. An empty repository is RED too:
+   unmeasured is not ok.
 5. **AG restore** and 6. **GS restore** — ``<repo>.last-ok`` in the restore
    marker dir, which a product database's restore drill writes only on a pass
    (the contract is in ops/wsl/README.md). RED when absent, unparseable, dated
@@ -32,9 +35,9 @@ Six rows, each OK or RED (the snapshot row may also read RUNNING):
 Exit codes, the session-start contract:
 
 * **0** — measured: all six rows were read, whatever they say.
-* **1** — could not read: the export drive or the repository's parent is not
-  mounted, restic or systemctl exited non-zero, restic's JSON did not parse,
-  or a restore marker exists but cannot be read.
+* **1** — could not read: the repository's parent is not mounted, restic or
+  systemctl exited non-zero, restic's JSON did not parse, the repository could
+  not be sized, or a restore marker exists but cannot be read.
 * **2** — not configured: restic, the key, or the repository (with its parent
   present) is missing, so there was nothing to look with.
 """
@@ -43,11 +46,10 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from oversteward.backup.home import (
@@ -59,22 +61,20 @@ from oversteward.backup.home import (
     Runner,
     run_command,
 )
+from oversteward.backup.manifest import DEFAULT_MANIFEST_DIR, ENTRIES
 
 EXIT_MEASURED = 0
 EXIT_COULD_NOT_READ = 1
 EXIT_NOT_CONFIGURED = 2
 
-DEFAULT_EXPORT_DIR = Path("/mnt/e/WSLBackups")
-DEFAULT_DISTRO = "Ubuntu-24.04"
-EXPORT_LAST_OK_NAME = "export.last-ok"
 BACKUP_UNIT = "home-backup.service"
 
 SNAPSHOT_MAX_AGE = timedelta(hours=48)
-EXPORT_MAX_AGE = timedelta(days=45)
 #: Where a product database's restore drill writes ``<repo>.last-ok`` (ops/wsl/README.md).
 DEFAULT_RESTORE_MARKER_DIR = Path.home() / ".local" / "state" / "estate-restore"
 RESTORE_MAX_AGE = timedelta(days=35)
-FREE_SPACE_FACTOR = 1.1
+#: Free space on the repository's drive, as a multiple of the repository's size on disk.
+FREE_SPACE_FACTOR = 1.0
 
 OK = "OK"
 RED = "RED"
@@ -93,30 +93,27 @@ class BackupHealthConfig:
     key: Path = DEFAULT_PASSWORD_FILE
     restic: Path = DEFAULT_RESTIC
     state_dir: Path = DEFAULT_STATE_DIR
-    #: The Windows-side state dir: the marker's mirror and ``export.last-ok``.
-    #: ``None`` means the key's directory.
+    #: The Windows-side state dir holding the marker's mirror; ``None`` means the key's directory.
     mirror_dir: Path | None = None
-    export_dir: Path = DEFAULT_EXPORT_DIR
-    distro: str = DEFAULT_DISTRO
+    #: Where the home backup captures the rebuild manifest; the snapshot must hold it here.
+    manifest_dir: Path = DEFAULT_MANIFEST_DIR
     snapshot_max_age: timedelta = SNAPSHOT_MAX_AGE
-    export_max_age: timedelta = EXPORT_MAX_AGE
     restore_marker_dir: Path = DEFAULT_RESTORE_MARKER_DIR
     restore_max_age: timedelta = RESTORE_MAX_AGE
 
     @property
     def mirror(self) -> Path:
-        """The directory holding the C: mirror and the export marker."""
+        """The directory holding the C: mirror."""
         return self.mirror_dir if self.mirror_dir is not None else self.key.parent
 
 
 @dataclass(frozen=True, slots=True)
 class Row:
-    """One check's verdict, with the measurement behind it and any notes."""
+    """One check's verdict, with the measurement behind it."""
 
     name: str
     status: str
     detail: str
-    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,22 +143,15 @@ class _Snapshot:
     id: str
 
 
-@dataclass(frozen=True, slots=True)
-class _Archive:
-    path: Path
-    day: date
-    size: int
-
-
 @dataclass(slots=True)
 class _Sweep:
     config: BackupHealthConfig
     run: Runner
     now: datetime
     free_bytes: Callable[[Path], int]
+    repo_bytes: Callable[[Path], int]
     latest: _Snapshot | None = None
     latest_read: bool = False
-    archive: _Archive | None = None
 
 
 def local_now() -> datetime:
@@ -172,6 +162,26 @@ def local_now() -> datetime:
 def disk_free(path: Path) -> int:
     """Free bytes on the filesystem holding ``path``."""
     return shutil.disk_usage(path).free
+
+
+def directory_bytes(path: Path, stat: Callable[[str], os.stat_result] = os.lstat) -> int:
+    """Bytes held by the files under ``path``.
+
+    A file gone between the listing and its ``stat`` is skipped: the daily
+    backup's prune deletes packs, and may run while this walks.
+    """
+
+    def _fail(exc: OSError) -> None:
+        raise exc
+
+    total = 0
+    for folder, _dirs, files in os.walk(path, onerror=_fail):
+        for name in files:
+            try:
+                total += stat(os.path.join(folder, name)).st_size
+            except FileNotFoundError:
+                continue
+    return total
 
 
 def _aware(moment: datetime) -> datetime:
@@ -194,10 +204,8 @@ def _tail(text: str) -> str:
 def preflight(config: BackupHealthConfig) -> HealthReport | None:
     """A report when the sweep cannot start; ``None`` when it can."""
     unmounted = [
-        f"{path} missing - export drive not mounted?"
-        for path in dict.fromkeys([config.export_dir, config.repo.parent])
-        if not path.is_dir()
-    ]
+        f"{config.repo.parent} missing - backup drive not mounted?"
+    ] if not config.repo.parent.is_dir() else []
     missing = []
     if not (config.restic.is_file() and os.access(config.restic, os.X_OK)):
         missing.append(f"restic binary not found at {config.restic} (ops/wsl/install-restic.sh)")
@@ -329,72 +337,91 @@ def check_verified_restore(sweep: _Sweep) -> Row:
     return Row("verified restore", OK, f"{text.split()[0]} restored {text.split()[1][:8]}, mirrored")
 
 
-# --- 3. export ---------------------------------------------------------------
+# --- 3. manifest -------------------------------------------------------------
 
 
-def _newest_archive(config: BackupHealthConfig) -> _Archive | None:
-    pattern = re.compile(rf"^{re.escape(config.distro)}_(\d{{4}}-\d{{2}}-\d{{2}})\.tar$")
-    found = []
-    for path in config.export_dir.iterdir():
-        match = pattern.match(path.name)
-        if match and path.is_file():
-            try:
-                found.append(_Archive(path, date.fromisoformat(match[1]), path.stat().st_size))
-            except ValueError:
-                continue
-    return max(found, key=lambda archive: archive.day, default=None)
+def _ls_argv(config: BackupHealthConfig, snapshot_id: str) -> list[str]:
+    return [
+        str(config.restic), "ls", "--json", "--no-lock", snapshot_id, str(config.manifest_dir),
+        "--repo", str(config.repo),
+        "--password-file", str(config.key),
+    ]
 
 
-def _export_marker_note(config: BackupHealthConfig, archive: _Archive) -> tuple[str, ...]:
-    marker = config.mirror / EXPORT_LAST_OK_NAME
+def _manifest_nodes(sweep: _Sweep, snapshot_id: str) -> dict[str, dict]:
+    """The snapshot's nodes at and directly under the manifest dir, keyed by path."""
+    result = sweep.run(_ls_argv(sweep.config, snapshot_id))
+    if result.returncode != 0:
+        raise CouldNotRead(f"restic ls exited {result.returncode}: {_tail(result.stderr)}")
+    nodes = {}
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CouldNotRead(f"restic ls JSON unreadable: {exc}") from None
+        if isinstance(message, dict) and message.get("struct_type") == "node":
+            nodes[str(message.get("path"))] = message
+    return nodes
+
+
+def _captured_at(nodes: list[dict]) -> datetime:
     try:
-        text = marker.read_text(encoding="ascii", errors="replace").strip()
-    except FileNotFoundError:
-        return (f"{EXPORT_LAST_OK_NAME} absent ({marker}); the next successful export writes it",)
-    except OSError as exc:
-        return (f"{EXPORT_LAST_OK_NAME} unreadable: {exc}",)
-    if text != archive.day.isoformat():
-        return (f"{EXPORT_LAST_OK_NAME} names {text!r}, newest archive is {archive.day}",)
-    return ()
+        return min(_aware(datetime.fromisoformat(node["mtime"])) for node in nodes)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CouldNotRead(f"restic ls mtime unreadable: {type(exc).__name__}: {exc}") from None
 
 
-def check_export(sweep: _Sweep) -> Row:
-    config = sweep.config
-    try:
-        sweep.archive = _newest_archive(config)
-    except OSError as exc:
-        raise CouldNotRead(f"{config.export_dir}: {exc}") from None
-    archive = sweep.archive
-    if archive is None:
-        return Row("export", RED, f"no {config.distro}_YYYY-MM-DD.tar in {config.export_dir}")
-    age_days = (sweep.now.date() - archive.day).days
-    detail = f"{archive.path.name}, {archive.size / _GIB:.1f} GiB, {age_days} days old"
-    notes = _export_marker_note(config, archive)
-    if archive.size == 0:
-        return Row("export", RED, f"{detail} - zero bytes", notes)
-    if age_days > config.export_max_age.days:
-        return Row("export", RED, f"{detail} (limit {config.export_max_age.days} days)", notes)
-    return Row("export", OK, detail, notes)
+def check_manifest(sweep: _Sweep) -> Row:
+    if not sweep.latest_read:
+        raise CouldNotRead("repository latest unread, so its manifest cannot be listed")
+    if sweep.latest is None:
+        return Row("manifest", RED, "no snapshot to hold the rebuild manifest")
+    snap_id, where = sweep.latest.id, sweep.config.manifest_dir
+    nodes = _manifest_nodes(sweep, snap_id)
+    if nodes.get(str(where), {}).get("type") != "dir":
+        return Row("manifest", RED, f"snapshot {snap_id[:8]} holds no rebuild manifest at {where}")
+    wrong = [
+        name for name, kind in ENTRIES.items()
+        if nodes.get(str(where / name), {}).get("type") != kind
+    ]
+    if wrong:
+        return Row("manifest", RED, f"snapshot {snap_id[:8]} manifest lacks {', '.join(wrong)}")
+    captured = _captured_at([nodes[str(where / name)] for name in ENTRIES])
+    detail = (
+        f"snapshot {snap_id[:8]} holds all {len(ENTRIES)} entries, "
+        f"captured {captured.isoformat(timespec='seconds')}"
+    )
+    if captured > sweep.now:
+        return Row("manifest", RED, f"{detail}, in the future")
+    limit = sweep.config.snapshot_max_age
+    if sweep.now - captured > limit:
+        hours = limit.total_seconds() / 3600
+        return Row(
+            "manifest", RED, f"{detail}, {_age(sweep.now, captured)} ago (limit {hours:.0f} h)"
+        )
+    return Row("manifest", OK, f"{detail}, {_age(sweep.now, captured)} ago")
 
 
 # --- 4. E: free --------------------------------------------------------------
 
 
 def check_free_space(sweep: _Sweep) -> Row:
+    repo = sweep.config.repo
     try:
-        free = sweep.free_bytes(sweep.config.export_dir)
+        free = sweep.free_bytes(repo)
+        size = sweep.repo_bytes(repo)
     except OSError as exc:
-        raise CouldNotRead(f"free space on {sweep.config.export_dir}: {exc}") from None
-    detail = f"{free / _GIB:.1f} GiB free on {sweep.config.export_dir}"
-    if sweep.archive is None:
-        return Row("E: free", RED, f"{detail}; no archive to size the next export against")
-    if sweep.archive.size == 0:
-        # A zero-byte archive is a failed export, and a full drive is one way to fail.
-        return Row("E: free", RED, f"{detail}; newest archive is zero bytes, nothing to size against")
-    needed = sweep.archive.size * FREE_SPACE_FACTOR
-    detail = f"{detail}, next export needs ~{needed / _GIB:.1f} GiB"
-    if free < needed:
-        return Row("E: free", RED, f"{detail} ({FREE_SPACE_FACTOR}x the newest archive)")
+        raise CouldNotRead(f"sizing {repo}: {exc}") from None
+    detail = f"{free / _GIB:.1f} GiB free beside {repo}, which holds {size / _GIB:.1f} GiB"
+    if size == 0:
+        return Row("E: free", RED, f"{detail}; an empty repository leaves nothing to size against")
+    if free < size * FREE_SPACE_FACTOR:
+        return Row(
+            "E: free", RED,
+            f"{detail} (needs {FREE_SPACE_FACTOR}x the repository, room for a fresh one)",
+        )
     return Row("E: free", OK, detail)
 
 
@@ -476,7 +503,7 @@ def _restore_check(drill: RestoreDrill) -> Callable[[_Sweep], Row]:
 CHECKS: tuple[tuple[str, Callable[[_Sweep], Row]], ...] = (
     ("snapshot", check_snapshot),
     ("verified restore", check_verified_restore),
-    ("export", check_export),
+    ("manifest", check_manifest),
     ("E: free", check_free_space),
     *((drill.row, _restore_check(drill)) for drill in RESTORE_DRILLS),
 )
@@ -487,12 +514,15 @@ def check_health(
     run: Runner = run_command,
     now: Callable[[], datetime] = local_now,
     free_bytes: Callable[[Path], int] = disk_free,
+    repo_bytes: Callable[[Path], int] = directory_bytes,
 ) -> HealthReport:
     """Run every check; one that cannot read is recorded and never stops the others."""
     blocked = preflight(config)
     if blocked is not None:
         return blocked
-    sweep = _Sweep(config=config, run=run, now=_aware(now()), free_bytes=free_bytes)
+    sweep = _Sweep(
+        config=config, run=run, now=_aware(now()), free_bytes=free_bytes, repo_bytes=repo_bytes
+    )
     rows = []
     for name, check in CHECKS:
         try:
@@ -525,20 +555,15 @@ def render(report: HealthReport) -> str:
     lines += [f"  {problem}" for problem in report.problems]
     for row in report.rows:
         lines.append(f"  {row.name:<17} {row.status:<8} {row.detail}")
-        lines += [f"  {'':<17} {'NOTE':<8} {note}" for note in row.notes]
     return "\n".join(lines)
 
 
 __all__ = [
     "BACKUP_UNIT",
     "COULD_NOT_READ",
-    "DEFAULT_DISTRO",
-    "DEFAULT_EXPORT_DIR",
     "EXIT_COULD_NOT_READ",
     "EXIT_MEASURED",
     "EXIT_NOT_CONFIGURED",
-    "EXPORT_LAST_OK_NAME",
-    "EXPORT_MAX_AGE",
     "FREE_SPACE_FACTOR",
     "OK",
     "RED",
@@ -552,6 +577,7 @@ __all__ = [
     "RestoreDrill",
     "Row",
     "check_health",
+    "directory_bytes",
     "disk_free",
     "local_now",
     "preflight",

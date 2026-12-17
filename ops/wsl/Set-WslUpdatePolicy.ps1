@@ -13,7 +13,7 @@
   Windows 11 Home there is no Group Policy (gpedit) to lean on. So this is one
   layer of defense-in-depth, NOT a guarantee. The real protection is:
     - Update-WslSafely.ps1  (verify + auto-rollback)
-    - Backup-Wsl.ps1        (fast, data-safe recovery)
+    - home-backup.timer     (daily restic backup of /home with the rebuild manifest)
     - the recovery runbook.
 
   What this script can do:
