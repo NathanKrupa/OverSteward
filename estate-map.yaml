@@ -2285,7 +2285,7 @@ capabilities:
     oversteward: [src/oversteward/backup/, scripts/backup_health.py, scripts/backup_home.py, ops/wsl/]
   entry_points: [scripts/backup_health.py, scripts/backup_home.py]
   liabilities: [L-WSL-1]
-  current_shape: backup/ (4 modules, 1,173 lines) shipped in OS#581-583; OS#895 retired the full-distro
+  current_shape: backup/ (4 modules, 1,189 lines) shipped in OS#581-583; OS#895 retired the full-distro
     export, which never ran on a busy distro, for the rebuild manifest. Docker Desktop volumes sit outside
     the backup and nothing open tracks the gap (L-WSL-1).
   target_shape: Docker Desktop volumes either covered by a backup or recorded as deliberately unbacked,

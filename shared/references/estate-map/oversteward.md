@@ -19,7 +19,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `os.session-sweeps` · live · The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health, CI red, Grokbot's issues and CRM tasks, and the operator-steps channel to Todoist.
   - Six sweep packages (29 modules, 4,709 lines, measured 2026-12-05), each with its own connector, service and renderer, plus operator_steps.py (270 lines). → One sweep runner that owns the exit-code contract and the recorded-verdict ledger, so a new sweep is a source and a renderer.
 - `os.backup` · live · The laptop backups: a daily restic backup of /home/natha carrying a rebuild manifest of the system layer, and the backup health sweep.
-  - backup/ (4 modules, 1,173 lines) shipped in OS#581-583; OS#895 retired the full-distro export, which never ran on a busy distro, for the rebuild manifest. → Docker Desktop volumes either covered by a backup or recorded as deliberately unbacked, with an issue either way.
+  - backup/ (4 modules, 1,189 lines) shipped in OS#581-583; OS#895 retired the full-distro export, which never ran on a busy distro, for the rebuild manifest. → Docker Desktop volumes either covered by a backup or recorded as deliberately unbacked, with an issue either way.
 - `os.telegraph` · live · Membrane over the GitHub-issue bus (Epic Conductor + cross-repo issue filer); transport is Claude Code Remote Control.
   - The Epic Conductor (2 modules, 226 lines) and the cross-repo issue filer. → hold
 - `os.vintner` · live · `/pipeline-status` GS→AG funnel; reads one read-only DSN (`VINTNER_RESEARCH_DATABASE_URL`, GS Neon).

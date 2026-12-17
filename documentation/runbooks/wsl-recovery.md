@@ -109,9 +109,10 @@ it, so copy it aside before unregistering anything.
    xargs -a "$M/apt-mark-manual.txt" sudo apt-mark manual > /dev/null
    ```
    A source whose `Signed-By` key lives outside the manifest fails
-   `apt-get update` until its vendor's setup is rerun: the PostgreSQL source's
-   key ships in `postgresql-common`. Move that one source file aside, finish,
-   install the package, and put it back.
+   `apt-get update` until its vendor's setup is rerun. On 2026-12-17 that was
+   the PostgreSQL source (`pgdg.list`), whose key its setup script placed in
+   `/usr/share/postgresql-common/pgdg/`, owned by no package. Move that source
+   file aside, finish, rerun the vendor's setup, and put it back.
 5. **Restore `/home/natha`:**
    ```bash
    ~/.local/bin/restic restore latest --repo "$R" --password-file "$K" \

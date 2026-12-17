@@ -20,10 +20,11 @@ Six rows, each OK or RED (the snapshot row may also read RUNNING):
    entries (or holds one as the wrong type), and when its oldest entry was
    captured more than 48 hours ago or is dated in the future.
 4. **E: free** — free space on the drive holding the repository. RED below
-   1.0 times the repository's size on disk: that is the room a fresh
-   repository needs to take a full backup if this one has to be replaced, and
-   a full backup of the source cannot be larger than the repository that
-   already holds it. An empty repository is RED too: unmeasured is not ok.
+   1.0 times the repository's size on disk: the room a fresh repository needs
+   to take a full copy of the latest snapshot if this one has to be replaced,
+   since this repository already stores that snapshot, with the same
+   compression, inside its own size. An empty repository is RED too:
+   unmeasured is not ok.
 5. **AG restore** and 6. **GS restore** — ``<repo>.last-ok`` in the restore
    marker dir, which a product database's restore drill writes only on a pass
    (the contract is in ops/wsl/README.md). RED when absent, unparseable, dated
