@@ -1042,6 +1042,9 @@ capabilities:
     - src/grantspider/services/irs_persistence.py
     - src/grantspider/services/irs_reextract.py
     - src/grantspider/services/irs_zero_extracts.py
+    - src/grantspider/services/irs_990_mission_backfill.py
+    - src/grantspider/services/irs_future_commitments_backfill.py
+    - src/grantspider/services/irs_return_period_backfill.py
     - src/grantspider/services/foundation_ingest.py
     - src/grantspider/services/people_population.py
     - src/grantspider/cli/irs.py
@@ -1082,6 +1085,7 @@ capabilities:
     - src/grantspider/services/grant_reconciliation_canary.py
     - src/grantspider/services/grant_amount_scale_repair.py
     - src/grantspider/services/grant_collapse_audit.py
+    - src/grantspider/services/irs_grant_collapse_replay.py
     - src/grantspider/services/irs_990_pf_source_rederive.py
     - src/grantspider/services/pcs_coder.py
     - src/grantspider/services/pcs_seeder.py
@@ -1809,6 +1813,9 @@ capabilities:
     - src/grantspider/cli/distribution_stats.py
     - src/grantspider/cli/sector_stats.py
     - src/grantspider/orchestration/funding_fingerprint_assets.py
+    - src/grantspider/services/grant_rollups.py
+    - src/grantspider/cli/grant_rollups.py
+    - src/grantspider/orchestration/grant_rollups_assets.py
   current_shape: '11 modules, 4,581 lines; 8 feature PRs in 90 days. `sector_taxonomy.py` is the one definition
     of a sector for GS and AG.'
   target_shape: hold
@@ -1843,9 +1850,17 @@ capabilities:
     grantspider:
     - src/grantspider/connectors/embeddings.py
     - src/grantspider/connectors/typesense_client.py
+    - src/grantspider/connectors/voyage_embeddings.py
+    - src/grantspider/services/embeddings/__init__.py
+    - src/grantspider/services/embeddings/eval_harness.py
+    - src/grantspider/services/embeddings/eval_ledger.py
+    - src/grantspider/services/embeddings/geo_eligibility.py
+    - src/grantspider/services/embeddings/refresh_v2.py
+    - src/grantspider/services/embeddings/refresh_v2_report.py
+    - src/grantspider/services/embeddings/source_inputs.py
+    - src/grantspider/services/embeddings/source_text_v2.py
     - src/grantspider/services/embedding_generation.py
     - src/grantspider/services/embedding_hash.py
-    - src/grantspider/services/embedding_stale_reembed.py
     - src/grantspider/services/gov_opportunity_embedding.py
     - src/grantspider/services/foundation_search_index.py
     - src/grantspider/services/gov_opportunity_search_index.py
@@ -1859,6 +1874,7 @@ capabilities:
     - src/grantspider/orchestration/gov_opportunity_embedding_assets.py
     - src/grantspider/orchestration/gov_opportunity_search_index_assets.py
     - src/grantspider/orchestration/page_chunk_embedding_assets.py
+    - src/grantspider/orchestration/embedding_v2_assets.py
   invariants: [I-9]
   current_shape: '18 modules, 4,510 lines; 4 feature PRs in 90 days. A source hash marks stale embeddings for
     a nightly re-embed; foundations and open opportunities are reindexed by alias swap.'
@@ -2030,6 +2046,8 @@ capabilities:
     - src/grantspider/services/table_stats_registry.py
     - src/grantspider/services/funnel_snapshot.py
     - src/grantspider/services/gov_fetch_log.py
+    - src/grantspider/services/north_star_scorecard.py
+    - src/grantspider/cli/north_star.py
     - src/grantspider/cli/dq.py
     - src/grantspider/cli/dq_health.py
     - src/grantspider/cli/stats.py
@@ -2076,6 +2094,7 @@ capabilities:
     - src/grantspider/services/db_canary.py
     - src/grantspider/services/db_sentinels.py
     - src/grantspider/services/neon_consumption.py
+    - src/grantspider/services/promoted_checkout.py
     - src/grantspider/cli/migrate_prod.py
     - src/grantspider/cli/backup.py
     - src/grantspider/cli/canary.py

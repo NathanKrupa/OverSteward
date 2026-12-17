@@ -122,6 +122,14 @@ def test_grantspider_declares_its_vision_doc() -> None:
     assert star.branch == "staging"
 
 
+def test_grantspider_declares_a_json_scorecard_command() -> None:
+    star = north_star_for(_real_registry(), "grantspider")
+    assert star is not None and star.scorecard is not None
+    words = star.scorecard.split()
+    assert words[:3] == ["grantspider", "dev", "north-star-scorecard"]
+    assert "--json" in words
+
+
 # --- the CLI lookup the cards name: `scripts/registry.py north-star <repo>` ---
 
 
@@ -189,6 +197,16 @@ def test_a_declared_scorecard_is_printed(tmp_path: Path, capsys: pytest.CaptureF
     assert "scorecard=spider dev north-star-scorecard --json" in out
 
 
-def test_an_undeclared_scorecard_prints_no_scorecard_line(capsys: pytest.CaptureFixture[str]) -> None:
-    assert _script()._cli(["north-star", "grantspider"]) == 0
-    assert not [line for line in capsys.readouterr().out.splitlines() if line.startswith("scorecard=")]
+def test_an_undeclared_scorecard_prints_no_scorecard_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry = tmp_path / "registry.yaml"
+    registry.write_text(
+        "version: 2\ncontexts:\n  - id: spider\n    branch: staging\n    north_star:\n"
+        "      doc: d.md\n",
+        encoding="utf-8",
+    )
+    assert _script()._cli(["north-star", "spider"], registry_path=registry) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "doc=d.md" in out
+    assert not [line for line in out if line.startswith("scorecard=")]

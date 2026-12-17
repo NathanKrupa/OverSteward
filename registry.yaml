@@ -326,10 +326,12 @@ contexts:
       - estate-map/grantspider.md
     # The repo's north-star vision, read at `branch` (OS#893). The dev,
     # architect and reviewer cards find it through
-    # `scripts/registry.py north-star <repo>`; `scorecard:` (a command printing
-    # the scorecard as JSON) is declared once GS#4466 ships that command.
+    # `scripts/registry.py north-star <repo>`; `scorecard:` is the command
+    # printing the scorecard as JSON (GS#4466), run from local_path.
     north_star:
       doc: docs/designs/north-star-vision.md
+      # voyage-4-lite (GS's DEFAULT_VOYAGE_MODEL): $0.02/M tokens, docs.voyageai.com read 2026-12-17.
+      scorecard: "grantspider dev north-star-scorecard --json --voyage-usd-per-mtok 0.02"
     skills_always_on:
       - create-todoist-task
       - questions
