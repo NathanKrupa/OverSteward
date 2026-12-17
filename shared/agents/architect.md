@@ -132,6 +132,15 @@ is the *rebuilt* one, never the first draft.
 3. The code paths the task names, and the tests that already cover them. Read
    the test file before proposing a new assertion — the estate's guards are
    mutation-checked, and a proposal that duplicates a live guard wastes a round.
+4. The north star of each repo the plan touches, when that repo declares one.
+   A repo declares its north-star doc under its context's `north_star:` key in
+   OverSteward's `registry.yaml`: `doc:` is a path in that repo, read at the
+   context's `branch` (`git -C <checkout> show origin/<branch>:<doc>`).
+   Sessions look it up with `scripts/registry.py north-star <repo>`; you run no
+   interpreter, so read the key itself (`grep -n -A2 'north_star:'
+   registry.yaml`, under the repo's context). A repo without the key declares
+   none, and this step does not apply to it. Read the doc's success scorecard
+   and its anti-slop principles.
 
 **Plan.** Write the change as you would hand it to a dispatch agent: per file,
 what changes and why.
@@ -149,6 +158,11 @@ standing questions:
   happens when one of them is wrong?
 - What would make this plan's central assumption false, and did I check it or
   assume it?
+- When the repo declares a north star: which scorecard row does the plan move,
+  or is it `hygiene` or `ops`, serving no single row? Which of the doc's
+  anti-slop principles does it break? A second path beside a capability's
+  existing one, or a table, view or schedule nothing reads, breaks them until
+  the plan names the path it retires or the consumer that reads it.
 
 **Rebuild** from the red team. Findings that changed the plan are listed as
 applied; findings you rejected are listed with the reason you rejected them. A
@@ -161,7 +175,7 @@ order, none omitted:
 
 | section | what goes in it |
 |---|---|
-| `Scope` | branch, PR title, 1–3 bullets — the `/dispatch` scope-first form |
+| `Scope` | branch, PR title, 1–3 bullets — the `/dispatch` scope-first form; when the repo declares a north star, the scorecard row the plan moves (or `hygiene` / `ops`) |
 | `Changes` | per file: what changes and why. Prose, never code |
 | `Invariants touched` | the `estate-map.yaml` invariant rows (`I-n`) this crosses, or `none` with the grep that proved it |
 | `Negative fixtures` | table — guard / fixture that makes it red / mutant it kills |
