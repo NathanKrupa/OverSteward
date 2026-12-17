@@ -21,7 +21,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 
 ## Invariants
 
-- I-9: wphelper is the canonical connector home; other repos import rather than duplicate. **Violated by ai-assistants** (L-AA-1) (wphelper `src/wphelper/`; memory `project_wphelper_is_connector_home`)
+- I-9: wphelper is the canonical connector home; other repos import rather than duplicate. **Violated by ai-assistants** (L-AA-1). Exception (Nathan): GS hosts the Voyage connector (wphelper `src/wphelper/`; memory `project_wphelper_is_connector_home`)
 - I-21: One git worktree per session via `scripts/dev/new-session.sh` → `session/<name>`; `guard_main_worktree.py` refuses checkout/switch in the primary tree. OverSteward links the kit from `shared/`; other repos carry copies, currently drifted (L-DEV-1) (`shared/scripts/dev/new-session.sh:44`, `tests/test_deployed_links.py`)
 
 ## Liabilities
