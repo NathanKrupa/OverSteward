@@ -501,7 +501,6 @@ capabilities:
     - apps/ops/org_merge.py
     - apps/ops/management/commands/merge_organization.py
     - apps/ops/management/commands/attach_member.py
-  invariants: [I-22]
   liabilities: [L-AG-4, L-AG-12, L-AG-16]
   current_shape: '57 modules, 10,871 lines; 56 feature PRs in 90 days. `views.py` is 1,391 lines (856 code
     lines, 12 PRs); `models.py` (14 PRs) and `services/organization.py` (13) are the hot files. Accounts and
@@ -556,12 +555,17 @@ capabilities:
     - apps/core/management/commands/__init__.py
     - apps/core/management/commands/honeypot_unblock.py
     - apps/core/cron_checkin.py
-  invariants: [I-22]
+    - config/settings/staging.py
+  locations:
+  - {type: path, ref: 'aigranthelper:config/settings/staging_guard.py', unverified: true}
+  - {type: path, ref: 'aigranthelper:apps/core/database_identity.py', unverified: true}
+  invariants: [I-25]
   liabilities: [L-AG-4, L-AG-10, L-AG-11, L-AG-15]
   current_shape: '30 modules, 3,048 lines; 29 feature PRs in 90 days. `models.py` holds other capabilities''
     tables (SitemapSnapshot, StateHubMemberList, OutboundEmail, BlockedIP beside Activity and OrgDocument).
     13 management commands carry their own copy of the `_sentry_check_in_start/_finish` pair (L-AG-4, AG
-    b160e9e); `cron_checkin.py` is its shared home, with `monitor_crawl` its one caller so far.'
+    b160e9e); `cron_checkin.py` is its shared home, with `monitor_crawl` its one caller so far. The
+    staging boot guard (I-25) is on AG `staging` only until the next promote.'
   target_shape: 'The 13 copied check-in pairs move onto `cron_checkin.py` (L-AG-4); the tables in `models.py`
     move to the apps whose capabilities own them.'
 - id: ag.notifications
@@ -581,7 +585,6 @@ capabilities:
     - apps/ops/email_proofs.py
     - apps/ops/management/commands/send_email_proofs.py
     - apps/pipeline/views_client_notifications.py
-  invariants: [I-22]
   current_shape: '10 modules, 1,494 lines on main (2026-11-16): the outbox and its drain, Resend open and
     click tracking (AG#2664), the stepped-sequence proofs (AG#2708), and the consultant''s per-client email
     switch.'
@@ -617,9 +620,17 @@ capabilities:
     - apps/ops/management/commands/db_scratch.py
     - apps/ops/management/commands/loadtest_cohort.py
     - apps/ops/management/commands/refresh_platform_stats.py
+  locations:
+  - {type: path, ref: 'aigranthelper:apps/ops/staging_seed.py', unverified: true}
+  - {type: path, ref: 'aigranthelper:apps/ops/public_content.py', unverified: true}
+  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/seed_staging.py', unverified: true}
+  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/export_public_content.py', unverified: true}
+  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/import_public_content.py', unverified: true}
   liabilities: [L-AG-2, L-AG-4, L-AG-6, L-AG-7, L-AG-9, L-AG-10]
   current_shape: '24 modules, 2,523 lines; 10 feature PRs in 90 days. `backup_database.py`''s ABOUTME still
-    names a Neon tenant DB (L-AG-2); production''s tenant DB is Railway Postgres.'
+    names a Neon tenant DB (L-AG-2); production''s tenant DB is Railway Postgres. Staging''s seed and the
+    public-content copy into staging (I-25) are on AG `staging` only: unverified locations until the
+    next promote.'
   target_shape: hold
 - id: ag.acquisition-analytics
   kind: code
@@ -685,9 +696,13 @@ capabilities:
     - .github/workflows/docs-apply-drafts.yml
     - .github/workflows/docs-refresh.yml
     oversteward: [shared/agents/docs-author.md]
+  locations:
+  - {type: path, ref: 'aigranthelper:config/settings/docs_refresh.py', unverified: true}
   current_shape: '33 modules, 5,112 lines; 30 feature PRs in 90 days. Nine article drafts in
     `documentation/help-drafts/`; Docs Apply Drafts publishes them on the push to main that is the Tuesday
-    promotion. `services/capture.py` (755 lines, 12 PRs) drives Playwright screenshot capture.'
+    promotion. `services/capture.py` (755 lines, 12 PRs) drives Playwright screenshot capture. On AG
+    `staging` only, until the next promote: Docs Refresh seeds staging''s database and writes help rows to
+    production''s through a `help_content` alias, then copies public content into staging.'
   target_shape: hold
 - id: ag.dev-gates
   kind: process
@@ -2722,14 +2737,12 @@ invariants:
   cite: '`shared/scripts/dev/new-session.sh:44`, `tests/test_deployed_links.py`'
   capabilities: [os.dev-family-sow]
 - id: I-22
-  status: live
-  text: 'AG staging and production share **one** tenant Postgres, and with it production''s `DatabaseCache`
-    table: a write via staging is a production write. Rendered-output keys go through `env_scoped_cache_key`
-    (`CACHE_KEY_ENVIRONMENT`); some keys do not and are shared across environments (`magic_link_used:*`,
-    `notification:email:last_sent:*`)'
-  cite: AG `config/settings/base.py:317-324` (#1701), `config/settings/production.py:37-41`, `apps/accounts/magic_link.py:17`,
-    `apps/core/notifications.py:167`
-  capabilities: [ag.accounts, ag.platform, ag.notifications]
+  status: retired
+  text: AG staging and production share **one** tenant Postgres, and with it production's `DatabaseCache`
+    table
+  cite: 'retired 2026-12-17: staging moved to its own tenant database (aigranthelper#3372); its guard is
+    I-25'
+  capabilities: []
 - id: I-23
   status: live
   text: 'An open `ci-red` issue stops the line on its repo: dispatch refuses every issue but that `ci-red`
@@ -2756,6 +2769,18 @@ invariants:
   cite: 'Nathan 2026-12-07; threepio `src/threepio/cli/main.py` (`_one_line`), `CLAUDE.md` ("Never");
     OverSteward `src/oversteward/grokbot/triage.py` (`_one_line`); S-15''s rule for Grokbot''s issue titles'
   capabilities: [mm.crm, mm.grokbot-outreach, os.session-sweeps]
+- id: I-25
+  status: live
+  text: 'AG staging runs on its own tenant database, `aigranthelper_staging`: `config/settings/staging.py`
+    refuses to boot when the default alias names any other, and the staging-only writers (`seed_staging`,
+    `import_public_content`) refuse unless the server reports that name. Staging still shares B2,
+    Typesense, Cloudflare, Resend and Sentry with production. On AG `staging`; `main` gets it at the next
+    promote'
+  cite: 'AG `origin/staging` (c92e4f5e1, 2026-12-17) `config/settings/staging.py`, `config/settings/staging_guard.py`
+    (`STAGING_DATABASE_NAME`), `apps/core/database_identity.py`, `apps/ops/staging_seed.py`,
+    `apps/ops/public_content.py` (aigranthelper#3372, #3405); the shared services from OS#884''s scope,
+    unverified against Railway'
+  capabilities: [ag.platform]
 
 liabilities:
 - id: G1
