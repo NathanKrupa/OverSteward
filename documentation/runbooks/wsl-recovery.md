@@ -41,9 +41,8 @@ wsl --version
 ```
 
 Either path `False` ⇒ confirmed #40616-class. (`ops/wsl/Test-WslIntegrity.ps1`
-automates this and exits non-zero when broken. It also fails when either backup
-is behind, each problem named `RESTIC:` or `EXPORT:`; `-PlatformOnly` checks
-only the VHDs and WSL.)
+automates this and exits non-zero when broken. It also fails when the restic
+backup is behind, named `RESTIC:`; `-PlatformOnly` checks only the VHDs and WSL.)
 
 ## 3. Recover — three paths, fastest first
 
@@ -60,12 +59,16 @@ Download the matching WSL release MSI from
 <https://github.com/microsoft/WSL/releases>, exit Docker Desktop, right-click
 the installer → **Show more options** → **Repair**. Re-run the diagnosis.
 
-**Path C — Reinstall + restore from backup (if A and B fail).**
-This is why we keep backups: a full export on `E:\WSLBackups\` (the OS, its
-packages and `/home/natha` as of that day) and the daily restic repository at
-`E:\WSLBackups\restic` (`/home/natha` as of the last verified backup). Your data
-may also still be in the old `ext4.vhdx`: `wsl --unregister` deletes it, so copy
-it aside before unregistering anything.
+**Path C — Reinstall + rebuild from the restic backup (if A and B fail).**
+This is why we keep the backup: the daily restic repository at
+`E:\WSLBackups\restic` holds `/home/natha` as of the last verified backup, and
+with it the **rebuild manifest** of the system layer, captured just before each
+snapshot into `~/.local/state/oversteward/rebuild-manifest/`: the package
+selections, the packages installed by name, the apt sources, preferences and
+keys, `/etc/wsl.conf`, the enabled system units and the release
+([the daily home backup](../../ops/wsl/README.md#the-daily-home-backup-restic-with-the-distro-running)).
+Your data may also still be in the old `ext4.vhdx`: `wsl --unregister` deletes
+it, so copy it aside before unregistering anything.
 
 1. Repair or reinstall the WSL app (uninstall it, reboot, reinstall from the
    MSI above), then confirm the platform is healthy:
@@ -77,39 +80,55 @@ it aside before unregistering anything.
    rebuilt it is gone, and the **copy in Nathan's password manager** is the
    only way back into the repository. Write that copy to the same path, as
    one line, before restoring.
-3. **If any `Ubuntu-24.04_YYYY-MM-DD.tar` is on E:, import the newest one,
-   whatever its age.** It carries the OS and its packages; its age only sets
-   how much the restic restore has to bring back.
-   ```powershell
-   wsl --import Ubuntu-24.04 "$env:LOCALAPPDATA\WSL\Ubuntu-24.04" "E:\WSLBackups\Ubuntu-24.04_<newest-date>.tar"
-   wsl -d Ubuntu-24.04
-   ```
-   Then, inside the imported distro (the archive's `/etc/wsl.conf` makes
-   `natha` the default user; an archive older than the restic install has no
-   `~/.local/bin/restic`, so install it first as in step 4):
-   ```bash
-   ~/.local/bin/restic restore latest --repo /mnt/e/WSLBackups/restic \
-       --password-file /mnt/c/Users/natha/AppData/Local/WslResilience/restic.key \
-       --target / --include /home/natha
-   ```
-   The restore overwrites what the archive holds with the newer snapshot; it
-   does not delete files the snapshot lacks.
-4. **If there is no archive**, start from a fresh distro: `wsl --install -d
-   Ubuntu-24.04`, and create the user `natha` when it asks. Inside it, install
-   the pinned restic from the public repo (the checkout is not back yet), then
-   restore `/home/natha` with the command in step 3:
+3. **A fresh distro and restic.** `wsl --install -d Ubuntu-24.04`, creating the
+   user `natha` when it asks. Inside it, install the pinned restic from the
+   public repo (the checkout is not back yet):
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/NathanKrupa/OverSteward/master/ops/wsl/install-restic.sh
    bash install-restic.sh                      # pinned, sha256-checked -> ~/.local/bin/restic
    ```
-   The fresh distro lacks the old one's apt packages and its `/etc` changes
-   (Docker, system Python builds, the `/etc/wsl.conf` boot command): reinstall
-   what the work needs. Then
-   regenerate the trees the backup excludes: each repo's `.venv`
+4. **Restore the manifest, then the system layer from it.**
+   ```bash
+   R=/mnt/e/WSLBackups/restic
+   K=/mnt/c/Users/natha/AppData/Local/WslResilience/restic.key
+   M=/home/natha/.local/state/oversteward/rebuild-manifest
+   ~/.local/bin/restic restore latest --repo "$R" --password-file "$K" --target / --include "$M"
+   cat "$M/os-release"                         # the release it was taken from
+   sudo cp "$M/wsl.conf" /etc/wsl.conf
+   sudo cp -r "$M/apt/." /etc/apt/             # sources, preferences, keyrings, trusted.gpg.d
+   sudo cp -n "$M"/usr-share-keyrings/* /usr/share/keyrings/
+   ```
+   Then from PowerShell `wsl --shutdown`, and reopen the distro so
+   `/etc/wsl.conf` (systemd, the default user, the boot command) takes effect.
+   Reinstall the packages:
+   ```bash
+   sudo apt-get update
+   sudo apt-cache dumpavail | sudo dpkg --merge-avail
+   sudo dpkg --set-selections < "$M/dpkg-selections.txt"
+   sudo apt-get -y dselect-upgrade
+   xargs -a "$M/apt-mark-manual.txt" sudo apt-mark manual > /dev/null
+   ```
+   A source whose `Signed-By` key lives outside the manifest fails
+   `apt-get update` until its vendor's setup is rerun: the PostgreSQL source's
+   key ships in `postgresql-common`. Move that one source file aside, finish,
+   install the package, and put it back.
+5. **Restore `/home/natha`:**
+   ```bash
+   ~/.local/bin/restic restore latest --repo "$R" --password-file "$K" \
+       --target / --include /home/natha
+   ```
+   Then regenerate the trees the backup excludes: each repo's `.venv`
    (`uv sync --extra dev`) and `node_modules`; `~/.cache`, `~/.npm`,
    `~/.vscode-server` and `~/.ollama` refill as their tools run (re-pull Ollama
    models); `~/grantspider/data/irs_cache` refills as GrantSpider fetches.
-5. **Both paths end the same way**, in the restored distro and then on Windows:
+6. **Re-enable the system units** the old distro had enabled and the new one
+   does not:
+   ```bash
+   comm -13 <(systemctl list-unit-files --state=enabled --no-legend | awk '{print $1}' | sort) \
+            <(awk '{print $1}' "$M/systemd-enabled-units.txt" | sort) \
+       | xargs -r sudo systemctl enable
+   ```
+7. **Finish** in the restored distro and then on Windows:
    ```bash
    cd /home/natha/OverSteward
    systemctl --user daemon-reload
@@ -121,10 +140,9 @@ it aside before unregistering anything.
    powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-WslResilience.ps1   # from ops\wsl
    ```
    `backup_health.py` exits 0 whenever it could measure, so read its rows too:
-   every one should be OK. Without an archive the `export` and `E: free` rows
-   stay RED until `Backup-Wsl.ps1` has written one.
+   every one should be OK.
 
-With current backups the only loss is the changes since the last verified
+With a current backup the only loss is the changes since the last verified
 restic backup, at most about a day.
 
 ---
@@ -145,80 +163,62 @@ the ones that actually save you:
    in a window where you can afford recovery (not before something time-critical).
 3. **Integrity gate.** `Test-WslIntegrity.ps1` runs 30 minutes after every
    logon (via the scheduled task) and alerts if an update broke the platform
-   or a backup is behind — so you learn at logon, not mid-task, and not when
+   or the backup is behind — so you learn at logon, not mid-task, and not when
    you need the backup.
-4. **Routine backups.** `Backup-Wsl.ps1` exports every 28 days to `E:\WSLBackups`
-   (separate physical drive from C:), keeping the newest 1. A wipe becomes a
-   `wsl --import`. The export does not run over the work it can see: it first asks
-   `scripts/backup_ready.py` (run inside the distro, from the primary checkout)
-   and exports only on exit 0 (idle). An open but idle Claude session does not
-   count: its conversation is on disk and resumes. Busy (1: a working Claude
-   Code session - transcript written in the last 30 minutes, or a Bash-tool
-   shell running under it - a detached
-   GrantSpider run, a running estate job service, or a running docker
-   container) or could-not-look (2, or
-   a `wsl.exe` that fails) logs the blocker to
-   `%LOCALAPPDATA%\WslResilience\backup.log` and exits 3 with nothing exported
-   or pruned. Work the probes cannot see - an arbitrary `nohup` or `tmux`
-   job - reads as idle and would be killed by the export.
-5. **Backup checks** — two readers of the same two facts, so one of them works
+4. **The daily backup.** `home-backup.timer` backs up `/home/natha` with
+   restic at 04:00, with the distro running, to `E:\WSLBackups\restic`
+   (separate physical drive from C:), and first captures the rebuild manifest
+   of the system layer into the same snapshot. A wipe becomes Path C: a fresh
+   distro, rebuilt from the manifest, with `/home/natha` restored. Until
+   OS#895 a monthly full export of the distro was the rebuild point; it could
+   run only on an idle distro, the estate is never idle, and it was retired.
+5. **Backup checks** — two readers of the same marker, so one of them works
    whatever is down:
-   - **The health sweep**, `scripts/backup_health.py`, the sixth session-start
-     sweep, inside the distro: the restic repository's latest snapshot
-     (RED over 48 h), the verified-restore marker `restic.last-ok` and its C:
-     mirror, the newest export (RED over 45 days), and free space on E:
-     against the next export. See
-     [the health sweep](../../ops/wsl/README.md#the-health-sweep-are-both-backups-current).
+   - **The health sweep**, `scripts/backup_health.py`, a session-start sweep,
+     inside the distro: the restic repository's latest snapshot (RED over
+     48 h), the verified-restore marker `restic.last-ok` and its C: mirror, the
+     rebuild manifest in that snapshot (RED absent, incomplete or over 48 h),
+     and free space on E: against the repository's size. See
+     [the health sweep](../../ops/wsl/README.md#the-health-sweep-is-the-backup-current-and-complete).
    - **The logon canary**, `Test-WslIntegrity.ps1` from the logon task, on
      Windows, so it alerts with the distro dead: the C: mirror of
-     `restic.last-ok` (`RESTIC:`, over 48 h) and the newest
-     `Ubuntu-24.04_YYYY-MM-DD.tar` on E: (`EXPORT:`, over 45 days, zero bytes,
-     or E: unreachable). Its thresholds equal the sweep's, pinned by a test.
+     `restic.last-ok` (`RESTIC:`, over 48 h). Its threshold equals the sweep's,
+     pinned by a test.
 
-**Cadence & retention defaults:** a full export whenever the last success
-(`export.last-ok`) is 28 days old or more. The task runs nightly at 01:17,
-retried hourly to ~06:17; a run that is not due exits 0 at once, so a skipped
-or failed export is retried every night until one succeeds. A FAILED export,
-or a skip more than 35 days after the last success, pops an alert dialog
-naming the last success and the latest blocker, at most once a day. Keep 1
-(measured ~131 GB on 2026-10-11, of which ~58 GB is regenerable cache; E: is
-shared). Monthly deliberate update via `Update-WslSafely.ps1`. Keep the last-good
-WSL MSI beside the backups so Path B/C never waits on a download. History does
-not come from stacking full exports: the daily restic backup of `/home/natha`
-does that, taken with the distro running at 04:00 (`home-backup.timer`) into
-`/mnt/e/WSLBackups/restic`, each success stamping
+**Cadence & retention defaults:** the restic backup daily at 04:00
+(`home-backup.timer`, `Persistent=true`), keeping a snapshot for each of the
+last 14 days, 8 weeks and 6 months, each success stamping
 `~/.local/state/oversteward/backup/restic.last-ok` - see
 [the daily home backup](../../ops/wsl/README.md#the-daily-home-backup-restic-with-the-distro-running).
-Layer 5 checks both backups. Docker Desktop volumes live in the `docker-desktop` distro and
-are **not** in this export.
+Monthly deliberate update via `Update-WslSafely.ps1`. Keep the last-good WSL MSI
+beside the backup so Path B/C never waits on a download. Docker Desktop volumes
+live in the `docker-desktop` distro and are **not** in the backup.
 
-**Test the backup quarterly** — a backup never restored is not a backup:
-```powershell
-wsl --import wsl-restore-test "$env:TEMP\wsl-restore-test" "E:\WSLBackups\Ubuntu-24.04_<date>.tar"
-wsl -d wsl-restore-test -- echo ok
-wsl --unregister wsl-restore-test
+**Test the restore quarterly** — a backup never restored is not a backup. The
+daily run already restores one file; this restores the manifest and compares it
+with the live one:
+```bash
+R=/mnt/e/WSLBackups/restic
+K=/mnt/c/Users/natha/AppData/Local/WslResilience/restic.key
+M=/home/natha/.local/state/oversteward/rebuild-manifest
+T=$(mktemp -d)
+~/.local/bin/restic restore latest --repo "$R" --password-file "$K" --target "$T" --include "$M"
+diff -r "$T$M" "$M" && echo "manifest restores intact"
 ```
+A difference is expected only when the manifest was recaptured after the
+latest snapshot.
 
 ## 5. Tradeoffs (chosen defaults in **bold**)
 
 - **Update cadence:** pinning/delaying updates **delays security fixes**. Mitigated
   by a *monthly* deliberate window rather than freezing forever — the regression
   is fixed in later builds, so staying current (carefully) is the goal.
-- **Backup size vs retention:** the ext4 image exports to **~131 GB** (measured
-  2026-10-11, uncompressed; ~82 GB in June). E: is shared (not a dedicated backup
-  drive), so the default is **Keep 1**. Depth of history is the daily restic
-  backup's job ([the daily home backup](../../ops/wsl/README.md#the-daily-home-backup-restic-with-the-distro-running)),
-  not the full export's.
-- **Snapshot consistency vs work in progress:** `wsl --export` terminates every
-  process in the distro to take its snapshot. Rather than pick an hour and hope,
-  the export **runs only when the readiness check says the distro is idle** and
-  otherwise skips (exit 3) and retries hourly, then nightly. It never kills a
-  working Claude Code session, a detached GrantSpider run, a running estate job
-  service or a running docker container; work outside those four (an arbitrary
-  `nohup` or `tmux` job) is not detected. An idle Claude session left open is
-  stopped by the export and resumed afterwards. If every night stays busy, the
-  export falls behind, and past 35 days the alert dialog says so and why.
-- **`run only when logged on`:** the backup task needs **no stored password** but
+- **Rebuild speed vs a backup that runs:** a full-distro image would restore
+  in one import, but taking one stops every process in the distro, so it could
+  run only when the distro was idle, and the estate never is. **The rebuild is
+  scripted from the manifest instead** (Path C): slower, but its source is
+  refreshed every day.
+- **`run only when logged on`:** the logon task needs **no stored password** but
   only fires while you're logged in (which is also what lets its alert dialog
   show); `StartWhenAvailable` makes it catch up.
 
@@ -229,8 +229,8 @@ WSL app updates can silently break the Linux platform by removing
 Because the update cannot be reliably prevented on Windows 11 Home, this process
 is defense-in-depth: reduce silent updates where possible, **never** run a bare
 `wsl --update` (use `Update-WslSafely.ps1`, which verifies and auto-rolls-back),
-catch breakage and stale backups at logon with an integrity gate, back up
-`/home/natha` daily with restic, and keep a 28-day
-`wsl --export` on a separate drive, taken only when the distro is idle, so any
-wipe is a `wsl --import` and a `restic restore` instead of a four-hour crisis. Scripts live in `ops/wsl/`; install with
-`Install-WslResilience.ps1`.
+catch breakage and a stale backup at logon with an integrity gate, and back up
+`/home/natha` daily with restic to a separate drive, carrying a manifest of the
+system layer, so any wipe is a fresh distro rebuilt from that manifest and a
+`restic restore` instead of a four-hour crisis. Scripts live in `ops/wsl/`;
+install with `Install-WslResilience.ps1`.

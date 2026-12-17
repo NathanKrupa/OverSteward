@@ -7,14 +7,14 @@
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now home-backup.timer
 #
-# The run backs up, applies retention, restores one git object from the new
-# snapshot and compares its sha256, and only then writes
+# The run captures the rebuild manifest (packages, apt sources, /etc/wsl.conf,
+# enabled units) under ~/.local/state/oversteward/rebuild-manifest, backs up,
+# applies retention, restores one git object from the new snapshot and compares
+# its sha256, and only then writes
 # ~/.local/state/oversteward/backup/restic.last-ok. Exit 1 (a step failed) or 2
 # (key, repository or restic missing) leaves the unit failed and the marker
-# stale; `journalctl --user -u home-backup` names the reason.
-#
-# While this oneshot is running, scripts/backup_ready.py reports the distro busy,
-# so the monthly wsl --export never kills a backup in flight.
+# stale; `journalctl --user -u home-backup` names the reason. A manifest that
+# could not be captured in full is exit 1 too, before restic starts.
 
 [Unit]
 Description=Daily restic backup of /home/natha with a verified restore
