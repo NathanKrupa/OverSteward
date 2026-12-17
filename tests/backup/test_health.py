@@ -387,6 +387,29 @@ class TestManifest:
         runner = FakeRunner(manifest_age=timedelta(hours=47))
         assert _row(_check(_setup(tmp_path), runner), "manifest").status == "OK"
 
+    def test_a_manifest_captured_exactly_48_hours_ago_is_still_green(self, tmp_path):
+        runner = FakeRunner(manifest_age=timedelta(hours=48))
+        assert _row(_check(_setup(tmp_path), runner), "manifest").status == "OK"
+
+    @pytest.mark.parametrize("mtime", [None, "not a time"], ids=["absent", "unparseable"])
+    def test_an_entry_with_an_unreadable_time_is_could_not_read_not_a_crash(
+        self, tmp_path, mtime
+    ):
+        config = _setup(tmp_path)
+        lines = []
+        for line in FakeRunner()._ls(config.manifest_dir).splitlines():
+            node = json.loads(line)
+            if node.get("path") == str(config.manifest_dir / "wsl.conf"):
+                node.pop("mtime")
+                if mtime is not None:
+                    node["mtime"] = mtime
+            lines.append(json.dumps(node))
+        report = _check(config, FakeRunner(ls=RunResult(0, "\n".join(lines) + "\n", "")))
+        assert _row(report, "manifest").status == "COULD NOT READ"
+        assert "mtime unreadable" in render(report)
+        assert _row(report, "snapshot").status == "OK"
+        assert report.exit_code == EXIT_COULD_NOT_READ
+
     def test_a_manifest_captured_49_hours_ago_is_red(self, tmp_path):
         runner = FakeRunner(manifest_age=timedelta(hours=49))
         row = _row(_check(_setup(tmp_path), runner), "manifest")
