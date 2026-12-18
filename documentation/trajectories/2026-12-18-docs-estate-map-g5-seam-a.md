@@ -6,6 +6,7 @@ issues:
   - aigranthelper#3429
 session_kind: in-session-pickup
 duration: "20min"
+reviewer: PASS findings=0 tokens=38000
 ---
 
 # Trajectory — estate-map G5 records seam A
