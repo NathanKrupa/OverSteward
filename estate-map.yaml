@@ -2824,10 +2824,12 @@ liabilities:
   tracking: '`ag_research_views/__init__.py:260-271`, `services/enrichment_reaper.py`'
   capabilities: [gs.enrichment]
 - id: G5
-  text: User signals (UserFunderSignal saved/dismissed, match feedback) live in AG tables, but nothing
-    exports them to GS
+  text: User signals (UserFunderSignal saved/dismissed, match feedback, match interactions) live in
+    AG tables and are not yet graded. Decided (Nathan 2026-12-17, seam A) that AG grades them into
+    labels and evaluates each match function itself, and only aggregate figures reach GS; no tenant
+    row leaves AG
   owner: aigranthelper
-  tracking: '`apps/pipeline/models.py:610`; data contract §12'
+  tracking: AG#3429 (capture and grading); GS#4488 (v1 kept callable until the figures are recorded)
   capabilities: [ag.pipeline, ag.matchmaker]
 - id: H1-2
   text: '`/project-status` metrics partial: no issue→merged cycle time, no self-critique fire rate'
