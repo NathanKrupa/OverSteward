@@ -50,7 +50,7 @@ def test_the_grantspider_card_reads_the_principles_and_the_scorecard_row() -> No
     prose = _prose(GRANTSPIDER_DEV)
     assert f"{LOOKUP} grantspider" in prose
     assert f"`{GS_DOC}`" in prose
-    assert "Read §3, the seven anti-slop principles, before you plan" in prose
+    assert "Read §3, the anti-slop principles, before you plan" in prose
     assert "the §2 scorecard row your issue's `North star:` line names" in prose
 
 
