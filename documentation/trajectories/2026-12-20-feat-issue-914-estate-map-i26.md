@@ -6,6 +6,7 @@ issues:
   - oversteward#914
 session_kind: in-session-pickup
 duration: 60min
+reviewer: PASS findings=0 tokens=unknown
 ---
 
 # Trajectory — estate map records GS's data layers as I-26; four stale clauses come out
@@ -43,6 +44,9 @@ principles, since GS now has eight of them.
   bytes). Applied the removals and corrections, re-rendered: 19,979 bytes, green.
 - `estate_map.py check` at `origin/master` and at the branch both report the
   same 13 findings; none is on a row this PR touches.
+- Adversarial review, round 1 at `f54cf72`: PASS, 0 findings. The reviewer
+  reported `tokens: unknown`; the harness counted 35 input, 106,220
+  cache-creation, 1,758,472 cache-read and 8,043 output tokens.
 
 ## What worked
 
