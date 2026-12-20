@@ -2894,8 +2894,8 @@ Every §3.14 watch-list row, in order:
   scorecard command (#3433); Grant Studio routes each task to one model and
   drops the picker (#3430); About This Funder (#3378) and the Add-website
   control (#3369); community-foundation programme pages (#3386, #3389);
-  sortable application and client-report tables (#3362, #3363); bandit's
-  global skip removed and `json_script` in place of `|safe` (#3391, #3392).
+  sortable application and client-report tables (#3362, #3363); two
+  hardening PRs (#3391, #3392).
 
 ### Corrections to earlier sections
 
