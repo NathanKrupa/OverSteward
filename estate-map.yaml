@@ -886,12 +886,13 @@ capabilities:
     - src/grantspider/cli/places.py
     - alembic/
     - schema/research.sql
-  invariants: [I-6, I-7, I-8]
+  invariants: [I-6, I-7, I-8, I-26]
   liabilities: [L-GS-1]
   current_shape: '92 modules, 16,321 lines; 76 feature PRs in 90 days, because nearly every feature adds a
     table. Two registration files take most of it: `ag_research_views/__init__.py` (AG''s read manifest, 923
     lines, 22 feature PRs) and `models/__init__.py` (21), which loads every model module by dotted path. Five
-    models copy a `column IN (...)` CHECK renderer under two names (L-GS-1).'
+    models copy a `column IN (...)` CHECK renderer under two names (L-GS-1). Each table names its data layer
+    in `schema/table_layers.yaml` (I-26).'
   target_shape: hold
 - id: gs.ontology
   kind: code
@@ -902,10 +903,12 @@ capabilities:
   claims:
     grantspider:
     - src/grantspider/ontology/
-  invariants: [I-18]
+  invariants: [I-18, I-26]
   current_shape: '24 modules, 4,479 lines; 11 feature PRs in 90 days. `entities/foundation.py` is 1,347 lines.
     A lint and pre-commit hook keep it free of services, connectors, cli and orchestration (I-18).
-    `types/website_resolution.py` holds the protocols the entity-driven website path implements.'
+    `types/website_resolution.py` holds the protocols the entity-driven website path implements. Nathan
+    2026-12-19: the ontology and the world model fold into one (I-26); three of the July design''s nine
+    entities are built, none for an organization.'
   target_shape: hold
 - id: gs.runtime
   kind: code
@@ -1534,10 +1537,9 @@ capabilities:
     `funder_cohorts.py`.'
   target_shape: 'One resolver: the providers and the agent''s proposal become candidate sources into one
     confirm step (fetch, identity rules, verdict), retiring the finder, find-and-confirm and CSV write paths.
-    One verifier: the rule table and the Haiku judge as one ordered stage on the verification spine, retiring
-    `llm_judge.py`. One evidence store: every verdict, write and clear lands in `verification_records`, and
-    the three clearing repairs become one verb. The cohort helpers move out of `enrichment_apply.py` into a
-    module both capabilities import.'
+    One verifier: the rule table and the Haiku judge as one ordered stage on the verification spine. One
+    evidence store: every verdict, write and clear lands in `verification_records`, and the three clearing
+    repairs become one verb.'
 - id: gs.crawl-frontier
   kind: code
   purpose: 'Crawl frontier: the crawl graph (`mine_urls` + links), tiered cadence, and URL sources (sitemaps,
@@ -2170,11 +2172,9 @@ capabilities:
     `ci` is a post-merge watchdog, not a required check (I-16): it checks out the default ref, `github.sha`,
     which on a PR is GitHub''s test merge, and diffs from its first parent (`HEAD^1`) (GS#3707). `HEAD_SHA`
     stays on the PR head only in `ci-red-alert`, where it names the run to `ci_red.py`, with `MERGE_SHA`
-    beside it. This is on `staging`; `main` carries the head-SHA, merge-base shape until the next promote.
-    A red run on a PR into `staging` files a `ci-red` issue through the `ci-red-alert`
+    beside it. A red run on a PR into `staging` files a `ci-red` issue through the `ci-red-alert`
     job (`scripts/ci/ci_red_alert.py`, canonical here; AG''s is its byte-copy). The promote guard
-    `.claude/hooks/guard_promote_ci_red.py` is deployed and registered on `staging` (GS#3543), not yet on
-    `main` (I-23). `notify-ag-on-main.yml`
+    `.claude/hooks/guard_promote_ci_red.py` is deployed and registered (GS#3543, I-23). `notify-ag-on-main.yml`
     fires AG''s pin bump (I-19).'
   target_shape: hold
 - id: wp.connectors
@@ -2497,7 +2497,7 @@ seams:
   producer: [grantspider]
   consumer: [aigranthelper]
   flows: AG reads the research DB through **`ag_research.*` views and functions** (35 unmanaged `_v` models
-    on AG `staging`, 34 on `main`, of the 44 views GS's manifest exposes; 28 of them, 27 on `main`, have a
+    on AG `staging`, 34 on `main`, of the 51 views GS's manifest exposes; 28 of them, 27 on `main`, have a
     runtime reader, and the other 7 are declared and migrated but read only by tests; plus search/match SQL
     functions), connecting with the read-only `ag_research_reader` role. Nine documented
     base-table reads remain, each tagged `READS-BASE-TABLE:`. `grantspider.ontology` supplies one type
@@ -2729,10 +2729,9 @@ invariants:
     master, fiscus main. **Exception:** gaudi main requires lint/security/test. GS `ci` is a post-merge watchdog
     and so is AG `ci.yml`, not a gate: on a PR each checks out the test merge (`github.sha`), diffs from its
     first parent (`HEAD^1`), and keeps `HEAD_SHA` on the PR head only where `ci-red-alert` names the run
-    to `ci_red.py`; a red run files a `ci-red` issue. That shape is on `staging` in both repos (GS#3707,
-    AG#2848); `main` gets it at the next promote'
+    to `ci_red.py`; a red run files a `ci-red` issue (GS#3707, AG#2848)'
   cite: GitHub branch-protection API, 2026-10-31; GS main/staging re-read 2026-11-05 after the staging requirement
-    was removed (GS#3525); GS and AG `origin/staging:.github/workflows/ci.yml`, read 2026-11-13
+    was removed (GS#3525); GS and AG `origin/main:.github/workflows/ci.yml`, read 2026-12-20
   capabilities: [os.dispatch, gs.dev-gates, ag.dev-gates]
 - id: I-17
   status: live
@@ -2779,8 +2778,7 @@ invariants:
     The promote guard refuses opening or merging a GS or AG staging→main promote while one is open
     (a merge is a promote when GitHub reports base `main` and a head carrying staging, and one it
     cannot read is refused), though not the later merge `gh pr merge --auto` leaves to GitHub; it is
-    registered in OverSteward, and in GS and AG on `staging`; sessions in a GS or
-    AG primary checkout on `main` lack it until the next promote. GS files `ci-red` issues for PRs into
+    registered in OverSteward, GS and AG. GS files `ci-red` issues for PRs into
     `staging`, AG for PRs into `staging` and `main`'
   cite: '`src/oversteward/intake/line.py` (`stop_line`), `scripts/intake.py line`; `scripts/ci_red.py`
     (the `ci-red` sweep); `shared/skills/dispatch/SKILL.md` §2, `playbook.md` step 8;
@@ -2809,6 +2807,12 @@ invariants:
     `apps/ops/public_content.py` (aigranthelper#3372, #3405); the shared services from OS#884''s scope,
     unverified against Railway'
   capabilities: [ag.platform]
+- id: I-26
+  status: live
+  text: 'Three GS data layers: ingestion and crawl; the world model, rooted in an organization that can play
+    the funder role; content published for AG. Every table names its layer, test-enforced; the rest is a norm'
+  cite: Nathan 2026-12-19; GS `docs/designs/north-star-data-architecture.md`
+  capabilities: [gs.research-schema, gs.ontology]
 
 liabilities:
 - id: G1
