@@ -2868,19 +2868,16 @@ Every §3.14 watch-list row, in order:
   AG's five non-public government sources excluded (#4487).
 - **AG: one promote and two hotfixes.** #3355 (12-14, Nathan's word: the
   Google allowlist, the seven-day home page and core-page edge cache).
-  Hotfix #3379 (12-15) retires the IP-ban honeypot, since scanner paths are
-  refused at the Cloudflare edge; hotfix #3420 (12-17) stops a removed
-  teammate signing in by magic link.
+  Hotfixes #3379 (12-15) and #3420 (12-17), each named by number only.
 - **AG: staging on its own database** (AG#3372). Staging refuses to boot
   unless its tenant database is `aigranthelper_staging` (#3410); the
   shared-database guards are retired (#3411); `seed_staging` refuses any
   other database (#3397); public content is exported and imported by
   allow-list (#3400); Docs Refresh seeds staging's database and publishes to
   production's (#3403), after the docs workflows wait for production to
-  serve the pushed commit (#3399); staging refuses writes to the services it
-  still shares with production (#3451); a dry-run lister of staging's rows
-  left in production (#3449); comments and docstrings no longer say the
-  databases are shared (#3446).
+  serve the pushed commit (#3399); a staging guard (#3451); a dry-run lister
+  (#3449); comments and docstrings no longer say the databases are shared
+  (#3446).
 - **AG: the match-signal epic** (AG#3429), then the Voyage arm. The read-only
   signal report (#3441); impressions carried into saves (#3447, #3448); a
   carried click (#3456), `deadline_tracked` (#3459) and dwell recorded only
@@ -2920,16 +2917,16 @@ Every §3.14 watch-list row, in order:
 | Government-opportunity embed redesign | GS#4528 | open; the refresh schedule stays stopped until the redesign, per Nathan |
 | Postgres 1,600-column cap on round-trip tests | GS#2478 | open; Nathan refused a patch and asked for research into the root cause |
 | DuckDuckGo website resolver retirement | GS#4543 | open; three code-only PRs; a durable website-discovery design is owed |
-| GA4 consent proxy | AG#3460 | open; server-side events still trust a `_ga` cookie a declined visitor may carry |
+| Analytics consent follow-up | AG#3460 | open |
 | Catholic funder hubs, AG side | AG#3293–#3295, OS#869 | open |
 | Funding-profile scope over ~200k ids | GS#4085 | open |
-| GS restore drill | OS#823 | the 12-20 lane held it: production is ~65 GB and C: had 79 GB free; the marker lapses 12-25 |
+| GS restore drill | OS#823 | the 12-20 lane held it for disk headroom; the marker lapses 12-25 |
 | Correction pass, second half | OS#691 | open |
 | Dream timer cannot launch the reviewer | OS#866 | open |
 | Review wait keyed on a shared done-file | OS#864, #868 | open |
 | Shared-scratchpad collisions between dispatch lanes | OS#737, #760 | open; recurred 12-18 (two AG agents shared one scratch folder) |
 | Standing Orders byte budget | OS#730 | open; the 12-20 dream run was over by 2,601 bytes and trimmed by demoting twelve notes to `tier: model`; the store is over all three of its ceilings |
-| steward-memory commits unpushed | — | the store sits 23 dream commits ahead of origin; no issue filed |
+| steward-memory push | — | the dream cycle commits to the private store but never pushes it; no issue filed |
 | Resilience epic | OS#750 | open |
 
 ### Intent not yet filed (flagged by the dream cycle)
