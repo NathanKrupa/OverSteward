@@ -2799,6 +2799,149 @@ Every §3.14 watch-list row, in order:
   12-10 session. GS#3549 covers the verify pull, not find-pull. No GS issue
   is filed; the detail belongs there.
 
+## §3.26 Mid-December 2026 — GS rebuilds the matchmaker on Voyage embeddings and a grant backtest, AG splits staging onto its own database and captures match signals, and the estate declares its north stars (reconciled 2026-12-20)
+
+> A dream-cycle pass, eight days after §3.25. Three through-lines. **GS's
+> Epic 1 (GS#4441), the matchmaker and vector-search overhaul**, landed on
+> staging in twenty-nine PRs: a shared Voyage connector, 512-d v2 vectors, a
+> golden eval, a recipient-disjoint grant backtest, standing IRS facts in
+> `foundation_facts`, one shared `grantspider.matchmaker`, and an HNSW
+> recall canary. GS promoted to main five times, all off-tempo on Nathan's
+> word. **AG split staging onto its own database** (AG#3372; I-22 retired,
+> I-25 added) and built the match-signal epic (AG#3429) end to end, then
+> wired the Voyage semantic arm and free-text matching behind it. AG
+> promoted once and shipped two hotfixes. **The estate declared its north
+> stars**: AG and GS each carry a north-star doc and scorecard, issues carry
+> a `North star:` line, and the weekly north-star review is the tenth
+> session-start sweep.
+
+### Shipped (2026-12-12 → 12-20)
+
+- **OverSteward: fifteen merges.**
+  - North star: the `North star:` line on issues with a dispatch preflight
+    notice (#898); the weekly north-star review as the tenth session-start
+    sweep (#899); the dev, architect and reviewer cards read a repo's
+    north-star doc (#894); AG's north star declared in the registry (#901)
+    and GS's weekly scorecard switched on (#910).
+  - Backup: the monthly WSL export is retired; the restic backup carries the
+    rebuild manifest of the system layer (#896).
+  - Liveness: heartbeats for crons that must print a fresh row (#878); a cron
+    redeployed since its last tick awaits its first run (#879).
+  - Railway cron: a cron can be built from its own repo when no sibling fits
+    (#876); the read-back settles before a mismatch is called (#877).
+  - Estate map: Epic 1's Voyage target shape, the S-2 flow and the I-9
+    exception (#887); I-22 retired and the staging boot-guard invariant I-25
+    added, with the docs-author two-database flow (#890); seam A — AG grades
+    match signals and only aggregates reach GS (#911); I-26 records GS's data
+    layers and organization root (#917).
+  - Gates: bare pytest and gaudi stay out of local working directories (#882).
+- **GS: five promotes, no hotfixes.** #4412 (12-14) and #4480 (12-17), both
+  out of cadence on Nathan's word; then three on 12-18: #4491 (the
+  government public-source list and the Voyage 507 retry), #4499 (eval
+  ranking variants and bounded Neon waits) and #4505 (v2 source text v3 and
+  the local boost, with its migration). Each promote is named by its title
+  only.
+- **GS: Epic 1 on staging** (GS#4441). The shared Voyage connector (#4451);
+  the 512-d `vector_v2` schema with geo eligibility, dirty flags and the
+  match v2 functions (#4447); the 50-nonprofit golden eval (#4446); v2
+  source text, cohorts and loaders (#4456), the refresh service (#4458), the
+  refresh CLI with its promoted-main guard (#4462), the Dagster assets with
+  STOPPED schedules (#4467) and the retired N+1 stale scan (#4469); eval
+  ranking variants and the Voyage rerank (#4497, #4498); source text v3
+  (#4504). Then the turn Nathan called for on 12-18: the backtest's
+  recipient-disjoint time-split pools (#4512) and its runner, popularity
+  baseline and cost guard (#4529); standing IRS facts in `foundation_facts`
+  with a dry-run-first writer and zero-LLM Part XV facts (#4515, #4518,
+  #4519), and source text v4 rendered from facts (#4523, 1 of 5); the
+  grantmaker-status gate on the v2 pool (#4526); `grantspider.matchmaker` at
+  parity with the v2 function, read by the eval (#4530, #4532); the armed
+  single-index reindex (#4537) and the nightly HNSW recall canary read by
+  `dq health` (#4544, #4545); the north-star scorecard (#4470) and its Match
+  Quality row re-pointed at the backtest gate (#4541); the data-architecture
+  page and table-layer manifest (#4538).
+- **GS: the rest.** Form 990 mission text (#4421); `period_begin` and the
+  return indicators (#4422, #4423); the Part XV future-commitments total
+  (#4438); the collapsed-grant replay in two parts (#4439, #4445); grant
+  rollups and the funding-stats view (#4427, #4429–#4431); CSR import and
+  review (#4396, #4397); five display-name fixes (#4402–#4408); the 990-PF
+  read-back on pypdfium2 (#4400); Wyoming's remaining local funders (#4479);
+  AG's five non-public government sources excluded (#4487).
+- **AG: one promote and two hotfixes.** #3355 (12-14, Nathan's word: the
+  Google allowlist, the seven-day home page and core-page edge cache).
+  Hotfix #3379 (12-15) retires the IP-ban honeypot, since scanner paths are
+  refused at the Cloudflare edge; hotfix #3420 (12-17) stops a removed
+  teammate signing in by magic link.
+- **AG: staging on its own database** (AG#3372). Staging refuses to boot
+  unless its tenant database is `aigranthelper_staging` (#3410); the
+  shared-database guards are retired (#3411); `seed_staging` refuses any
+  other database (#3397); public content is exported and imported by
+  allow-list (#3400); Docs Refresh seeds staging's database and publishes to
+  production's (#3403), after the docs workflows wait for production to
+  serve the pushed commit (#3399); staging refuses writes to the services it
+  still shares with production (#3451); a dry-run lister of staging's rows
+  left in production (#3449); comments and docstrings no longer say the
+  databases are shared (#3446).
+- **AG: the match-signal epic** (AG#3429), then the Voyage arm. The read-only
+  signal report (#3441); impressions carried into saves (#3447, #3448); a
+  carried click (#3456), `deadline_tracked` (#3459) and dwell recorded only
+  after a stored Accept (#3461); behaviour labels graded from interactions
+  (#3462) and each match function evaluated against them (#3464); one stored
+  excluded set via `Organization.is_internal` (#3472). Then the semantic arm
+  embeds the query with Voyage (#3470), each program's query vector is stored
+  on save (#3471), and free-text matching lets a user describe what they
+  need funded without a program (#3473, #3478, #3482), with the GS pin bumped
+  for it (#3135).
+- **AG: the rest.** The two-step onboarding wizard ending in the site tour
+  (#3315, #3316); signup confirmation made easy to finish (#3318); the
+  Google allowlist stack (#3350–#3354); the North Star docs (#3422) and the
+  scorecard command (#3433); Grant Studio routes each task to one model and
+  drops the picker (#3430); About This Funder (#3378) and the Add-website
+  control (#3369); community-foundation programme pages (#3386, #3389);
+  sortable application and client-report tables (#3362, #3363); bandit's
+  global skip removed and `json_script` in place of `|safe` (#3391, #3392).
+
+### Corrections to earlier sections
+
+- §3.25 listed GS#4254, the 990-PF read-back speed, as open with no ruling.
+  It closed on 12-13: #4400 reads the return back with pypdfium2.
+- §3.25's watch-list row for OS#505 did not exist; the seam question it
+  names was ruled on 12-19/20 (AG reads GS only through `ag_research`
+  views; existing direct reads move behind views), which unblocks GS#2712
+  and GS#917. The OverSteward issue is still open and wants closing against
+  the ruling.
+
+### Started, not landed
+
+| Item | Where | State |
+|---|---|---|
+| AG production cutover to the Voyage matcher | AG#3466–#3468, GS#4522, GS#4533 | waits on the 12-22 promote and the armed one-time reindex (TD189), not on the canary |
+| HNSW recall canary threshold | GS#4542 | open; 90/100 reads RED on a healthy fresh index; Nathan picks the threshold before it goes live |
+| Matching text from facts, the one re-embed | GS#4511 | 1 of 5 merged; `foundation_facts` (GS#4510) is in |
+| Government-opportunity embed redesign | GS#4528 | open; the refresh schedule stays stopped until the redesign, per Nathan |
+| Postgres 1,600-column cap on round-trip tests | GS#2478 | open; Nathan refused a patch and asked for research into the root cause |
+| DuckDuckGo website resolver retirement | GS#4543 | open; three code-only PRs; a durable website-discovery design is owed |
+| GA4 consent proxy | AG#3460 | open; server-side events still trust a `_ga` cookie a declined visitor may carry |
+| Catholic funder hubs, AG side | AG#3293–#3295, OS#869 | open |
+| Funding-profile scope over ~200k ids | GS#4085 | open |
+| GS restore drill | OS#823 | the 12-20 lane held it: production is ~65 GB and C: had 79 GB free; the marker lapses 12-25 |
+| Correction pass, second half | OS#691 | open |
+| Dream timer cannot launch the reviewer | OS#866 | open |
+| Review wait keyed on a shared done-file | OS#864, #868 | open |
+| Shared-scratchpad collisions between dispatch lanes | OS#737, #760 | open; recurred 12-18 (two AG agents shared one scratch folder) |
+| Standing Orders byte budget | OS#730 | open; the 12-20 dream run was over by 2,601 bytes and trimmed by demoting twelve notes to `tier: model`; the store is over all three of its ceilings |
+| steward-memory commits unpushed | — | the store sits 23 dream commits ahead of origin; no issue filed |
+| Resilience epic | OS#750 | open |
+
+### Intent not yet filed (flagged by the dream cycle)
+
+- **Atlas, the codebase-visualizer plugin**, evaluated in the 12-20 session:
+  install its skill only, from a clone pinned to a known commit, since its
+  table reader does not see Django or SQLAlchemy models and its hooks
+  snapshot the working tree every turn. Nathan's own idea, so it goes to the
+  Estate Idea Incubator, not GitHub.
+- **The "retry after" mark for GS's website find-pull** (§3.25) is still
+  unfiled; GS#3549 still covers only the verify pull.
+
 ## §4 In flight
 
 Active or partially-shipped items as of 2026-05-07.
@@ -2904,4 +3047,4 @@ Captured in `IDEA_STORE.md` from gstack research and conversational drift. None 
 - If §2-§3 grow past readable length, extract to a `documentation/changelog.md` and keep this doc thin.
 - This doc is the single answer to "what are we trying to do, what's done, what's next?" If it can't answer that in under 60 seconds of reading, it's grown past its purpose — restructure rather than expand.
 
-*Last updated: 2026-12-12 (dream-cycle reconciliation — §3.25 added: GS's eleven promotes #4120–#4369 and hotfixes #4388/#4391, the closed Catholic giving chain GS#4357–#4362, AG's seven promotes #3101–#3302, and OverSteward's marketing-manager registration, Grokbot sweep and CRM estate-map rows). Previously 2026-11-25 (dream-cycle reconciliation — §3.24 added: GS's six promotes #3906–#4099 with the government ladder, the DC seed, the rebuilt BMF sync and funding-profile v7, AG's 11-19 promotes #3017 and #3021 and the 11-24 promote #3086 with county hubs, agency pages and billing hardening, and OverSteward's guard-lexer, sow, board-pagination and worktree-doctor fixes). Previously 2026-11-17 (dream-cycle reconciliation — §3.23 added: AG's crawl monitor, `/foundations/` and `/grants-for/` hubs and the Request Indexing experiment, the Monday 11-16 promotes GS #3887 and AG #2973, and the dream cycle's run lock, store health and correction pass). Previously 2026-11-10 (Tuesday promotion reconciliation — §3.22 added: the ci-red line (OS#657), GS promotes #3554–#3672 with the funding-authority views, AG promotes #2732 and #2825 with Consultant Builder shipped dark). Previously 2026-11-05 (early-November reconciliation — §3.21 added: AG's crawl-recovery promote #2656, GS's website consolidation and judge-only re-verify through promotes #3427, #3495 and #3520, the estate map replacing architecture.md, and Nathan's 11-04 express-word rule for GS promotes). Previously 2026-10-29 (late-October reconciliation — §3.20 added: AG's promotes #2535 and #2566 for the Pro trial, passes and consultants, GS's held-funder crawl and website-accuracy epic GS#3407, and OverSteward's GS promote-cadence guard). Previously 2026-10-22 (late-October reconciliation — §3.18 added: AG's signup-surge build and promote #2477, GS's claim-queue enrich drain and segment drains, the IRS keep-current fixes, and OverSteward's backup sweep going live; §3.19 added: the Railway breach, GS's funding-authority map, and the Estate Brief and intake split).*
+*Last updated: 2026-12-20 (dream-cycle reconciliation — §3.26 added: GS's Epic 1 matchmaker overhaul on staging and its five off-tempo promotes #4412–#4505, AG's staging database split, match-signal epic and Voyage arm with promote #3355 and hotfixes #3379/#3420, and OverSteward's north-star sweep, cards and registry declarations, the retired WSL export, liveness heartbeats and estate-map I-25/I-26). Previously 2026-12-12 (dream-cycle reconciliation — §3.25 added: GS's eleven promotes #4120–#4369 and hotfixes #4388/#4391, the closed Catholic giving chain GS#4357–#4362, AG's seven promotes #3101–#3302, and OverSteward's marketing-manager registration, Grokbot sweep and CRM estate-map rows). Previously 2026-11-25 (dream-cycle reconciliation — §3.24 added: GS's six promotes #3906–#4099 with the government ladder, the DC seed, the rebuilt BMF sync and funding-profile v7, AG's 11-19 promotes #3017 and #3021 and the 11-24 promote #3086 with county hubs, agency pages and billing hardening, and OverSteward's guard-lexer, sow, board-pagination and worktree-doctor fixes). Previously 2026-11-17 (dream-cycle reconciliation — §3.23 added: AG's crawl monitor, `/foundations/` and `/grants-for/` hubs and the Request Indexing experiment, the Monday 11-16 promotes GS #3887 and AG #2973, and the dream cycle's run lock, store health and correction pass). Previously 2026-11-10 (Tuesday promotion reconciliation — §3.22 added: the ci-red line (OS#657), GS promotes #3554–#3672 with the funding-authority views, AG promotes #2732 and #2825 with Consultant Builder shipped dark). Previously 2026-11-05 (early-November reconciliation — §3.21 added: AG's crawl-recovery promote #2656, GS's website consolidation and judge-only re-verify through promotes #3427, #3495 and #3520, the estate map replacing architecture.md, and Nathan's 11-04 express-word rule for GS promotes). Previously 2026-10-29 (late-October reconciliation — §3.20 added: AG's promotes #2535 and #2566 for the Pro trial, passes and consultants, GS's held-funder crawl and website-accuracy epic GS#3407, and OverSteward's GS promote-cadence guard). Previously 2026-10-22 (late-October reconciliation — §3.18 added: AG's signup-surge build and promote #2477, GS's claim-queue enrich drain and segment drains, the IRS keep-current fixes, and OverSteward's backup sweep going live; §3.19 added: the Railway breach, GS's funding-authority map, and the Estate Brief and intake split).*
