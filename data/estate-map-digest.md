@@ -53,7 +53,7 @@
 - `gs.entity-resolution` · live · Entity resolution: Splink, Jaro-Winkler/TF-IDF and name-cluster resolvers over an organization spine with exact-EIN edges.
 - `gs.grantmaker-status` · live · Grantmaker status: one versioned derivation over override, disposition, behaviour and classifier signals, kept fresh by a dirty-flag drain.
 - `gs.corrections` · live · Corrections: AG visitor corrections pulled and promoted by a human into pinned overrides; operator one-field edits with lineage.
-- `gs.website-resolution` · live · Websites: finding each funder's site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, DDG, agent proposals), verifying identity, clearing wrong ones.
+- `gs.website-resolution` · live · Websites: finding each funder's site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, agent proposals), verifying identity, clearing wrong ones.
 - `gs.crawl-frontier` · live · Crawl frontier: the crawl graph (`mine_urls` + links), tiered cadence, and URL sources (sitemaps, homepage links, Common Crawl, on demand).
 - `gs.crawl` · live · Capture: the Railway snapshot drain and the laptop crawler with its SQLite resume ledger; Wayback; markdown snapshots to B2.
 - `gs.page-triage` · live · Page triage: URL-and-content heuristic page labels (no LLM), and the safety pass over untrusted crawl text before prompts and embeddings.

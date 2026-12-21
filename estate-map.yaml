@@ -1463,7 +1463,7 @@ capabilities:
   target_shape: hold
 - id: gs.website-resolution
   kind: code
-  purpose: 'Websites: finding each funder''s site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, DDG, agent
+  purpose: 'Websites: finding each funder''s site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, agent
     proposals), verifying identity, clearing wrong ones.'
   status: live
   depends_on: [gs.outbound-http, gs.enrichment, gs.crawl-frontier, gs.irs-ingestion, gs.crawl, gs.page-triage,
@@ -1472,7 +1472,6 @@ capabilities:
   claims:
     grantspider:
     - src/grantspider/connectors/brave_search.py
-    - src/grantspider/connectors/duckduckgo.py
     - src/grantspider/connectors/wikidata.py
     - src/grantspider/connectors/wikipedia.py
     - src/grantspider/connectors/givefreely.py
@@ -1520,21 +1519,19 @@ capabilities:
     - src/grantspider/cli/dq_verify_precision.py
     - src/grantspider/cli/foundations.py
     - src/grantspider/orchestration/website_resolution_assets.py
-    - src/grantspider/orchestration/ddg_website_resolution_assets.py
-    - src/grantspider/orchestration/ddg_990pf_website_resolution_assets.py
   locations:
   - {type: workflow, ref: 'grantspider:.claude/workflows/find-websites.js'}
   liabilities: [L-GS-1, L-GS-2]
   current_shape: '51 modules, 19,978 lines (GS main fd41ca2d, 2026-11-19). One confirm step (`website_find.py`,
     1,911 lines) writes every provider''s candidate and the agent''s proposal: the finder (`website_finder.py`,
-    1,545 lines) turns IRS, Wikidata, Wikipedia, GiveFreely, Brave and DDG hits into candidates, so DDG top-1
-    is a candidate only, and a candidate that fails identity is recorded, not written. Its old write helpers
+    1,545 lines) turns IRS, Wikidata, Wikipedia, GiveFreely and Brave hits into candidates, and a candidate that fails identity is recorded, not written. Its old write helpers
     are unreachable until GS#3481 deletes them. Three source writers still bypass the confirm step: the
     GiveFreely CSV import, the community-foundation directory import and the corporate-direct ingest
     (GS#3482, GS#3493, GS#3494). The Haiku drain (`website_verification.py`, 2,858 lines) also judges
     unconfirmed candidates (`website_candidate_cohort.py`); `llm_judge.py` and the entity website path are
     retired. Three repairs still clear wrong websites behind two CLIs. Cohort helpers live in
-    `funder_cohorts.py`.'
+    `funder_cohorts.py`. The DuckDuckGo resolver, its two lanes and its connector are retired (GS#4543,
+    on GS main at cafa3dab, 2026-12-21; Nathan''s ruling on GS#2475 D2); its replacement is open on GS#2475.'
   target_shape: 'One resolver: the providers and the agent''s proposal become candidate sources into one
     confirm step (fetch, identity rules, verdict), retiring the finder, find-and-confirm and CSV write paths.
     One verifier: the rule table and the Haiku judge as one ordered stage on the verification spine. One

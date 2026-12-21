@@ -44,7 +44,7 @@ Each current shape is its first sentence; the full measurement is in the map.
   - 14 modules, 4,121 lines; 8 feature PRs in 90 days. → hold
 - `gs.corrections` · live · Corrections: AG visitor corrections pulled and promoted by a human into pinned overrides; operator one-field edits with lineage.
   - 7 modules, 1,970 lines; 9 feature PRs in 90 days. → hold
-- `gs.website-resolution` · live · Websites: finding each funder's site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, DDG, agent proposals), verifying identity, clearing wrong ones.
+- `gs.website-resolution` · live · Websites: finding each funder's site (IRS, Wikidata, Wikipedia, GiveFreely, Brave, agent proposals), verifying identity, clearing wrong ones.
   - 51 modules, 19,978 lines (GS main fd41ca2d, 2026-11-19). → One resolver: the providers and the agent's proposal become candidate sources into one confirm step (fetch, identity rules, verdict), retiring the finder, find-and-confirm and CSV write paths. One verifier: the rule table and the Haiku judge as one ordered stage on the verification spine. One evidence store: every verdict, write and clear lands in `verification_records`, and the three clearing repairs become one verb.
 - `gs.crawl-frontier` · live · Crawl frontier: the crawl graph (`mine_urls` + links), tiered cadence, and URL sources (sitemaps, homepage links, Common Crawl, on demand).
   - 31 modules, 9,479 lines; 21 feature PRs in 90 days. → hold
