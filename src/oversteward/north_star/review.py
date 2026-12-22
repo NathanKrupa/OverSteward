@@ -9,8 +9,10 @@ A due repo's scorecard command is run from its checkout and each row printed
 beside the value recorded with the last verdict; the pull requests merged to
 its ``branch`` since that verdict are listed with the ``North star:`` line each
 body carries (:func:`oversteward.intake.north_star.north_star_line`), ``none``
-when it carries none. Two flags: a week in which PRs merged and no row moved,
-and a week in which most merged PRs name no scorecard row.
+when it carries none. A line that matches no row, and does not say ``none``,
+``hygiene`` or ``ops``, is listed in a group of its own. Two flags: a week in
+which PRs merged and no row moved, and a week in which most merged PRs name no
+scorecard row.
 
 The ledger is one JSON object per line, outside git, with three row shapes:
 
@@ -36,6 +38,7 @@ review.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -59,6 +62,14 @@ FRESH_FOR = timedelta(hours=24)
 
 #: Printed in place of a ``North star:`` line a body does not carry.
 NO_LINE = "none"
+
+#: What a line says when the work moves no row.
+NO_ROW_WORDS = frozenset({NO_LINE, "hygiene", "ops"})
+#: Where a line's row ends and its explanation starts: a dash (a hyphen only beside
+#: a space or doubled, since row ids hold hyphens), a parenthesis, or a comma or
+#: full stop that ends a word.
+_EXPLANATION = re.compile(r"[\u2013\u2014(]|--|\s-|-\s|[,.](?=\s|$)")
+_SEPARATORS = re.compile(r"[\s_-]+")
 
 MEASURED, CLOSED, REVIEWED = "measured", "closed", "reviewed"
 NOT_DUE, NOT_CONFIGURED, UNREADABLE = "not-due", "not-configured", "unreadable"
@@ -294,6 +305,8 @@ class PullLine:
     pull: MergedPull
     line: str
     names_a_row: bool
+    #: It carries a line that names no row and does not say so (:data:`NO_ROW_WORDS`).
+    unmatched: bool = False
 
 
 @dataclass
@@ -323,15 +336,28 @@ def compare(scorecard: Scorecard, previous: dict[str, Any] | None) -> tuple[RowC
     )
 
 
+def _row_key(text: str) -> str:
+    """``text`` as rows are compared: no case or markup; a space, hyphen or underscore alike."""
+    return _SEPARATORS.sub("_", text.replace("`", "").replace("*", "").casefold()).strip("_")
+
+
 def pull_lines(pulls: Sequence[MergedPull], scorecard: Scorecard) -> tuple[PullLine, ...]:
-    """Every merged PR with its ``North star:`` line, ``none`` when its body carries none."""
-    names = {row.row.casefold() for row in scorecard.rows}
+    """Every merged PR with its ``North star:`` line, ``none`` when its body carries none.
+
+    A line names a row by its id or by the same words written another way, with
+    or without an explanation after it (OS#913). A paraphrase names no row.
+    """
+    names = {_row_key(row.row) for row in scorecard.rows}
     lines = []
     for pull in pulls:
         line = north_star_line(pull.body)
-        lines.append(
-            PullLine(pull, line or NO_LINE, line is not None and line.casefold() in names)
-        )
+        if line is None:
+            lines.append(PullLine(pull, NO_LINE, False))
+            continue
+        # The whole line too: a row's own name may hold a comma or a dash.
+        said = {_row_key(line), _row_key(_EXPLANATION.split(line, maxsplit=1)[0])}
+        named = bool(said & names)
+        lines.append(PullLine(pull, line, named, not named and not said & NO_ROW_WORDS))
     return tuple(lines)
 
 

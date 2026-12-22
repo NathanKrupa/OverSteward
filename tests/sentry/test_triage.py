@@ -25,6 +25,7 @@ from .fakes import (
     FIRST_SEEN,
     GS,
     GS_9,
+    FakeIssueStates,
     blind_sentry,
     empty_sentry,
     issue,
@@ -37,6 +38,8 @@ FILED = "filed"
 NOISE = "noise-resolved"
 REF = "AG#1500"
 GS_REF = "GS#2166"
+#: Every read fails, so a sweep given it proves it read no issue state.
+NO_READS = FakeIssueStates()
 
 
 @pytest.fixture
@@ -50,7 +53,7 @@ def store(tmp_path: Path) -> TriageStore:
 @pytest.fixture
 def swept(store: TriageStore) -> TriageStore:
     """A store whose pending snapshot holds all three issues, none ruled on."""
-    store.save_pending(sweep(two_project_sentry(), store).new_issues)
+    store.save_pending(sweep(two_project_sentry(), store, NO_READS).new_issues)
     return store
 
 
@@ -97,11 +100,11 @@ def test_a_damaged_ledger_line_is_skipped_not_fatal(store: TriageStore) -> None:
 
 
 def test_sweep_enumerates_projects_rather_than_assuming_slugs(store: TriageStore) -> None:
-    assert sweep(two_project_sentry(), store).projects == (AG, GS)
+    assert sweep(two_project_sentry(), store, NO_READS).projects == (AG, GS)
 
 
 def test_sweep_returns_every_unresolved_issue_when_the_ledger_is_empty(store: TriageStore) -> None:
-    result = sweep(two_project_sentry(), store)
+    result = sweep(two_project_sentry(), store, NO_READS)
 
     assert [i.short_id for i in result.new_issues] == [AG_1, AG_2, GS_9]
 
@@ -109,7 +112,7 @@ def test_sweep_returns_every_unresolved_issue_when_the_ledger_is_empty(store: Tr
 def test_sweep_subtracts_issues_that_already_have_a_verdict(swept: TriageStore) -> None:
     record(swept, AG_1, FILED, "AG#1", WHEN)
 
-    result = sweep(two_project_sentry(), swept)
+    result = sweep(two_project_sentry(), swept, FakeIssueStates({"aigranthelper#1": "open"}))
 
     assert [i.short_id for i in result.new_issues] == [AG_2, GS_9]
     assert result.unresolved_count == 3
@@ -120,7 +123,7 @@ def test_a_fully_ruled_ledger_sweeps_current(swept: TriageStore) -> None:
     for short_id in (AG_1, AG_2, GS_9):
         record(swept, short_id, NOISE, "known", WHEN)
 
-    result = sweep(two_project_sentry(), swept)
+    result = sweep(two_project_sentry(), swept, NO_READS)
 
     assert result.is_current
     assert result.new_issues == ()
@@ -129,8 +132,8 @@ def test_a_fully_ruled_ledger_sweeps_current(swept: TriageStore) -> None:
 def test_sweeping_twice_on_a_drained_ledger_is_idempotent(store: TriageStore) -> None:
     empty = empty_sentry()
 
-    first = render_sweep(sweep(empty, store))
-    second = render_sweep(sweep(empty, store))
+    first = render_sweep(sweep(empty, store, NO_READS))
+    second = render_sweep(sweep(empty, store, NO_READS))
 
     assert first == second
     assert LEDGER_CURRENT in second
@@ -140,7 +143,7 @@ def test_sweep_raises_rather_than_reporting_an_empty_queue_when_it_cannot_look(
     store: TriageStore,
 ) -> None:
     with pytest.raises(SentryUnavailableError):
-        sweep(blind_sentry(), store)
+        sweep(blind_sentry(), store, NO_READS)
 
 
 # --- record -----------------------------------------------------------------
@@ -170,15 +173,15 @@ def test_record_refuses_a_short_id_the_last_sweep_never_offered(store: TriageSto
 def test_a_recorded_issue_does_not_come_back_in_the_next_sweep(swept: TriageStore) -> None:
     record(swept, GS_9, FIXED, GS_REF, WHEN)
 
-    assert GS_9 not in {i.short_id for i in sweep(two_project_sentry(), swept).new_issues}
+    assert GS_9 not in {i.short_id for i in sweep(two_project_sentry(), swept, NO_READS).new_issues}
 
 
 # --- rendering --------------------------------------------------------------
 
 
 def test_the_clean_line_and_the_queue_report_never_read_alike(store: TriageStore) -> None:
-    current = render_sweep(sweep(empty_sentry(), store))
-    queued = render_sweep(sweep(two_project_sentry(), store))
+    current = render_sweep(sweep(empty_sentry(), store, NO_READS))
+    queued = render_sweep(sweep(two_project_sentry(), store, NO_READS))
 
     assert LEDGER_CURRENT in current
     assert LEDGER_CURRENT not in queued
@@ -186,7 +189,7 @@ def test_the_clean_line_and_the_queue_report_never_read_alike(store: TriageStore
 
 
 def test_the_queue_report_names_each_issue_and_its_project(store: TriageStore) -> None:
-    rendered = render_sweep(sweep(two_project_sentry(), store))
+    rendered = render_sweep(sweep(two_project_sentry(), store, NO_READS))
 
     assert f"{GS_9}  [{GS}]" in rendered
     assert "3 Sentry issue(s) awaiting a verdict" in rendered

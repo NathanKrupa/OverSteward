@@ -11,6 +11,7 @@ from oversteward.north_star.review import (
     NOT_CONFIGURED,
     NOT_DUE,
     UNREADABLE,
+    PullLine,
     RepoReview,
     SweepResult,
 )
@@ -44,6 +45,10 @@ def _last(review: RepoReview) -> str:
     return f"last reviewed {_day(review.last_reviewed)}"
 
 
+def _pull(item: PullLine) -> str:
+    return f"    #{item.pull.number} {item.pull.title} — North star: {item.line}"
+
+
 def _measured(review: RepoReview) -> list[str]:
     target, scorecard = review.target, review.scorecard
     lines = [
@@ -62,10 +67,13 @@ def _measured(review: RepoReview) -> list[str]:
         f"  {len(review.pulls)} PR(s) merged to {target.star.branch} since "
         f"{review.since.date().isoformat()}:"
     )
-    lines += [
-        f"    #{item.pull.number} {item.pull.title} — North star: {item.line}"
-        for item in review.pulls
-    ]
+    lines += [_pull(item) for item in review.pulls if not item.unmatched]
+    unmatched = [_pull(item) for item in review.pulls if item.unmatched]
+    if unmatched:
+        lines.append(
+            f"  {len(unmatched)} of them carry a North star line that matches no scorecard row:"
+        )
+        lines += unmatched
     lines += [f"  FLAG: {flag}" for flag in review.flags]
     lines.append(
         f"  Verdict: north_star_review.py record {review.repo} reviewed --note \"<one line>\""

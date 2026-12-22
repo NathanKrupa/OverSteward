@@ -12,7 +12,14 @@ import pytest
 from oversteward.sentry.client import SentryConfigError
 from oversteward.sentry.triage import TriageStore
 
-from .fakes import AG_1, blind_sentry, empty_sentry, one_issue_sentry, two_project_sentry
+from .fakes import (
+    AG_1,
+    FakeIssueStates,
+    blind_sentry,
+    empty_sentry,
+    one_issue_sentry,
+    two_project_sentry,
+)
 
 SWEEP = ["sweep"]
 RECORD = "record"
@@ -114,7 +121,8 @@ def test_recording_a_verdict_removes_the_issue_from_the_next_sweep(cli, store, c
 
     assert cli.main([RECORD, AG_1, "filed", "--ref", "AG#1"], store=store) == cli.EXIT_OK
     capsys.readouterr()
-    cli.main(SWEEP, client_factory=one_issue_sentry, store=store)
+    still_open = FakeIssueStates({"aigranthelper#1": "open"})
+    cli.main(SWEEP, client_factory=one_issue_sentry, store=store, issue_states=still_open)
 
     assert CLEAN_LINE in capsys.readouterr().out
 
