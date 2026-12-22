@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from oversteward.ci_red.render import render_record, render_rerun, render_sweep
-from oversteward.ci_red.rerun import RerunRefused, WorkflowSource, rerun
+from oversteward.ci_red.rerun import ALLOW_SKIPPED_FLAG, RerunRefused, WorkflowSource, rerun
 from oversteward.ci_red.sources import (
     GithubCiRed,
     RefReader,
@@ -98,7 +98,15 @@ def _cmd_record(args, targets, source, _trunks_of, store) -> int:
 
 def _cmd_rerun(args, targets, source, store, workflows, sleep) -> int:
     try:
-        result = rerun(store, source, workflows, targets, args.issue, sleep=sleep)
+        result = rerun(
+            store,
+            source,
+            workflows,
+            targets,
+            args.issue,
+            sleep=sleep,
+            allow_skipped=args.allow_skipped,
+        )
     except RerunRefused as exc:
         return _fail(f"refused — {exc}; nothing dispatched", EXIT_COULD_NOT_READ)
     except CiRedUnreadable as exc:
@@ -131,9 +139,22 @@ def build_parser() -> argparse.ArgumentParser:
     rec.set_defaults(func=_cmd_record)
     rer = sub.add_parser(
         "rerun",
-        help="Re-dispatch an issue's workflow on the commit green or fixed-in-place needs.",
+        help="When GitHub has lost the red run: dispatch its workflow where a verdict needs it.",
+        description=(
+            "First, while the red run still exists and nothing was wrong at its commit: "
+            "`gh run rerun <run> --failed --repo <owner/name>`, then `ci_red.py record "
+            "<repo>#<n> green --ref <run>`. This verb is for a red run GitHub has lost. It "
+            "dispatches the same workflow, which may also start jobs the red run skipped, "
+            "and the verdict waits for all of them."
+        ),
     )
     rer.add_argument("issue", help="The key the sweep printed, e.g. aigranthelper#2847")
+    rer.add_argument(
+        ALLOW_SKIPPED_FLAG,
+        dest="allow_skipped",
+        action="store_true",
+        help="Dispatch although the red run skipped jobs that this may run",
+    )
     rer.set_defaults(func=None)
     return parser
 

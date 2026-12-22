@@ -51,6 +51,7 @@ def render_rerun(result: Rerun) -> str:
     return (
         f"dispatched run {result.run_id} of {result.workflow_path} on {result.sha} "
         f"via {result.branch} for {result.key}\n"
+        f"  inputs: {', '.join(result.inputs) or 'none'}\n"
         f"  {result.branch}: {result.ref_outcome}\n"
         f"Once it is green: scripts/ci_red.py record {result.key} {result.verdict} "
         f"--ref {result.run_id}\n"
