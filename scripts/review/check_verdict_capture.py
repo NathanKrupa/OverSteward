@@ -19,6 +19,10 @@ Exit codes:
 * ``5`` — the reviewer launched by ``review_run.py`` is still running. Nothing
   was recorded or removed: wait for it, then capture and check again.
 
+Once the reviewer has ended it also prints one ``worktree —`` line: the paths
+that differ in the author's worktree since the launch began, that none do, or
+that nobody measured it (OS#460). The line never changes the exit code.
+
 ``1`` is never returned on purpose: it is what an uncaught exception exits
 with, so a crash can never read as "relaunch".
 """
@@ -40,6 +44,7 @@ from oversteward.review_capture import (  # noqa: E402
     EXIT_STILL_RUNNING,
     EXIT_VERDICT,
     check_capture,
+    worktree_trace,
 )
 
 GATE = "review-capture:"
@@ -48,7 +53,8 @@ GATE = "review-capture:"
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="check_verdict_capture.py")
     parser.add_argument("capture", help="the <worktree>/.review-verdict-<N>.md jq wrote")
-    outcome = check_capture(Path(parser.parse_args(argv).capture).absolute())
+    capture = Path(parser.parse_args(argv).capture).absolute()
+    outcome = check_capture(capture)
     if outcome.code == EXIT_VERDICT:
         sys.stdout.write(f"{GATE} verdict captured — {outcome.message}\n")
     elif outcome.code == EXIT_BLIND:
@@ -57,6 +63,9 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(f"{GATE} STILL RUNNING — {outcome.message}\n")
     else:
         sys.stderr.write(f"{GATE} STOP — {outcome.message}\n")
+    left = worktree_trace(capture) if outcome.code != EXIT_STILL_RUNNING else None
+    if left is not None:
+        sys.stdout.write(f"{GATE} worktree — {left}\n")
     return outcome.code
 
 

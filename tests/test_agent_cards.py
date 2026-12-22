@@ -12,6 +12,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from oversteward.dream.promotion import KNOWN_TARGETS
+from oversteward.trajectory_tags import CATEGORIES, COSTS
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_DIR = REPO_ROOT / "shared" / "agents"
 DEPLOYED_DIR = REPO_ROOT / ".claude" / "agents"
@@ -406,6 +409,31 @@ def test_the_dispatch_brief_carries_the_scratch_path_and_an_explicit_foreground_
     brief = skill[skill.index("Invoke the `Agent` tool with:") : skill.index("### 3.5")]
     assert "own scratch directory" in brief and OWN_SCRATCH_DIRECTORY in brief
     assert "- `run_in_background: false`, **written out**" in brief
+
+
+@pytest.mark.parametrize("card", _dev_cards(), ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_no_dev_card_mentions_the_stash(card: Path) -> None:
+    """The playbook forbids it in every worktree, and one card prescribed it (OS#388)."""
+    assert "stash" not in card.read_text(encoding="utf-8").lower()
+
+
+def test_the_playbooks_note_step_names_every_tag_the_gate_enforces() -> None:
+    """An agent that follows the step writes a note the gate accepts (OS#391)."""
+    playbook = DISPATCH_DOCS[0].read_text(encoding="utf-8")
+    step = playbook[playbook.index("\n13.5. ") : playbook.index("\n14. ")]
+    for tag, values in {
+        "`[category]`": CATEGORIES, "`[cost]`": COSTS, "`→ promote: <target>`": KNOWN_TARGETS,
+    }.items():  # fmt: skip
+        listed = re.search(rf"{re.escape(tag)}[^.]*?: ((?:`[\w.]+`(?:, | or )?)+)", step)
+        assert listed is not None, f"step 13.5 does not list the values of {tag}"
+        assert tuple(re.findall(r"`([\w.]+)`", listed[1])) == values
+
+
+def test_the_fiscus_card_never_calls_the_lesson_check_without_its_base() -> None:
+    """Without ``--base`` the script exits on a usage error, having checked nothing (OS#410)."""
+    card = (CANONICAL_DIR / "fiscus-dev.md").read_text(encoding="utf-8")
+    calls = re.findall(r"python scripts/promotion_lesson_check\.py(.*)", card)
+    assert calls and all(rest.startswith(" --base ") for rest in calls), calls
 
 
 def test_the_playbook_leaves_hook_registration_to_the_operator() -> None:

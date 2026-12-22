@@ -11,6 +11,7 @@ import pytest
 
 from oversteward.trajectory_tags import (
     CATEGORIES,
+    COSTS,
     UnreadableNoteError,
     format_violation,
     iter_bullets,
@@ -69,8 +70,8 @@ class TestUntaggedFixture:
         assert not validate_note(UNTAGGED).ok
 
     def test_every_violation_class_is_caught(self) -> None:
-        # 3 missing/unknown categories + 4 unroutable promote tags.
-        assert len(validate_note(UNTAGGED).violations) == 7
+        # 3 missing/unknown categories + 1 missing cost + 4 unroutable promote tags.
+        assert len(validate_note(UNTAGGED).violations) == 8
 
     def test_compliant_bullets_in_the_fixture_are_not_flagged(self) -> None:
         flagged = {v.bullet for v in validate_note(UNTAGGED).violations}
@@ -98,13 +99,39 @@ class TestCategoryVocabulary:
         text = "## What worked\n\n- [misc] Something useful happened.\n"
         assert _reasons(text) == ["unknown category `[misc]`"]
 
-    def test_cost_tag_after_category_is_accepted(self) -> None:
-        text = "## What didn't\n\n- [process][hours] It bit → remedy: none.\n"
-        assert _reasons(text) == []
-
     def test_violation_names_the_allowed_vocabulary(self) -> None:
         text = UNTAGGED_BULLET
         assert validate_text(NOTE, text).violations[0].allowed == CATEGORIES
+
+
+# --- the cost vocabulary ----------------------------------------------------
+
+
+class TestCostVocabulary:
+    """`[cost]` follows the category on every *What didn't* bullet (OS#391)."""
+
+    @pytest.mark.parametrize("cost", COSTS)
+    @pytest.mark.parametrize("gap", ["", " "])
+    def test_every_vocabulary_value_is_accepted(self, cost: str, gap: str) -> None:
+        assert _reasons(f"## {DIDNT}\n\n- [process]{gap}[{cost}] It bit → remedy: none.\n") == []
+
+    def test_a_missing_cost_is_flagged_with_the_allowed_values(self) -> None:
+        text = f"## {DIDNT}\n\n- [process] It bit [minutes] → remedy: none.\n"
+        (violation,) = validate_text(NOTE, text).violations
+        assert violation.reason == "missing `[cost]` tag after the category"
+        assert violation.allowed == COSTS
+
+    def test_an_off_vocabulary_cost_is_flagged(self) -> None:
+        text = f"## {DIDNT}\n\n- [process][small] It bit → remedy: none.\n"
+        assert _reasons(text) == ["unknown cost `[small]`"]
+
+    def test_an_untagged_bullet_is_told_about_its_category_only(self) -> None:
+        """The cost's place is after the category, so without one there is nothing to judge."""
+        assert _reasons(f"## {DIDNT}\n\n- It bit.\n") == ["missing leading `[category]` tag"]
+
+    @pytest.mark.parametrize("section", ["What worked", "What was learned"])
+    def test_no_other_section_owes_a_cost(self, section: str) -> None:
+        assert _reasons(f"## {section}\n\n- [process] It held → promote: none\n") == []
 
 
 # --- the promote vocabulary -------------------------------------------------

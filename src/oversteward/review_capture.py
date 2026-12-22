@@ -43,7 +43,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from oversteward.review_run import Host, UnreadableRunError, running
+from oversteward.review_run import Host, Launch, UnreadableRunError, running, trace
 from oversteward.review_verdict import MalformedVerdictError, has_verdict_block, parse_verdict
 
 EXIT_VERDICT = 0
@@ -131,6 +131,14 @@ def check_capture(
             "removed: wait for it with review_run.py, then capture and check again.",
         )
     return _blind_round(capture, named, text, git=git, teardown=teardown)
+
+
+def worktree_trace(capture: Path) -> str | None:
+    """What the review behind ``capture`` left in the author's worktree; None if it is no capture."""
+    named = CAPTURE_NAME.match(capture.name)
+    if named is None:
+        return None
+    return trace(Launch(capture.parent, int(named["round"]), named["relaunch"] is not None))
 
 
 def _blind_round(

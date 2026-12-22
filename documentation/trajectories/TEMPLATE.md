@@ -73,6 +73,10 @@ if it ultimately didn't block the PR.
 Skip: one-off typos, anything that won't recur.
 Format: `- [category][cost] <what happened> — <why it bit> → remedy: <proposed fix, or "none">`
 
+`[cost]` is **required on every bullet in this section**, straight after the
+category: one of `trivial`, `minutes`, `hours` or `blocked`. The gate refuses a
+bullet without it (OS#391).
+
 - [process][minutes] Mistook an open session PR for an agent race — its branch didn't match the agent pattern → remedy: confirm the branch matches `^(fix|feat|ci|refactor|cleanup)/issue-<n>-` before stopping.
 - …
 

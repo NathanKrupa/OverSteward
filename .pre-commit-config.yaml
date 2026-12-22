@@ -23,11 +23,11 @@ repos:
         pass_filenames: true
         exclude: ^\.claude/
       - id: trajectory-tags
-        name: trajectory-note tags (category + promote — new notes only)
+        name: trajectory-note tags (category, cost, promote — new notes only)
         description: >
           Assert every lesson bullet in a trajectory note's three capture
-          sections carries a `[category]`, and every "What was learned" bullet
-          a routable `→ promote:` target. Both drive downstream routing: an
+          sections carries a `[category]`, every "What didn't" bullet a `[cost]`
+          after it, and every "What was learned" bullet a routable `→ promote:` target. Both drive downstream routing: an
           untagged bullet resolves to `uncategorized` and lands in the "Other"
           bucket, and an untagged `promote:` drops out of the promotion
           worklist entirely (OS#329, #325).

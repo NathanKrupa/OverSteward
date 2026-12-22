@@ -24,6 +24,10 @@ by pid, start time and boot, and gains ``exit_code`` when the reviewer ends:
 worktree disappearing, or on its deadline. :func:`running` is what
 ``check_verdict_capture.py`` asks before it treats a capture as blind. A review
 launched without this module leaves no record and is reported by neither.
+
+The launch also lists the worktree before the reviewer starts and after it ends,
+and records what differs. :func:`trace` is the sentence the capture check prints
+about that (OS#460); it never changes an exit code.
 """
 
 from __future__ import annotations
@@ -36,6 +40,8 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+
+from oversteward.review_trace import differences, listing
 
 REVIEW_INPUT = ".review-input.md"
 RUN_GLOB = ".review-round-*.run.json"
@@ -78,11 +84,16 @@ class Process:
 
 @dataclass(frozen=True)
 class Run:
-    """The record of one launch. ``exit_code`` is None until the reviewer ends."""
+    """The record of one launch. ``exit_code`` is None until the reviewer ends.
+
+    ``left_behind`` names what differs in the worktree afterwards; None means that
+    was not measured.
+    """
 
     boot_id: str
     processes: tuple[Process, ...]
     exit_code: int | None = None
+    left_behind: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +180,7 @@ def launch(
         ) from exc
     except OSError as exc:
         raise LaunchRefusedError(f"could not write in {this.worktree}: {exc}") from exc
+    before = listing(this.worktree)
     with out:
         try:
             reviewer = subprocess.Popen(  # nosec B603 - fixed argv, no shell
@@ -187,8 +199,10 @@ def launch(
         with contextlib.suppress(OSError):
             _write(this.record, replace(run, processes=(*run.processes, *filter(None, [child]))))
         reviewer.communicate(f"Read {review_input} and return your verdict.\n".encode())
+    after = listing(this.worktree)
+    left = None if before is None or after is None else tuple(differences(before, after))
     try:
-        _write(this.record, replace(run, exit_code=reviewer.returncode))
+        _write(this.record, replace(run, exit_code=reviewer.returncode, left_behind=left))
     except OSError as exc:
         raise EndNotRecordedError(
             f"the reviewer exited {reviewer.returncode}, but {this.record.name} could not be "
@@ -202,6 +216,23 @@ def running(worktree: Path, *, host: Host | None = None) -> list[str]:
     host = host or Host()
     records = sorted(worktree.glob(RUN_GLOB))
     return [record.name for record in records if _is_running(record, host)]
+
+
+def trace(this: Launch) -> str:
+    """What differs in the worktree since this launch began, or why nobody can say."""
+    try:
+        run = _read(this.record)
+    except UnreadableRunError as exc:
+        return f"not measured: {exc}."
+    if run is None or run.left_behind is None:
+        return f"not measured: no listing of {this.worktree} was recorded for this launch."
+    if not run.left_behind:
+        return f"nothing appeared, changed or went in {this.worktree} while the reviewer ran."
+    return (
+        f"{len(run.left_behind)} path(s) in {this.worktree} differ since the reviewer "
+        f"started: {'; '.join(run.left_behind)}. Remove or restore each one you did not "
+        "touch yourself before you run a gate."
+    )
 
 
 def wait(
@@ -260,7 +291,9 @@ def _read(record: Path) -> Run | None:
     try:
         fields = json.loads(content)
         processes = tuple(Process(p["pid"], p["started"]) for p in fields["processes"])
-        return Run(fields["boot_id"], processes, fields["exit_code"])
+        left = fields.get("left_behind")
+        left = None if left is None else tuple(str(phrase) for phrase in left)
+        return Run(fields["boot_id"], processes, fields["exit_code"], left)
     except (ValueError, KeyError, TypeError) as exc:
         raise UnreadableRunError(
             f"{record} is not a run record; delete it once no reviewer runs in this worktree"

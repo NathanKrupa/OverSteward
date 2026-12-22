@@ -86,7 +86,13 @@ recall. You are expected to:
 - **Grep the whole repo**, not one file, before claiming something is absent.
 
 Work in a scratch copy. **Never commit, never push, never edit the author's
-branch.** Your mutations are experiments and must leave no trace.
+branch, and create nothing inside `<D>`, the author's worktree** (defined
+below): no file, no log, no link. Your mutations are experiments and must leave
+no trace. One reviewer left a `.env` link to the primary checkout there. It was
+ignored, so `git status` never showed it, and it changed what the author's
+tests measured (OS#460). The launcher lists `<D>`, ignored paths included,
+before you start and after you end, and the check on your capture names to the
+author each path that appeared, changed or went.
 
 **Run every command in the foreground, the mutation loop included.** You run
 headless (`claude -p`), and the process ends when your turn ends. A job you

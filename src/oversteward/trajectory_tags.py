@@ -1,4 +1,4 @@
-# ABOUTME: Validates the `[category]` and `→ promote:` tags every trajectory lesson bullet owes (OS#329).
+# ABOUTME: Validates the `[category]`, `[cost]` and `→ promote:` tags trajectory lesson bullets owe.
 # ABOUTME: Parses capture sections and the `pr:` line; reports untagged bullets and pr placeholders.
 
 """Tag validation for trajectory notes.
@@ -27,6 +27,11 @@ not look" must never render the same (pr-workflow.md § Inert controls). The sam
 holds for a note a stray code fence hides from the scan, and for one whose
 sections hold no bullet at all (OS#452): no bullet was judged, so none was clean.
 
+A *What didn't* bullet also owes a ``[cost]`` straight after its category. The
+TEMPLATE has always prescribed it, and about 97% of the bullets written from
+2026-08 to 2026-12 carry one, so the gate holds the convention authors already
+keep rather than making a new one (OS#391).
+
 The ``promote:`` check reuses :func:`oversteward.dream.promotion.parse_promote_target`
 rather than re-implementing it. That is the point — the gate must accept exactly
 what the consumer can read. A bullet that trails prose *after* its ``promote:``
@@ -53,6 +58,9 @@ from oversteward.dream.promotion import KNOWN_TARGETS, parse_promote_target
 #: The fixed category vocabulary, as the TEMPLATE prescribes it.
 CATEGORIES: tuple[str, ...] = ("design", "functional", "tooling", "process", "outcome")
 
+#: What a *What didn't* bullet cost, written straight after its category.
+COSTS: tuple[str, ...] = ("trivial", "minutes", "hours", "blocked")
+
 #: The three sections that carry lesson bullets. Matched as heading *prefixes*
 #: because "What didn't" legitimately trails its cost legend.
 SECTION_WORKED = "What worked"
@@ -62,6 +70,7 @@ CAPTURE_SECTIONS: tuple[str, ...] = (SECTION_WORKED, SECTION_DIDNT, SECTION_LEAR
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$")
 _LEADING_TAG_RE = re.compile(r"^\[([^\]]*)\]")
+_COST_TAG_RE = re.compile(r"^\[[^\]]*\]\s*\[([^\]]*)\]")
 _PROMOTE_MENTION_RE = re.compile(r"promote\s*:", re.IGNORECASE)
 
 #: The section name a front-matter finding is reported under.
@@ -252,6 +261,16 @@ def _judge_category(bullet: Bullet) -> _Judgement | None:
     return _Judgement(reason, CATEGORIES, suggest_category(bullet.text))
 
 
+def _judge_cost(bullet: Bullet) -> _Judgement | None:
+    """The `[cost]` verdict for one *What didn't* bullet that carries a leading tag."""
+    match = _COST_TAG_RE.match(bullet.text)
+    if match is None:
+        return _Judgement("missing `[cost]` tag after the category", COSTS)
+    if match.group(1).strip().casefold() in COSTS:
+        return None
+    return _Judgement(f"unknown cost `[{match.group(1)}]`", COSTS)
+
+
 def _judge_promote(bullet: Bullet) -> _Judgement | None:
     """The `→ promote:` verdict for one *What was learned* bullet."""
     if parse_promote_target(bullet.text):
@@ -272,6 +291,10 @@ def _judge_bullet(bullet: Bullet) -> Iterator[_Judgement]:
     category = _judge_category(bullet)
     if category is not None:
         yield category
+    if bullet.section == SECTION_DIDNT and _LEADING_TAG_RE.match(bullet.text):
+        cost = _judge_cost(bullet)
+        if cost is not None:
+            yield cost
     if bullet.section == SECTION_LEARNED:
         promote = _judge_promote(bullet)
         if promote is not None:

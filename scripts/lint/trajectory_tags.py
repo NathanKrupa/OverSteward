@@ -2,8 +2,8 @@
 # ABOUTME: Pre-commit gate: changed trajectory notes carry tagged bullets and no `pr:` placeholder.
 # ABOUTME: Thin shell over oversteward.trajectory_tags — parse argv, print, pick an exit code.
 
-"""Pre-commit gate for trajectory-note `[category]` / `→ promote:` tags (OS#329)
-and the `pr:` front-matter line (OS#696).
+"""Pre-commit gate for trajectory-note `[category]` / `[cost]` / `→ promote:` tags
+(OS#329, OS#391) and the `pr:` front-matter line (OS#696).
 
 Scope is whatever pre-commit hands it, which is exactly the notes the commit
 adds or modifies. That is the whole forward-looking design: the 123 legacy

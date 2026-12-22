@@ -31,6 +31,7 @@ Nothing happened; this is a fixture.
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [oops][minutes] Category outside the vocabulary — must be flagged.
+- [process] Category present, cost tag absent — must be flagged.
 
 ## What was learned
 
