@@ -154,6 +154,8 @@ class PromotionCandidate:
     target: str
     section: str
     prs: list[str] = field(default_factory=list)
+    #: ``(pull request, ISO date)`` for each member that carries both.
+    sightings: list[tuple[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -333,6 +335,11 @@ def build_worklist(
                     target=target,
                     section=section,
                     prs=[i.get("pr", "") for i in (cluster.get("items") or []) if i.get("pr")],
+                    sightings=[
+                        (i["pr"], str(i["date"]))
+                        for i in (cluster.get("items") or [])
+                        if i.get("pr") and i.get("date")
+                    ],
                 )
             )
 

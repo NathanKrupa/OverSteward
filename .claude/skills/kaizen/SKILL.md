@@ -88,7 +88,7 @@ Doctrine and memory changes flow through a worktree PR like everything else
 ## Step 4 — record the verdict, or the queue never drains
 
 ```bash
-$KAIZEN resolve --key <key-from-step-2> --verdict promoted --note "→ CLAUDE.md § Verification"
+$KAIZEN resolve --key <key-from-step-2> --verdict promoted --note "mechanism: <path that exists>"
 ```
 
 | verdict | meaning | stays in queue? |
@@ -132,7 +132,17 @@ doctrine *text*, and the estate kept re-encountering those defects. So:
   rule exists to stop. If neither a mechanism nor a budget is available, the
   honest verdict is `deferred`.
 
-- **A dispositional lesson may promote to prose**, and needs no budget. Nothing
+  `resolve` enforces this (OS#439). It refuses a `promoted` verdict with exit 1,
+  recording nothing, unless the note carries `mechanism: <path>`, a file that
+  exists and that something runs (relative to the repo, or absolute for another
+  checkout; never a document), or `budget: <n>` on a cluster key. A spent budget
+  puts the cluster back in the queue: n pull requests whose notes are dated after
+  the verdict. Nothing counts an issue's recurrences, so an issue takes a
+  mechanism or `deferred`. What it cannot check is whether the named file acts on
+  this lesson, so name the one that does.
+
+- **A dispositional lesson may promote to prose**, and needs no budget: pass
+  `--kind dispositional`, which is recorded with the verdict. Nothing
   fires at a tool call to enforce manner, and a hook that tried would cry wolf.
 
 The test for which kind you have: *could a hook, a gate or an exit code see this
