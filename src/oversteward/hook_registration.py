@@ -174,10 +174,9 @@ def _read(git: GitRepo, row: RepoFamilyStatus, ref: str) -> RepoHooks:
 
 def _audit(row: RepoFamilyStatus, git: GitRepo, fetch_requested: bool) -> RepoHooks:
     ref = f"origin/{row.branch}"
-    if not row.available:
-        return RepoHooks(row.context_id, row.branch, unreadable=f"{ref} absent")
-    if fetch_requested and not row.fetched:
-        return RepoHooks(row.context_id, row.branch, unreadable=f"fetch of {ref} failed")
+    unread = row.why_unread(fetch_requested)
+    if unread is not None:
+        return RepoHooks(row.context_id, row.branch, unreadable=unread)
     try:
         return _read(git, row, ref)
     except _Unreadable as exc:

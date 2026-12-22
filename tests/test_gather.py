@@ -4,6 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import runpy
+from pathlib import Path
+
+import pytest
+import yaml
 
 from oversteward.dev_family import RepoFamilyStatus, gather_family_status
 from oversteward.diff import diff_state, exit_code
@@ -13,7 +19,9 @@ from oversteward.gather import (
     gather_shared_tree,
     gather_state,
 )
-from tests.git_fixtures import _init_repo
+from tests.git_fixtures import _git, _init_repo
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 MANAGED_CLAUDE_MD = """<!-- [oversteward:managed | synced: 2026-04-14] -->
 @~/.claude/shared/souls/chestertron.md
@@ -187,6 +195,75 @@ class TestOriginRef:
 
     def test_a_no_fetch_run_reads_the_ref_as_it_stands(self, tmp_path):
         assert _one(tmp_path, {"CLAUDE.md": MANAGED_CLAUDE_MD}, fetch=False)["reachable"] is True
+
+
+def _clone_behind_its_origin(tmp_path):
+    """A clone whose origin has since gained a managed CLAUDE.md, so only a fetch shows it."""
+    upstream = _init_repo(tmp_path / "upstream", {"CLAUDE.md": UNMANAGED_CLAUDE_MD})
+    _git(upstream, "branch", "-M", "main")
+    _git(tmp_path, "clone", "-q", str(upstream), str(tmp_path / "clone"))
+    (upstream / "CLAUDE.md").write_text(MANAGED_CLAUDE_MD, encoding="utf-8")
+    _git(upstream, "commit", "-qam", "manage")
+    return tmp_path / "clone"
+
+
+class TestFetchedRef:
+    def test_a_successful_fetch_is_read_at_what_it_fetched(self, tmp_path):
+        clone = _clone_behind_its_origin(tmp_path)
+        (result,) = _gather(tmp_path, _ctx(clone), fetch=True)["contexts"]
+        assert result["reachable"] is True
+        assert result["claude_md"]["managed"]["present"] is True
+
+    def test_the_registry_names_which_claude_md_is_read(self, tmp_path):
+        files = {"CLAUDE.md": UNMANAGED_CLAUDE_MD, "docs/CLAUDE.md": MANAGED_CLAUDE_MD}
+        result = _one(tmp_path, files, claude_md_path="docs/CLAUDE.md")
+        assert result["claude_md"]["managed"]["present"] is True
+
+
+class TestScripts:
+    """Both entry points hand gather the family audit's rows and the fetch they asked for."""
+
+    @pytest.fixture
+    def run(self, tmp_path, monkeypatch, capsys):
+        def run(name, root, *argv):
+            home = tmp_path / "home"
+            (home / "shared").mkdir(parents=True)
+            registry = {"contexts": [_ctx(root)]}
+            (home / "registry.yaml").write_text(yaml.safe_dump(registry), encoding="utf-8")
+            script = runpy.run_path(str(SCRIPTS / f"{name}.py"))
+            main = script["main"]
+            paths = {"repo_root": home, "canonical_shared": home / "shared", "deploy_targets": {}}
+            monkeypatch.setitem(main.__globals__, "default_paths", lambda: paths)
+            code = main(*argv)
+            return code, json.loads(capsys.readouterr().out)
+
+        return run
+
+    @staticmethod
+    def _reachability(findings):
+        return [f["message"] for f in findings if f["surface"] == "reachability"]
+
+    def test_diff_reads_a_fetched_repo(self, run, tmp_path):
+        code, findings = run("diff", _clone_behind_its_origin(tmp_path), ["--json"])
+        assert self._reachability(findings) == []
+        assert code != 2
+
+    def test_diff_reports_a_failed_fetch_as_unread(self, run, tmp_path):
+        root = _init_repo(tmp_path / "repo", {"CLAUDE.md": MANAGED_CLAUDE_MD})
+        code, findings = run("diff", root, ["--json"])
+        (message,) = self._reachability(findings)
+        assert "fetch of origin/main failed" in message
+        assert code == 2
+
+    def test_gather_reads_a_fetched_repo(self, run, tmp_path):
+        _, snapshot = run("gather", _clone_behind_its_origin(tmp_path))
+        (ctx,) = snapshot["contexts"]
+        assert ctx["claude_md"]["managed"]["present"] is True
+
+    def test_gather_reports_a_failed_fetch_as_unread(self, run, tmp_path):
+        root = _init_repo(tmp_path / "repo", {"CLAUDE.md": MANAGED_CLAUDE_MD})
+        _, snapshot = run("gather", root)
+        assert snapshot["contexts"][0]["unread"] == "fetch of origin/main failed"
 
 
 class TestGatherSharedTree:

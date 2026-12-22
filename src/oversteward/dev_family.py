@@ -59,6 +59,19 @@ class RepoFamilyStatus:
     fetched: bool
     members: dict[str, str] = field(default_factory=dict)
 
+    def why_unread(self, fetch_requested: bool) -> str | None:
+        """Why the origin ref cannot be trusted as current, or None when it can.
+
+        A failed fetch leaves an older ref in place; reading it would report a
+        repo's past as its present.
+        """
+        ref = f"origin/{self.branch}"
+        if not self.available:
+            return f"{ref} absent"
+        if fetch_requested and not self.fetched:
+            return f"fetch of {ref} failed"
+        return None
+
 
 def _git(root: Path, *args: str) -> bytes | None:
     proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True)

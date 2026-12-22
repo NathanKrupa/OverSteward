@@ -65,20 +65,6 @@ def _why_unreadable(local_path: str | None) -> dict[str, Any]:
     return {"unreachable_reason": "missing-on-disk", "local_path": local_path}
 
 
-def _why_unread(row: RepoFamilyStatus, fetch_requested: bool) -> str | None:
-    """Why the repo's origin ref cannot be trusted as current, or None when it can.
-
-    A failed fetch leaves an older ref in place; reading it would report a repo's
-    past as its present.
-    """
-    ref = f"origin/{row.branch}"
-    if not row.available:
-        return f"{ref} absent"
-    if fetch_requested and not row.fetched:
-        return f"fetch of {ref} failed"
-    return None
-
-
 def _read_repo_surfaces(git: GitRepo, ref: str, claude_md_path: str) -> dict[str, Any]:
     settings = git.blob(ref, SETTINGS_RELPATH)
     return {
@@ -111,7 +97,7 @@ def gather_context(
     local_path = ctx.get("local_path")
     if local_path is None or row is None:
         return {**base, "reachable": False, **_why_unreadable(local_path)}
-    unread = _why_unread(row, fetch_requested)
+    unread = row.why_unread(fetch_requested)
     if unread is not None:
         return {
             **base,

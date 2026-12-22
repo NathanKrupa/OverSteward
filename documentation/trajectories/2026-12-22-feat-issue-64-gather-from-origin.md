@@ -6,6 +6,7 @@ issues:
   - oversteward#64
 session_kind: in-session-pickup
 duration: "40min"
+reviewer: "round 1 PASS-WITH-FINDINGS, 3 findings, tokens unknown (harness: 8857 out, 118371 cache write, 645346 cache read)"
 ---
 
 # Trajectory — /sync-status reads every repo-side surface from the origin ref
@@ -30,12 +31,14 @@ and has its own test.
 
 ## What worked
 
-- [design] Took the existing audit's rows and connector instead of adding a second git reader — one fetch per repo, and one definition of an unread ref.
+- [design] Took the existing audit's rows and connector instead of adding a second git reader — one fetch per repo, and, after review found a second copy of the rule, one definition of an unread ref (`RepoFamilyStatus.why_unread`).
 - [tooling] Mutating each branch of the read (working tree, HEAD, hard-coded branch, each guard) — every one was killed by the test written for it.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [functional][trivial] The first draft reported "no CLAUDE.md" for an absent ref — a missing file and an unread ref give the same `None` from git → remedy: decide readability from the family row before any blob is read.
+
+- [process][minutes] No test covered a fetch that succeeds, the path every default run takes, because the fixture repos have no remote; the reviewer's mutant survived → remedy: a fixture cloned from a real local origin, and both scripts run end to end.
 
 ## What was learned
 
