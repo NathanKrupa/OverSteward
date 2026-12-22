@@ -62,6 +62,9 @@ _REQUIRED_KEYS = ("verdict", "findings", "tokens")
 #: The document that states the block's schema; every parse error names it.
 BRIEF = "shared/agents/adversarial-reviewer.md"
 
+#: Digits only: ``int()`` alone would also read ``-5``, ``+7`` and ``44_900``.
+_WHOLE_NUMBER_RE = re.compile(r"[0-9]+")
+
 #: ``unknown``, alone or followed by one note in parentheses (OS#655).
 _UNKNOWN_TOKENS_RE = re.compile(rf"{UNKNOWN}(?: \(.*\S.*\))?")
 
@@ -106,12 +109,11 @@ def _parse_tokens(raw: str) -> int | None:
     """The token cost, or None for ``unknown`` with or without its parenthesised note."""
     if _UNKNOWN_TOKENS_RE.fullmatch(raw):
         return None
-    try:
+    if _WHOLE_NUMBER_RE.fullmatch(raw):
         return int(raw)
-    except ValueError as exc:
-        raise _malformed(
-            f"tokens must be a whole number, {UNKNOWN!r} or '{UNKNOWN} (<note>)', got {raw!r}."
-        ) from exc
+    raise _malformed(
+        f"tokens must be a whole number, {UNKNOWN!r} or '{UNKNOWN} (<note>)', got {raw!r}."
+    )
 
 
 def numbered_findings(text: str) -> int:

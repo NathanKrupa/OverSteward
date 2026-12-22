@@ -7,6 +7,7 @@ issues:
   - oversteward#655
   - oversteward#468
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 ---
 
 # Trajectory — a previous verdict must carry the findings it counts
@@ -43,6 +44,8 @@ refusals keep exit 1.
 ## What didn't  (cost: trivial)
 
 - [tooling][trivial] The first replay scored 565 of 565, a uniform result — it needed a second pass over the rows and the finding counts before it meant anything → remedy: none
+
+- [process][trivial] A test named for the unavailable-input case could not fail on it, because an unavailable section carries non-blank text; my own mutant inverted the whole condition, which a different test caught, and never dropped that half alone → remedy: assert the property on a bare `Section`
 
 ## What was learned
 

@@ -794,6 +794,10 @@ class TestAnEmptySectionIsItsOwnState:
         assert assembled.empty == ()
         assert assembled.unmeasured == ("repo-doctrine",)
 
+    def test_a_section_nothing_measured_is_never_called_empty(self):
+        assert not Section(name="x", body="", measured=False).empty
+        assert Section(name="x", body="", measured=True).empty
+
     def test_a_full_assembly_has_no_empty_section(self):
         assert _assemble().empty == ()
 
