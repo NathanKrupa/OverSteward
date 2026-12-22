@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -19,24 +20,11 @@ from oversteward.sentry.client import (
 )
 
 from .fakes import AG, GS, TOKEN
+from .wire import Response, SentryWire, issue_row, stats_body
 
 ISSUE_ID = "42"
 NO_DOTENV = Path("/nonexistent/.env")
 UNAUTHORIZED = urllib.error.HTTPError("https://sentry.io", 401, "Unauthorized", {}, None)
-
-
-class _Response:
-    def __init__(self, body: bytes) -> None:
-        self._body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc) -> bool:
-        return False
-
-    def read(self) -> bytes:
-        return self._body
 
 
 class _Opener:
@@ -51,7 +39,7 @@ class _Opener:
         self.requests.append(request)
         self.timeout = timeout
         body = self.bodies.pop(0) if self.bodies else b"[]"
-        return _Response(body if isinstance(body, bytes) else json.dumps(body).encode())
+        return Response(body if isinstance(body, bytes) else json.dumps(body).encode(), None)
 
 
 def _client(opener) -> SentryClient:
@@ -105,6 +93,59 @@ def test_every_request_carries_bearer_auth_and_a_timeout() -> None:
 
     assert opener.requests[0].get_header("Authorization") == f"Bearer {TOKEN}"
     assert opener.timeout > 0
+
+
+def test_every_page_of_unresolved_issues_is_read() -> None:
+    wire = SentryWire([[issue_row("AG-1"), issue_row("AG-2")], [issue_row("AG-3")], [issue_row("AG-4")]])
+
+    issues = wire.client().list_unresolved_issues(AG, limit=2)
+
+    assert [i.short_id for i in issues] == ["AG-1", "AG-2", "AG-3", "AG-4"]
+    assert all("query=is%3Aunresolved" in r.full_url for r in wire.requests)
+
+
+def test_a_full_page_that_does_not_say_whether_more_follow_is_refused() -> None:
+    full = [issue_row("AG-1"), issue_row("AG-2")]
+
+    with pytest.raises(SentryUnavailableError, match="whether more follow"):
+        _client(_Opener(full)).list_unresolved_issues(AG, limit=2)
+
+
+def test_every_page_of_projects_is_read() -> None:
+    wire = SentryWire()
+    pages = [[{"slug": AG}], [{"slug": GS}]]
+
+    def paged(request, timeout=None):
+        query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(request.full_url).query))
+        return wire._page(pages, {"cursor": [query.get("cursor", "0")]})
+
+    assert [p.slug for p in _client(paged).list_projects()] == [AG, GS]
+
+
+def test_paging_that_never_ends_is_refused_rather_than_followed_forever() -> None:
+    wire = SentryWire([[issue_row("AG-1")]] * 500)
+
+    with pytest.raises(SentryUnavailableError, match="pages"):
+        wire.client().list_unresolved_issues(AG, limit=1)
+
+
+def test_a_page_that_is_not_a_list_is_unreadable() -> None:
+    with pytest.raises(SentryUnavailableError, match="not a list"):
+        _client(_Opener({"detail": "nope"})).list_unresolved_issues(AG)
+
+
+def test_outcomes_are_asked_for_by_outcome_reason_and_category() -> None:
+    wire = SentryWire(stats=stats_body())
+
+    wire.client().read_outcomes()
+
+    url = urllib.parse.urlsplit(wire.requests[0].full_url)
+    query = urllib.parse.parse_qs(url.query)
+    assert url.path.endswith("/organizations/the-almoner-llc/stats_v2/")
+    assert query["groupBy"] == ["category", "outcome", "reason"]
+    assert query["category"] == ["error", "monitor"]
+    assert query["field"] == ["sum(quantity)"]
+    assert query["interval"] == ["1d"]
 
 
 # --- writes -----------------------------------------------------------------

@@ -52,7 +52,9 @@ from typing import Protocol
 from oversteward.stage_health.sources import STATE_MISSING, IssueStateUnavailableError
 from oversteward.stage_health.triage import REF_REPOS, STATE_CLOSED, STATE_OPEN
 
-from .models import SentryIssue, SentryProject
+from .client import SentryUnavailableError
+from .intake import Intake, judge
+from .models import Outcomes, SentryIssue, SentryProject
 
 VERDICT_FILED = "filed"
 #: The three ways an issue leaves the queue. There is no "later", because
@@ -91,6 +93,8 @@ class IssueSource(Protocol):
 
     def list_unresolved_issues(self, project_slug: str) -> Sequence[SentryIssue]: ...
 
+    def read_outcomes(self) -> Outcomes: ...
+
 
 @dataclass(frozen=True)
 class LedgerEntry:
@@ -128,6 +132,15 @@ class SweepResult:
     recorded_count: int
     #: Why each queued issue already ruled on is back, by short id.
     lapsed: Mapping[str, str]
+    #: Whether Sentry took in what was sent to it; empty when that could not be read.
+    intake: tuple[Intake, ...]
+    #: Why the intake could not be read, or ``""``.
+    intake_error: str
+
+    @property
+    def is_blind(self) -> bool:
+        """Whether errors may be missing from the queue because Sentry never stored them."""
+        return bool(self.intake_error) or any(intake.is_blind for intake in self.intake)
 
     @property
     def is_current(self) -> bool:
@@ -241,7 +254,9 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
 
     Raises rather than returning an empty result when Sentry, or the state of an
     issue a verdict names, cannot be read — see the module docstring on why the
-    two outcomes must never converge.
+    two outcomes must never converge. Events Sentry refused, or a refusal count
+    that cannot be read, are carried in the result instead: the queue was read and
+    is still worth ruling on, but it is not the whole answer.
     """
     ruled = store.recorded()
     projects = list(source.list_projects())
@@ -255,6 +270,7 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
         if issue.short_id in ruled
         and (reason := _lapse_reason(ruled[issue.short_id], issue.last_seen, read_once))
     }
+    intake, intake_error = _read_intake(source)
     new = tuple(i for i in issues if i.short_id not in ruled or i.short_id in lapsed)
     return SweepResult(
         projects=tuple(project.slug for project in projects),
@@ -262,7 +278,17 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
         unresolved_count=len(issues),
         recorded_count=len(ruled),
         lapsed=lapsed,
+        intake=intake,
+        intake_error=intake_error,
     )
+
+
+def _read_intake(source: IssueSource) -> tuple[tuple[Intake, ...], str]:
+    """``(the intake, why it could not be read)``; one of the two is always empty."""
+    try:
+        return judge(source.read_outcomes()), ""
+    except SentryUnavailableError as exc:
+        return (), str(exc)
 
 
 def filed_issue(ref: str) -> tuple[str, int, str] | None:

@@ -5,13 +5,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from .models import SentryIssue, SentryProject
+from .models import (
+    CATEGORY_ERROR,
+    CATEGORY_MONITOR,
+    OutcomeRow,
+    Outcomes,
+    SentryIssue,
+    SentryProject,
+)
 
 # Repo root: src/oversteward/sentry/client.py -> up three parents.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -24,6 +32,14 @@ DEFAULT_TIMEOUT = 30.0
 DEFAULT_PAGE_SIZE = 100
 UNRESOLVED_QUERY = "is:unresolved"
 RESOLVED_STATUS = "resolved"
+#: Far more pages than any project here fills; reaching it means the paging is broken.
+MAX_PAGES = 100
+#: The part of a Link header that says whether another page follows, and its cursor.
+_NEXT_LINK = re.compile(r'rel="next";\s*results="(?P<more>true|false)";\s*cursor="(?P<cursor>[^"]+)"')
+
+#: The window the intake is judged over, one count per UTC day.
+STATS_PERIOD = "30d"
+QUANTITY = "sum(quantity)"
 
 
 class SentryConfigError(RuntimeError):
@@ -64,8 +80,8 @@ class SentryClient:
 
     def list_projects(self) -> list[SentryProject]:
         """Every project in the organization, enumerated rather than hardcoded."""
-        payload = self._request(f"/organizations/{urllib.parse.quote(self.org)}/projects/")
-        return [_project_from_api(row) for row in payload if row.get("slug")]
+        rows = self._pages(f"/organizations/{urllib.parse.quote(self.org)}/projects/", {})
+        return [_project_from_api(row) for row in rows if row.get("slug")]
 
     def list_unresolved_issues(
         self,
@@ -73,14 +89,25 @@ class SentryClient:
         *,
         limit: int = DEFAULT_PAGE_SIZE,
     ) -> list[SentryIssue]:
-        """Unresolved issues for one project, bounded by ``limit``."""
-        query = urllib.parse.urlencode({"query": UNRESOLVED_QUERY, "limit": limit})
-        path = (
-            f"/projects/{urllib.parse.quote(self.org)}"
-            f"/{urllib.parse.quote(project_slug)}/issues/?{query}"
+        """Every unresolved issue of one project, read ``limit`` to a page."""
+        path = f"/projects/{urllib.parse.quote(self.org)}/{urllib.parse.quote(project_slug)}/issues/"
+        rows = self._pages(path, {"query": UNRESOLVED_QUERY, "limit": limit})
+        return [_issue_from_api(row, project_slug) for row in rows]
+
+    def read_outcomes(self) -> Outcomes:
+        """What Sentry did with the errors and cron check-ins sent to it, by day."""
+        query = urllib.parse.urlencode(
+            {
+                "field": QUANTITY,
+                "groupBy": ("category", "outcome", "reason"),
+                "category": (CATEGORY_ERROR, CATEGORY_MONITOR),
+                "statsPeriod": STATS_PERIOD,
+                "interval": "1d",
+            },
+            doseq=True,
         )
-        payload = self._request(path)
-        return [_issue_from_api(row, project_slug) for row in payload]
+        path = f"/organizations/{urllib.parse.quote(self.org)}/stats_v2/"
+        return _outcomes_from_api(self._request(f"{path}?{query}"))
 
     def resolve_issue(self, issue_id: str, *, comment: str = "") -> None:
         """Mark an issue resolved — never ignored, so a regression reopens loudly."""
@@ -96,7 +123,39 @@ class SentryClient:
             payload={"status": RESOLVED_STATUS},
         )
 
+    def _pages(self, path: str, query: Mapping[str, object]) -> list[dict]:
+        """Every row of a paged list. Raises rather than return a list that may be short.
+
+        Only the cursor is taken from the Link header, never its URL: the token
+        goes to the configured host alone.
+        """
+        rows: list[dict] = []
+        cursor: dict[str, str] = {}
+        for _ in range(MAX_PAGES):
+            encoded = urllib.parse.urlencode({**query, **cursor})
+            body, link = self._send(f"{path}?{encoded}" if encoded else path)
+            page = _decode(body, "GET", path)
+            if not isinstance(page, list):
+                raise SentryUnavailableError(f"Sentry sent a page that is not a list (GET {path})")
+            rows.extend(page)
+            following = _NEXT_LINK.search(link)
+            if following is None and len(page) >= query.get("limit", DEFAULT_PAGE_SIZE):
+                raise SentryUnavailableError(
+                    f"Sentry filled a page without saying whether more follow (GET {path})"
+                )
+            if following is None or following["more"] == "false":
+                return rows
+            cursor = {"cursor": following["cursor"]}
+        raise SentryUnavailableError(f"Sentry still had more after {MAX_PAGES} pages (GET {path})")
+
     def _request(self, path: str, *, method: str = "GET", payload: dict | None = None):
+        """One HTTP round-trip, decoded."""
+        body, _link = self._send(path, method=method, payload=payload)
+        return _decode(body, method, path)
+
+    def _send(
+        self, path: str, *, method: str = "GET", payload: dict | None = None
+    ) -> tuple[bytes, str]:
         """One HTTP round-trip. Failures surface as SentryUnavailableError, never as a token.
 
         The exception chain is deliberately suppressed (``from None``): a
@@ -113,14 +172,13 @@ class SentryClient:
         request.add_header("Content-Type", "application/json")
         try:
             with self._opener(request, timeout=self._timeout) as response:
-                body = response.read()
+                return response.read(), response.headers.get("Link") or ""
         except urllib.error.HTTPError as exc:
             raise SentryUnavailableError(f"Sentry returned HTTP {exc.code} for {method} {path}") from None
         except urllib.error.URLError as exc:
             raise SentryUnavailableError(f"Sentry unreachable {_where(method, path)}{exc.reason}") from None
         except OSError as exc:
             raise SentryUnavailableError(f"Sentry read failed {_where(method, path)}{exc}") from None
-        return _decode(body, method, path)
 
 
 def _where(method: str, path: str) -> str:
@@ -154,6 +212,29 @@ def _issue_from_api(payload: dict, project_slug: str) -> SentryIssue:
         permalink=str(payload.get("permalink") or ""),
         count=int(payload.get("count") or 0),
         last_seen=str(payload.get("lastSeen") or ""),
+    )
+
+
+def _outcomes_from_api(payload) -> Outcomes:
+    """Parse a stats body, refusing any shape whose counts could not be lined up with their days."""
+    try:
+        days = tuple(str(moment)[:10] for moment in payload["intervals"])
+        rows = tuple(_outcome_row(group, len(days)) for group in payload["groups"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SentryUnavailableError(
+            f"Sentry sent outcome counts in an unknown shape: {type(exc).__name__} {exc}"
+        ) from None
+    if not days:
+        raise SentryUnavailableError("Sentry sent outcome counts for no days at all")
+    return Outcomes(days=days, rows=rows)
+
+
+def _outcome_row(group: dict, day_count: int) -> OutcomeRow:
+    by, counts = group["by"], tuple(group["series"][QUANTITY])
+    if len(counts) != day_count or not all(isinstance(count, int) for count in counts):
+        raise ValueError(f"expected {day_count} daily counts")
+    return OutcomeRow(
+        category=by["category"], outcome=by["outcome"], reason=by["reason"], counts=counts
     )
 
 

@@ -35,3 +35,26 @@ class SentryIssue:
     permalink: str = ""
     count: int = 0
     last_seen: str = ""
+
+
+#: The event categories whose intake the sweep checks, in Sentry's own names.
+CATEGORY_ERROR = "error"
+CATEGORY_MONITOR = "monitor"
+
+
+@dataclass(frozen=True)
+class OutcomeRow:
+    """What became of one kind of event, one count per day of the :class:`Outcomes` it is in."""
+
+    category: str
+    outcome: str
+    reason: str
+    counts: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class Outcomes:
+    """What Sentry did with the events sent to it, by UTC day, oldest first."""
+
+    days: tuple[str, ...]
+    rows: tuple[OutcomeRow, ...]

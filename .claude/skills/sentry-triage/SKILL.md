@@ -37,10 +37,27 @@ ends it, and so does a time that cannot be read (OS#933). An issue whose verdict
 ended is listed again, with `back in the queue: …` under it saying why. Every
 entry prints its last-seen time, which tells a dead error from a live one.
 
+The first lines say whether Sentry is **taking events in**, one line for errors
+and one for cron check-ins, from its own counts for the last 30 days (OS#934). An
+error it refused was never stored, so it is in no queue:
+
+| first line | meaning | exit |
+|---|---|---|
+| `Sentry is REFUSING …` | refused, and nothing accepted since; names the last day one was accepted and the number refused from that day on | 1 |
+| `Sentry REFUSED some …` | refused today or yesterday (UTC), and accepted too | 1 |
+| `…, and accepting again` | refused earlier, then at least a full day without it | 0 |
+| `… none refused since …` | nothing was refused; a quiet period, with nothing accepted either, is no alarm | 0 |
+| `COULD NOT LOOK …` | the counts could not be read | 1 |
+
+Refused means turned away at a limit (`rate_limited`, `abuse`), dropped unsent by
+an SDK that Sentry told to back off (`ratelimit_backoff`), or, for a check-in, sent
+for a monitor Sentry will not take (`invalid`): a refused check-in hides a missed
+job. Sampling, filters and network errors are not refusals.
+
 **Exit codes carry meaning — do not collapse them.**
 
 - **0** — a measured answer. Either a queue, or `Sentry ledger current — nothing to triage.`
-- **1** — Sentry (auth, network, a 5xx), or the state of an issue a `filed` verdict names, could not be read. **Not** a clean sweep.
+- **1** — **not** a clean sweep. Either Sentry (auth, network, a 5xx, a full page that does not say whether more follow) or the state of an issue a `filed` verdict names could not be read, and no queue is printed; or Sentry is refusing events, and the queue it did store is printed. Rule on that queue as usual, and report the refusal: it is a finding, and an empty queue under it is not "nothing to triage".
 - **2** — not configured to look (`SENTRY_API_TOKEN` missing), or an impossible request.
 
 "I found nothing" and "I could not look" print differently on purpose. A red
@@ -112,6 +129,7 @@ $TRIAGE sweep    # the ones you ruled on should be gone
 ## Reporting
 
 Two or three lines: how many were swept, how many were ruled on and how, and how
-many remain. On exit 1 or 2, report the breakage loudly instead — an unreadable
+many remain. When events are being refused, say that first, with the date and the
+number. On exit 1 or 2, report the breakage loudly instead — an unreadable
 Sentry reported as a clean queue is the exact failure this pass exists to
 prevent.
