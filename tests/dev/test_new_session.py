@@ -336,3 +336,64 @@ def test_a_tracked_envrc_worktree_tears_down_through_the_doctor(
     assert result.returncode == 0, result.stdout + result.stderr
     assert not worktree.exists()
     assert (repo / ".envrc").read_bytes() == REPO_ENVRC.encode("utf-8")
+
+
+# --- names (OS#699) ----------------------------------------------------------
+
+
+def _attempt(script: Path, repo: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], bool]:
+    """Run the script with ``args``; returns the result and whether anything was created."""
+
+    def made() -> tuple[str, str, bool]:
+        refs = _git(repo, "for-each-ref", "refs/heads")
+        return _git(repo, "worktree", "list"), refs, (repo / ".claude").exists()
+
+    before = made()
+    argv = ["bash", str(script), *args, "origin/main"]
+    done = subprocess.run(argv, cwd=repo, capture_output=True, text=True, check=False)
+    return done, made() != before
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_asking_for_help_prints_the_usage_and_creates_nothing(
+    script: Path, tmp_path: Path, flag: str
+) -> None:
+    done, created = _attempt(script, _make_repo(tmp_path, with_src=True), flag)
+
+    assert (done.returncode, done.stderr, created) == (0, "", False)
+    assert done.stdout.startswith("usage: scripts/dev/new-session.sh <name>")
+
+
+@pytest.mark.parametrize(
+    ("name", "reason"),
+    [
+        ("-x", "starts with '-'"),
+        ("--name", "starts with '-'"),
+        ("two words", "git refuses"),
+        ("a..b", "git refuses"),
+        ("a:b", "git refuses"),
+        ("trailing/", "git refuses"),
+        ("x.lock", "git refuses"),
+        ("", "usage:"),
+    ],
+)
+def test_a_name_that_is_no_branch_is_refused_and_creates_nothing(
+    script: Path, tmp_path: Path, name: str, reason: str
+) -> None:
+    done, created = _attempt(script, _make_repo(tmp_path, with_src=True), name)
+
+    assert (done.returncode, done.stdout, created) == (2, "", False)
+    assert reason in done.stderr
+    assert "usage: scripts/dev/new-session.sh <name>" in done.stderr
+
+
+@pytest.mark.parametrize("name", ["demo", "dream-roadmap-2026-01-02", "a-b_c.d"])
+def test_an_ordinary_name_still_makes_its_worktree_and_branch(
+    script: Path, tmp_path: Path, name: str
+) -> None:
+    repo = _make_repo(tmp_path, with_src=True)
+    done, created = _attempt(script, repo, name)
+
+    assert (done.returncode, created) == (0, True), done.stderr
+    assert (repo / ".claude" / "worktrees" / name).is_dir()
+    assert f"session/{name}" in _git(repo, "branch", "--list", "session/*")
