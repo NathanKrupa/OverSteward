@@ -408,6 +408,8 @@ def test_the_playbook_leaves_hook_registration_to_the_operator() -> None:
     assert "`.claude/settings.json` or `.claude/settings.local.json`" in rule
     assert "Write, Edit, a shell redirect and a script alike" in rule
     assert "`STOPPED_FOR_INPUT`, and put the file and the exact JSON to add in `question`" in rule
+    assert "already names the step as the operator's, do not stop for it" in rule
+    assert "finish and merge as usual, and put the same JSON in the report's `notes`" in rule
 
 
 def _hook_preflight() -> str:
@@ -431,6 +433,12 @@ def test_the_dispatch_preflight_carves_hook_registration_out_of_the_brief() -> N
         ("- [ ] A PreToolUse guard refuses the shape", True),
         ("- [ ] Register the new hook in every repo", True),
         ("- [ ] The hook is registered for Bash", True),
+        ("- [ ] Registration of the hook in both homes", True),
+        ("- [ ] The hook's registration is deployed", True),
+        ("- [ ] The hook is wired into every repo", True),
+        ("- [ ] SessionStart prints the inbox", True),
+        ("- [ ] UserPromptSubmit adds the date", True),
+        ("- [ ] A Stop hook blocks the turn", True),
         ("- [ ] The sweep prints one line per issue", False),
         ("- [ ] `registry.yaml` names the repo", False),
         ("- [ ] The pre-commit hook prints the count", False),

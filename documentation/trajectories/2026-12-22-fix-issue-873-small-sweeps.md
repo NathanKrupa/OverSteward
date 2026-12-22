@@ -7,7 +7,7 @@ issues:
   - oversteward#364
   - oversteward#275
 session_kind: in-session-pickup
-reviewer: pending
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness: 133347 cache-write, 560185 cache-read, 8459 output)
 ---
 
 # Trajectory — Issue titles on one line, hook registration left to the operator, a bootstrap that keeps its driver
@@ -37,6 +37,12 @@ it covers every place that names the command, CI included; the other option mean
 changing the command in four places. `uv lock` rewrote only the lockfile, by two
 lines, and the shared environment's package list was the same before and after.
 
+**Review.** One round, two findings, both fixed on this branch. The playbook told an
+agent to stop even when its brief had already given the step to the operator, which
+would have undone the preflight; it now finishes, merges and reports the JSON. The
+search pattern had parts no test measured and missed ordinary wordings of the same
+request; each part now has a sample line.
+
 ## What worked
 
 - [tooling] Running the preflight's own search pattern, read out of the skill text, against sample acceptance lines — the document and its test cannot drift apart
@@ -44,6 +50,7 @@ lines, and the shared environment's package list was the same before and after.
 ## What didn't  (cost: trivial)
 
 - [process][trivial] The first bootstrap test read only the lockfile, so removing the driver from `pyproject.toml` alone left it green → remedy: test the file a person edits as well as the file generated from it
+- [process][moderate] Two rules written for the same step in two documents contradicted each other, and each one's test passed → remedy: read a new rule once from the side of an agent that has followed the other document first
 
 ## What was learned
 
