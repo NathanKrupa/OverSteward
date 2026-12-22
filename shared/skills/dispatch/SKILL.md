@@ -265,8 +265,9 @@ branch checked out; by default the command finds it by that branch.
 It runs, in this order, and prints one line per step and a verdict:
 
 1. `gh pr view <n> --json state` must say `MERGED` — the PR state is the merged-check. A PR from
-   a fork, or one whose head is a trunk (the base, the default branch, or the
-   branch the checkout sits on — a promote or a back-merge), is refused; tear
+   a fork, or one whose head is a trunk (the base, the default branch, the
+   branch the checkout sits on, or one GitHub protects — a promote or a
+   back-merge), is refused; tear
    down any worktree such a PR used with `worktree_doctor.py teardown <path>`.
 2. `gh pr list --base <branch> --state open` must be empty, or it refuses and
    names the children. GitHub's own auto-delete retargets an open child; a
@@ -276,7 +277,7 @@ It runs, in this order, and prints one line per step and a verdict:
 3. Every copy of the branch that remains — local, and on `origin` per
    `git ls-remote` — must be on `origin/<base>` after a fetch, proven with
    `git merge-base --is-ancestor`; otherwise it refuses before anything is
-   torn down. `delete_branch_on_merge` removes the head as the PR merges, so a
+   torn down. With no copy left there is nothing to prove. `delete_branch_on_merge` removes the head as the PR merges, so a
    head that survived may carry work pushed after the merge, and `-d` would
    pass it: it checks the branch's own upstream, which holds that work too.
 4. `teardown` of the worktree and its `.baseline` and `.review` siblings, each
@@ -323,12 +324,13 @@ parent's cleanup normally runs in full — its worktree and local branch go (the
 child carries every commit the parent had, so `-d` loses nothing). If the
 retarget has not happened, step 2 refuses and touches nothing. When the child
 then merges, its session runs `cleanup-merged <child> --with-ancestors`: the
-child's cleanup **and then the same for each ancestor PR**, nearest first — so a
+child's cleanup **and then the same for each ancestor PR**, latest base first — so a
 parent whose cleanup was skipped or refused at the time is finished now rather
 than left for Nathan. The command finds the ancestors itself, from the base
 changes on the child's timeline, since a retargeted child's own base names only
 the trunk. It stops at the first PR that does not exit 0 and names the ancestors
-it did not reach. The existence tests make an ancestor that was already cleaned
+it did not reach. An ancestor that merged into its parent's branch, since deleted,
+is proven on the trunk the stack landed on. The existence tests make an ancestor that was already cleaned
 cost nothing.
 
 ## Refusal messages (what to tell the user on preflight failure)

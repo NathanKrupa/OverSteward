@@ -1986,6 +1986,7 @@ case "$*" in
   "repo view"*) cat "$GH_STUB/default" ;;
   "pr list"*"--state merged"*) cat "$GH_STUB/merged-$(echo "$6" | tr / _).json" ;;
   "pr list"*) cat "$GH_STUB/children.json" ;;
+  "api --paginate repos/o/r/branches?protected=true "*) cat "$GH_STUB/protected" ;;
   "api graphql"*) for arg; do last=$arg; done; cat "$GH_STUB/timeline-${last#number=}.json" ;;
   "api -X DELETE"*) exit 0 ;;
   *) echo "unexpected gh $*" >&2; exit 64 ;;
@@ -2011,6 +2012,7 @@ def gh(tmp_path, monkeypatch):
     (stub / "pr.json").write_text(_pr_json(), encoding="utf-8")
     (stub / "children.json").write_text("[]", encoding="utf-8")
     (stub / "default").write_text("main\n", encoding="utf-8")
+    (stub / "protected").write_text("main\n", encoding="utf-8")
     (stub / "calls").write_text("", encoding="utf-8")
     monkeypatch.setenv("GH_STUB", str(stub))
     monkeypatch.setenv("PATH", f"{stub / 'bin'}:{os.environ['PATH']}")
@@ -2229,7 +2231,7 @@ def test_a_stack_that_names_itself_ends(doctor, tmp_path, gh, capsys):
     assert _verdicts(out) == ["cleanup-merged #7: clean", "cleanup-merged #6: clean"]
 
 
-def test_an_ancestor_reached_twice_is_cleaned_once_nearest_first(doctor, tmp_path, gh, capsys):
+def test_an_ancestor_reached_twice_is_cleaned_once_latest_base_first(doctor, tmp_path, gh, capsys):
     """#7 left #5's branch for #6's, and #6 stands on #5 too."""
     repo, _ = _stack(tmp_path, gh)
     (gh / "timeline-7.json").write_text(_timeline("session/low", "session/mid"), encoding="utf-8")
@@ -2249,6 +2251,128 @@ def test_both_ways_a_pr_leaves_a_base_are_asked_for(doctor, tmp_path, gh):
 
     asked = (gh / "calls").read_text(encoding="utf-8")
     assert "itemTypes: [AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_CHANGED_EVENT]" in asked
+    assert "... on AutomaticBaseChangeSucceededEvent { oldBase }" in asked
+    assert "... on BaseRefChangedEvent { oldBase: previousRefName }" in asked
+
+
+def test_a_merged_pr_lookup_that_cannot_be_read_removes_nothing(doctor, tmp_path, gh, capsys):
+    """Read as "no merged PR", it would report a clean stack that was never looked at."""
+    repo, trees = _stack(tmp_path, gh)
+    (gh / "merged-session_mid.json").write_text("not json", encoding="utf-8")
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo), with_ancestors=True)
+
+    out = capsys.readouterr().out
+    assert rc == 2, out
+    assert all(tree.is_dir() for tree in trees.values())
+
+
+def test_a_second_trunk_the_pr_was_moved_off_is_not_its_parent(doctor, tmp_path, gh, capsys):
+    """``staging`` is no base, default or current branch here; only its protection names it."""
+    repo, _ = _stack(tmp_path, gh)
+    _git(repo, "branch", "staging", "main")
+    _git(repo, "push", "-q", "origin", "staging")
+    (gh / "protected").write_text("main\nstaging\n", encoding="utf-8")
+    (gh / "timeline-7.json").write_text(_timeline("staging"), encoding="utf-8")
+    (gh / "pr-9.json").write_text(_pr_json(head="staging"), encoding="utf-8")
+    (gh / "merged-staging.json").write_text('[{"number": 9}]', encoding="utf-8")
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo), with_ancestors=True)
+
+    assert rc == 0
+    assert "ancestors: absent" in capsys.readouterr().out
+    assert _has_branch(repo, "staging")
+    assert "api -X DELETE repos/o/r/git/refs/heads/staging" not in _gh_calls(gh)
+
+
+def test_a_promote_named_by_hand_is_refused_by_its_heads_protection(doctor, tmp_path, gh, capsys):
+    repo, _ = _merged_repo(tmp_path)
+    _git(repo, "branch", "staging", "main")
+    (gh / "protected").write_text("main\nstaging\n", encoding="utf-8")
+    (gh / "pr.json").write_text(_pr_json(head="staging"), encoding="utf-8")
+
+    rc = doctor.cleanup_merged(repo, 9, _bench(repo))
+
+    assert rc == 1
+    assert "its head staging is a trunk" in capsys.readouterr().out
+    assert _has_branch(repo, "staging")
+
+
+def _merged_into_its_parent(tmp_path: Path, gh: Path) -> tuple[Path, dict[int, Path]]:
+    """The stack, where #6 merged into #5's branch and that branch is gone from origin."""
+    repo, trees = _stack(tmp_path, gh)
+    (gh / "pr-6.json").write_text(_pr_json(head="session/mid", base="session/low"), encoding="utf-8")
+    (gh / "timeline-7.json").write_text(_timeline("session/mid", "session/low"), encoding="utf-8")
+    return repo, trees
+
+
+def test_an_ancestor_merged_into_a_branch_now_gone_is_proven_on_the_trunk(
+    doctor, tmp_path, gh, capsys
+):
+    repo, trees = _merged_into_its_parent(tmp_path, gh)
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo), with_ancestors=True)
+
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "every copy of session/mid that remains is on origin/main" in out
+    assert not any(tree.exists() for tree in trees.values())
+
+
+def test_that_ancestor_is_refused_when_its_work_is_not_on_the_trunk(doctor, tmp_path, gh, capsys):
+    repo, trees = _merged_into_its_parent(tmp_path, gh)
+    (trees[6] / "late.txt").write_text("late\n", encoding="utf-8")
+    _git(trees[6], "add", "late.txt")
+    _git(trees[6], "commit", "-qm", "after the merge")
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo), with_ancestors=True)
+
+    assert rc == 1
+    assert "carries commits not on origin/main" in capsys.readouterr().out
+    assert trees[6].is_dir() and _has_branch(repo, "session/mid")
+
+
+def test_an_ancestor_whose_base_still_stands_is_proven_there(doctor, tmp_path, gh, capsys):
+    """Its work is on ``release`` alone, so the stack's own trunk would refuse it."""
+    repo, trees = _stack(tmp_path, gh)
+    (trees[6] / "mid.txt").write_text("mid\n", encoding="utf-8")
+    _git(trees[6], "add", "mid.txt")
+    _git(trees[6], "commit", "-qm", "mid")
+    _git(trees[6], "push", "-q", "origin", "session/mid:release")
+    (gh / "pr-6.json").write_text(_pr_json(head="session/mid", base="release"), encoding="utf-8")
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo), with_ancestors=True)
+
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "every copy of session/mid that remains is on origin/release" in out
+
+
+def test_work_that_is_only_on_origins_copy_is_still_refused(doctor, tmp_path, gh, capsys):
+    repo, worktree = _merged_repo(tmp_path)
+    (worktree / "late.txt").write_text("late\n", encoding="utf-8")
+    _git(worktree, "add", "late.txt")
+    _git(worktree, "commit", "-qm", "after the merge")
+    _git(worktree, "push", "-q", "origin", HEAD_BRANCH)
+    _git(worktree, "checkout", "-q", "--detach")
+    _git(repo, "branch", "-q", "-D", HEAD_BRANCH)
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo))
+
+    assert rc == 1
+    assert f"origin's {HEAD_BRANCH} carries commits not on origin/main" in capsys.readouterr().out
+    assert DELETE_CALL not in _gh_calls(gh)
+
+
+def test_a_pr_with_no_copy_left_needs_no_base_to_prove_it_on(doctor, tmp_path, gh, capsys):
+    repo, _ = _merged_repo(tmp_path)
+    (gh / "pr.json").write_text(_pr_json(head="session/gone", base="session/lost"), encoding="utf-8")
+
+    rc = doctor.cleanup_merged(repo, 7, _bench(repo))
+
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "merged content: absent — no copy of session/gone remains" in out
 
 
 def test_a_reused_branch_name_is_its_newest_merged_pr(doctor, tmp_path, gh, capsys):
