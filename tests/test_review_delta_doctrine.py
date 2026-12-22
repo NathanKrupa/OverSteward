@@ -123,3 +123,23 @@ def test_a_full_gate_card_sends_its_forced_commit_to_a_delta_round(card: Path) -
     assert CARD_RULE in prose
     assert "--since <the sha the last round read>" in prose
     assert CARD_AT_THE_CAP in prose, f"{card} names no path for a forced commit at the cap"
+
+
+DEV_CARDS = sorted((REPO_ROOT / "shared" / "agents").glob("*-dev.md"))
+
+
+def test_every_dev_card_is_found() -> None:
+    assert len(DEV_CARDS) >= 8
+
+
+@pytest.mark.parametrize("card", DEV_CARDS, ids=lambda p: p.stem)
+def test_the_assembly_step_says_what_a_failed_run_means_and_how_to_name_two_issues(
+    card: Path,
+) -> None:
+    """OS#529 and OS#549, in the comment above the command an agent copies."""
+    prose = " ".join(card.read_text(encoding="utf-8").replace("\n#", "\n").split())
+    assert "Any non-zero exit (1, 2, 127, a traceback) means the gate did not run" in prose
+    assert "unless it printed `wrote <file>`" in prose
+    assert "a counted round, so hand it to the reviewer and do not run this again" in prose
+    assert "repeats the flag: `--issue <n> --issue <m>`" in prose
+    assert "shebang finds no `python`" not in prose

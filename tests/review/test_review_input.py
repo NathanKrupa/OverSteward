@@ -30,6 +30,7 @@ from oversteward.review_input import (
     is_test_path,
     ledger_line,
     render,
+    reviewed_branch,
 )
 
 
@@ -113,6 +114,7 @@ class _Collector:
         self._gaudi = gaudi
         self.gaudi_calls: list[list[str]] = []
         self.diff_calls: list[str] = []
+        self.delta_calls: list[tuple[str, str]] = []
         self.changed_files_calls: list[str] = []
         self.deleted_files_calls: list[str] = []
         self.base_text_calls: list[str] = []
@@ -120,11 +122,20 @@ class _Collector:
     def merge_base(self, base: str) -> str | None:
         return "f00dbase"
 
+    def remote_branches_at_head(self) -> list[str] | None:
+        raise AssertionError("assemble() never asks for the branch")
+
+    local_branches_at_head = remote_branches_at_head
+
     def branch(self) -> str | None:
         return "feat/x"
 
     def diff(self, base: str) -> str | None:
         self.diff_calls.append(base)
+        return self._diff
+
+    def delta(self, since: str, base: str) -> str | None:
+        self.delta_calls.append((since, base))
         return self._diff
 
     def changed_files(self, base: str) -> list[str] | None:
@@ -136,7 +147,7 @@ class _Collector:
         return None if self._deleted is None else list(self._deleted)
 
     def issue_body(self, repo: str, number: int) -> str | None:
-        return self._issue
+        return self._issue(number) if callable(self._issue) else self._issue
 
     def file_text(self, relpath: str) -> str | None:
         return self._file_bodies.get(relpath)
@@ -161,7 +172,7 @@ class _Collector:
 
 def _assemble(**kwargs) -> AssembledInput:
     collector = kwargs.pop("collector", None) or _Collector()
-    params = {"base": "origin/master", "repo": "NathanKrupa/OverSteward", "issue": 428}
+    params = {"base": "origin/master", "repo": "NathanKrupa/OverSteward", "issues": (428,)}
     params.update(kwargs)
     return assemble(collector, **params)
 
@@ -482,14 +493,88 @@ class TestCouldNotLookNeverReadsAsMeasured:
             _assemble(collector=_Collector(diff="   \n"))
 
     def test_omitting_the_issue_requires_an_explicit_decision(self):
-        result = _assemble(issue=None, no_issue=True)
+        result = _assemble(issues=(), no_issue=True)
         section = next(s for s in result.sections if s.name == "issue")
         assert section.measured
         assert "no issue" in section.body.lower()
 
     def test_omitting_the_issue_without_saying_so_is_refused(self):
         with pytest.raises(CouldNotLookError):
-            _assemble(issue=None)
+            _assemble(issues=())
+
+
+class TestAChangeClosingSeveralIssues:
+    """OS#549: the reviewer judges each half of the diff against its own acceptance."""
+
+    def _two(self, answers: dict[int, str | None]) -> AssembledInput:
+        return _assemble(collector=_Collector(issue=answers.get), issues=(547, 548))
+
+    def test_each_issue_has_its_own_section_with_its_own_body(self):
+        sections = {s.name: s.body for s in self._two({547: "first ask", 548: "second"}).sections}
+        assert "first ask" in sections["issue-547"] and "second" not in sections["issue-547"]
+        assert "second" in sections["issue-548"] and "#548" in sections["issue-548"]
+
+    def test_the_header_lists_both_sections_in_the_order_given(self):
+        header = _header(render(self._two({547: "a", 548: "b"})))
+        assert "sections: diff, issue-547, issue-548, changed-test-files," in header
+
+    def test_one_unreadable_issue_is_named_and_the_other_stays_measured(self):
+        assembled = self._two({547: "a", 548: None})
+        assert assembled.unmeasured == ("issue-548",)
+        assert exit_code_for(assembled) == EXIT_COULD_NOT_LOOK
+
+    def test_the_same_issue_twice_is_one_issue(self):
+        assert render(_assemble(issues=(428, 428))) == render(_assemble(issues=(428,)))
+
+    def test_one_issue_keeps_the_section_name_it_always_had(self):
+        assembled = _assemble(issues=(428,))
+        assert tuple(s.name for s in assembled.sections) == SECTION_ORDER
+
+
+class _Refs:
+    """What git answers about HEAD's branch: its own, the remote's tips, the local tips."""
+
+    def __init__(self, own=None, tips=(), local=()):
+        self._own, self._tips, self._local = own, tips, local
+
+    def branch(self):
+        return self._own
+
+    def remote_branches_at_head(self):
+        return None if self._tips is None else list(self._tips)
+
+    def local_branches_at_head(self):
+        return None if self._local is None else list(self._local)
+
+
+class TestTheRoundCountBelongsToANamedBranch:
+    """OS#483: a detached checkout resolves its branch from the remote or refuses."""
+
+    @pytest.mark.parametrize(
+        ("refs", "branch"),
+        [
+            (_Refs(own="feat/x", tips=("feat/y",)), "feat/x"),
+            (_Refs(tips=("feat/x",)), "feat/x"),
+            (_Refs(tips=("feat/x",), local=("feat/x",)), "feat/x"),
+        ],
+    )
+    def test_the_one_branch_that_fits_is_named(self, refs, branch):
+        assert reviewed_branch(refs) == branch
+
+    @pytest.mark.parametrize(
+        ("refs", "found"),
+        [
+            (_Refs(), "none"),
+            (_Refs(local=("a",)), "none"),
+            (_Refs(tips=None), "could not be read"),
+            (_Refs(tips=("a",), local=None), "could not be read"),
+            (_Refs(tips=("a", "b")), "a, b"),
+            (_Refs(tips=("child",), local=("a",)), r"child \(local: a\)"),
+        ],
+    )
+    def test_none_or_several_is_a_refusal_that_names_them(self, refs, found):
+        with pytest.raises(UnusableInputError, match=f"detached.*tip is this commit: {found};"):
+            reviewed_branch(refs)
 
 
 class TestRenderedDocumentIsSelfDescribing:
@@ -570,7 +655,8 @@ class TestARoundIsBookkeptNotAssumed:
             collector=collector, round_number=2, since="abc123", previous_verdict=_BLOCK_VERDICT
         )
 
-        assert collector.diff_calls == ["abc123"], "the diff is taken from the reviewed commit"
+        assert collector.delta_calls == [("abc123", "origin/master")]
+        assert collector.diff_calls == [], "the whole-change diff is not the re-review's"
         assert "since: abc123" in render(assembled)
 
     def test_the_test_files_still_span_the_whole_branch_on_a_re_review(self):
@@ -741,7 +827,8 @@ class TestACommitAfterAPassingVerdictGetsADeltaRound:
             _assemble(collector=collector, round_number=2, since="abc123", previous_verdict=verdict)
         )
 
-        assert collector.diff_calls == ["abc123"], "the delta round reads only the new commits"
+        assert collector.delta_calls == [("abc123", "origin/master")]
+        assert collector.diff_calls == [], "the delta round reads only the new commits"
         assert "round: 2 of 3" in rendered and "since: abc123" in rendered
         assert verdict in rendered, "the passing verdict reaches the reviewer verbatim"
 

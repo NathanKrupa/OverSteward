@@ -178,10 +178,12 @@ covers, which costs a delta round.
 
 ```bash
 # 1. Assemble the input. Run it through the OverSteward checkout's own
-#    interpreter (its `#!/usr/bin/env python` shebang finds no `python` on this
-#    box), pointed at YOUR worktree; it exits 2 if any input could not be
-#    gathered — read that, do not review around it. A blind assembly still
-#    counts as a round in .review-rounds.
+#    interpreter, pointed at YOUR worktree. Any non-zero exit (1, 2, 127, a
+#    traceback) means the gate did not run, unless it printed `wrote <file>`:
+#    read what it printed, fix that and run it again; never review around it.
+#    With `wrote <file>`, exit 2 is a blind assembly: it is already
+#    a counted round, so hand it to the reviewer and do not run this again. A PR
+#    that closes several issues repeats the flag: `--issue <n> --issue <m>`.
 /home/natha/OverSteward/.venv/bin/python \
     /home/natha/OverSteward/scripts/review/assemble_review_input.py \
     --root <worktree-path> --repo NathanKrupa/exchequer --base origin/main \

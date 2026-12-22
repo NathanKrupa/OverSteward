@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: Assembles the adversarial reviewer's inputs; the author runs this, never the prompt.
 # ABOUTME: Thin shell over oversteward.review_input — parse argv, print, pick an exit code.
 
@@ -11,15 +11,23 @@ writes the reviewer's prompt: a captured or hurried author who summarised the
 diff, dropped a test file, or skipped the gaudi run would degrade the
 fresh-context guarantee without leaving a trace.
 
+A run that prints ``wrote <file>`` made a document. Any other run did not, and
+the gate did not run. A review input an earlier run left at ``--out`` is marked
+``# STALE`` before anything is gathered, so a failed run leaves no file that
+reads as its own (OS#529). It is marked and not deleted because a blind round's
+document is counted and still has to be reviewed. The one run that cannot mark
+it is a Python that cannot import the package, which says so on stderr.
+
 Exit codes are three-valued (`pr-workflow.md` § Inert controls):
 
 * ``0`` — every input measured. Safe to review.
 * ``1`` — usage: no diff to review, no base ref, no recorded decision on the issue.
 * ``2`` — could not look: an input was unavailable or blank. The document is still
   written (with the gap named in its header), because a reviewer told "gaudi did
-  not run" is useful and a reviewer silently handed no findings is not. The one
-  exception is a ``--previous-verdict`` file listing fewer findings than its fence
-  claims: nothing is written, because a re-review has nothing to verify.
+  not run" is useful and a reviewer silently handed no findings is not. Three
+  exceptions write nothing: a ``--previous-verdict`` file listing fewer findings
+  than its fence claims, a detached checkout whose branch the remote does not
+  settle, and a Python that cannot import the package.
 """
 
 from __future__ import annotations
@@ -38,24 +46,39 @@ sys.path.insert(  # noqa: STRUCT-010
     0, str(Path(__file__).resolve().parents[2] / "src")
 )
 
-from oversteward.review_collector import ShellCollector
-from oversteward.review_input import (
-    EXIT_COULD_NOT_LOOK,
-    EXIT_OK,
-    EXIT_USAGE,
-    MAX_ROUNDS,
-    ROUND_LEDGER,
-    CouldNotLookError,
-    RoundCapError,
-    UnusableInputError,
-    assemble,
-    derive_round,
-    exit_code_for,
-    ledger_line,
-    render,
+GATE = "review-input:"
+
+STALE_MARK = (
+    "# STALE — a later run of the assembler has not replaced this document. "
+    "It is the input of the round it names, not of that run."
 )
 
-GATE = "review-input:"
+try:
+    from oversteward.review_collector import ShellCollector
+    from oversteward.review_input import (
+        DOCUMENT_TITLE,
+        EXIT_COULD_NOT_LOOK,
+        EXIT_OK,
+        EXIT_USAGE,
+        MAX_ROUNDS,
+        ROUND_LEDGER,
+        CouldNotLookError,
+        RoundCapError,
+        UnusableInputError,
+        assemble,
+        derive_round,
+        exit_code_for,
+        ledger_line,
+        render,
+        reviewed_branch,
+    )
+except (ImportError, SyntaxError) as exc:
+    sys.stderr.write(
+        f"{GATE} {sys.executable} cannot import the assembler ({exc}). Nothing was assembled, "
+        "and a file already at --out is from an earlier run. Run this script with "
+        "OverSteward's own .venv/bin/python.\n"
+    )
+    sys.exit(2)
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
@@ -65,7 +88,13 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--repo", default="NathanKrupa/OverSteward", help="owner/repo for gh")
     parser.add_argument("--base", default="origin/master", help="base ref the diff is taken from")
     parser.add_argument("--root", default=".", help="checkout to read (default: cwd)")
-    parser.add_argument("--issue", type=int, default=None, help="issue number this change closes")
+    parser.add_argument(
+        "--issue",
+        type=int,
+        action="append",
+        default=[],
+        help="issue number this change closes; repeat it for each one",
+    )
     parser.add_argument(
         "--no-issue",
         action="store_true",
@@ -117,6 +146,31 @@ def _read_optional(path: str | None, root: Path) -> str | None:
         raise CouldNotLookError(f"--previous-verdict {path!r} could not be read: {exc}") from exc
 
 
+def _out_path(argv: list[str]) -> str | None:
+    """``--out`` alone, for a command line whose other arguments may not parse."""
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    parser.add_argument("--out")
+    try:
+        return parser.parse_known_args(argv)[0].out
+    except argparse.ArgumentError:
+        return None
+
+
+def _mark_stale(out: str | None) -> None:
+    """Head the review input an earlier run left at ``out``; any other file is left alone."""
+    if out is None or not Path(out).is_file():
+        return
+    path = Path(out)
+    try:
+        earlier = path.read_bytes()
+        if earlier.startswith(DOCUMENT_TITLE.encode()):
+            path.write_bytes(f"{STALE_MARK}\n\n".encode() + earlier)
+    except OSError as exc:
+        raise CouldNotLookError(
+            f"could not mark {out} as stale: {exc}. Whatever is there is not this run's."
+        ) from exc
+
+
 def _record_round(ledger_path: Path, ledger: str | None, line: str) -> None:
     """Append this round to the ledger — never truncate."""
     prior = ledger or ""
@@ -126,25 +180,32 @@ def _record_round(ledger_path: Path, ledger: str | None, line: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    args = _parse(argv)
+    try:
+        args = _parse(argv)
+    except SystemExit as stop:
+        if stop.code:
+            try:
+                _mark_stale(_out_path(argv))
+            except CouldNotLookError as exc:
+                sys.stderr.write(f"{GATE} {exc}\n")
+        raise
     root = Path(args.root).resolve()
     ledger_path = root / ROUND_LEDGER
     collector = ShellCollector(root)
     try:
+        _mark_stale(args.out)
         previous_verdict = _read_optional(args.previous_verdict, root)
         ledger = ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else None
         base_sha = collector.merge_base(args.base)
         if base_sha is None:
             raise CouldNotLookError(f"could not resolve the merge base against {args.base!r}")
-        branch = collector.branch()
-        if branch is None:
-            raise CouldNotLookError("could not read the checked-out branch name")
+        branch = reviewed_branch(collector)
         round_number = derive_round(ledger, args.round, branch=branch)
         assembled = assemble(
             collector,
             repo=args.repo,
             base=args.base,
-            issue=args.issue,
+            issues=args.issue,
             no_issue=args.no_issue,
             since=args.since,
             round_number=round_number,

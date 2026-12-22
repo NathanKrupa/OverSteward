@@ -32,6 +32,17 @@ _DIFF = "diff"
 _AUTODETECT = object()
 
 
+#: `git merge-tree` exits 0 on a clean merge and 1 on a conflicted one; both
+#: name a tree. Any other code is git failing to answer.
+_MERGED = (0, 1)
+
+_CONFLICT_NOTE = (
+    "A back-merge since the last round conflicts with the reviewed work. The diff below "
+    "starts from git's own unresolved merge, so removed `<<<<<<<`/`=======`/`>>>>>>>` lines "
+    "are where the author resolved a conflict: judge each resolution. git reported:\n\n"
+)
+
+
 def repo_gaudi(root: Path) -> Path | None:
     """The gaudi the reviewed checkout pins in its own `.venv`, else the one beside us (OS#552).
 
@@ -68,6 +79,15 @@ class ShellCollector:
         # COULD-NOT-LOOK path ships unproven.
         self._gaudi = repo_gaudi(root) if gaudi is _AUTODETECT else gaudi
 
+    def _git(self, *args: str) -> subprocess.CompletedProcess[str] | None:
+        """Git's whole answer, for the callers that must read its exit code."""
+        try:
+            return subprocess.run(  # nosec B603 - fixed argv, no shell
+                [_GIT, *args], cwd=self._root, capture_output=True, text=True, check=False
+            )
+        except OSError:
+            return None
+
     def _merge_base(self, base: str) -> str | None:
         out = _run([_GIT, "merge-base", base, _HEAD], self._root)
         return out.strip() if out else None
@@ -77,9 +97,25 @@ class ShellCollector:
         return self._merge_base(base)
 
     def branch(self) -> str | None:
-        """The checked-out branch — the round count belongs to it."""
-        out = _run([_GIT, "rev-parse", "--abbrev-ref", _HEAD], self._root)
+        """The checked-out branch, or None on a detached HEAD, which has none."""
+        out = _run([_GIT, "symbolic-ref", "--quiet", "--short", _HEAD], self._root)
         return out.strip() if out else None
+
+    def _tips_at_head(self, namespace: str, depth: int) -> list[str] | None:
+        name = f"%(if)%(symref)%(then)%(else)%(refname:lstrip={depth})%(end)"
+        out = _run(
+            [_GIT, "for-each-ref", f"--points-at={_HEAD}", f"--format={name}", namespace],
+            self._root,
+        )
+        return None if out is None else sorted({line for line in out.splitlines() if line})
+
+    def remote_branches_at_head(self) -> list[str] | None:
+        """The remote's branches whose tip is HEAD, `origin/HEAD` itself excluded."""
+        return self._tips_at_head("refs/remotes", 3)
+
+    def local_branches_at_head(self) -> list[str] | None:
+        """This clone's own branches whose tip is HEAD."""
+        return self._tips_at_head("refs/heads", 2)
 
     def diff(self, base: str) -> str | None:
         """The branch's own changes — merge-base, so base-branch commits are excluded."""
@@ -87,6 +123,36 @@ class ShellCollector:
         if point is None:
             return None
         return _run([_GIT, _DIFF, "--no-color", point, _HEAD], self._root)
+
+    def delta(self, since: str, base: str) -> str | None:
+        """What the author changed since ``since``, without what a back-merge of ``base`` brought.
+
+        The diff runs from the tree git itself makes by merging the base commit
+        HEAD now carries into ``since``. A clean back-merge is then on both
+        sides and drops out; every commit the author wrote, and every departure
+        from git's own merge — a conflict resolution above all — is on one side
+        only and stays. With no back-merge the tree is ``since``'s own, so this
+        is the plain diff. Writes unreferenced objects, never a ref (OS#470).
+        """
+        point = self._merge_base(base)
+        if point is None:
+            return None
+        merged = self._git(
+            "-c",
+            "merge.conflictStyle=merge",
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            since,
+            point,
+        )
+        if merged is None or merged.returncode not in _MERGED:
+            return None
+        tree, _, conflicts = merged.stdout.partition("\n")
+        diff = _run([_GIT, _DIFF, "--no-color", tree, _HEAD], self._root)
+        if diff is None or merged.returncode == 0:
+            return diff
+        return f"{_CONFLICT_NOTE}{conflicts.strip()}\n\n{diff}"
 
     def changed_files(self, base: str) -> list[str] | None:
         point = self._merge_base(base)
