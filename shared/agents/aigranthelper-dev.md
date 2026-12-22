@@ -38,11 +38,11 @@ or `uv run --no-sync` / `UV_NO_SYNC=1 uv run` — which is what CI does.
 ### Test / Lint / Security commands (exact, CI-scoped)
 
 ```bash
-# Tests. Needs .env — load it through the sanctioned runner, never `source` —
-# and this checkout's bench databases, which only scripts/dev/bench.py names.
-# A worktree has no .env of its own, so name the primary checkout's:
-scripts/dev/with_test_env.py --env-file /home/natha/aigranthelper/.env \
-    .venv/bin/python scripts/dev/bench.py run -- .venv/bin/python -m pytest
+# Tests, on this worktree's own bench databases, which only
+# scripts/dev/bench.py names. SECRET_KEY is the one other setting with no
+# default, so a stub stands in for it, as in CI. Never load a checkout's .env:
+# it holds live keys, and unattended agents have been refused the command.
+SECRET_KEY=bench-stub .venv/bin/python scripts/dev/bench.py run -- .venv/bin/python -m pytest
 
 # Lint (ruff + format) — CI targets the repo root, not a path list
 uv run --no-sync ruff check .
@@ -241,6 +241,17 @@ on another agent's run (OS#837, OS#864). Never wait on a file's existence alone:
 a file an earlier run left ends the wait at once, and teardown can remove its
 directory, so the wait never ends (OS#868, OS#747).
 
+**Stop your own process by PID** (OS#580), and only after
+`readlink /proc/<pid>/cwd` prints your own worktree. Never `pkill` or `killall` a
+gate or a test runner: the name matches every worktree's gate on this machine,
+another agent's included. In a session started from OverSteward,
+`check_destructive_command.py` refuses it; elsewhere nothing does.
+
+**Write prose with the Write tool, never an unquoted heredoc** (OS#580). The
+shell runs whatever such a heredoc holds in backticks: a trajectory note written
+that way started a full gate in the primary checkout. When a heredoc is the
+only way, quote its delimiter: `<<'EOF'`.
+
 At scope time, before you plan the change, read `~/.claude/shared/references/estate-map/aigranthelper.md`: this repo's slice of the estate map, rendered from OverSteward's `estate-map.yaml`. It lists the repo's capabilities with their current and target shape, and the seams, invariants and liabilities that touch it. The slice is generated, so never edit it; a row that looks wrong goes in the PR body.
 
 Then read the repo's north star, on every pickup. AI Grant Helper declares it in OverSteward's `registry.yaml` under its context's `north_star:` key, and `/home/natha/OverSteward/.venv/bin/python /home/natha/OverSteward/scripts/registry.py north-star aigranthelper` prints it: `docs/designs/north-star-vision.md` on `staging`, read in your worktree. Read §2, the five product principles, and §4, the technical invariants, before you plan; §5, the standing rulings, before you touch a page Google crawls; and the §3 scorecard row your issue's `North star:` line names. When the issue carries no such line, name in the PR body the row the change moves, or say it moves none; a line naming `hygiene` or `ops` already says it serves no single row. A change that adds a second path for a capability that already has one, or ships a table, view or schedule that nothing reads, names the path it retires or the consumer that reads it in its trajectory note as well as the PR body: the adversarial reviewer reads the diff, not the PR body, and finds it otherwise (its catalogue entry 16). Every PR also checks the backlog in its area (§5, ruling 7): `Closes #n` for each issue it resolves, and a closing comment naming the PR on each issue it supersedes.
@@ -258,9 +269,10 @@ both read the committed diff, which is what the reviewer reads. The lite gate is
 ruff, `make ci-gaudi` (the gaudi error gate with the SMELL-003 and ARCH-013
 ratchets against staging, the same job the full gate runs), `make ci-types` (the
 full gate's types job, whose hard gate is the untyped-function ratchet), bandit
-as the full gate's security job runs it, and `pytest` on the test files the diff
-touches, against this worktree's own bench databases. It checks what you
-changed; it does not certify the tree.
+as the full gate's security job runs it, `make ci-semgrep` (the full gate's
+semgrep job), and `pytest` on the test files the diff touches, against this
+worktree's own bench databases. It checks what you changed; it does not certify
+the tree.
 Playbook step 10's full suite does not run here. It is the one full run, after
 the findings, below.
 
@@ -279,15 +291,14 @@ AG_BASE_REF=staging make ci-types || rc=1
 # Bandit as the full gate's security job runs it: its scope, its pyproject.toml
 # config (which excludes tests/). A finding first seen there is seen after review.
 .venv/bin/bandit -r apps/ config/ scripts/ -c pyproject.toml || rc=1
+make ci-semgrep || rc=1
 changed=$(git diff --name-only --diff-filter=d origin/staging...HEAD)
 tests=$(printf '%s\n' $changed | grep -E '(^|/)test_[^/]*\.py$' || true)
 if [ -n "$tests" ]; then
-    # .env supplies SECRET_KEY and the rest of the settings; bench.py brings the
-    # bench up and points DATABASE_URL and the research database at the pair
-    # this worktree owns. Either half alone fails: without bench.py the tests
-    # reach no database, without .env settings fail to import.
-    scripts/dev/with_test_env.py --env-file /home/natha/aigranthelper/.env \
-        .venv/bin/python scripts/dev/bench.py run -- .venv/bin/python -m pytest $tests || rc=1
+    # bench.py brings the bench up and points the settings at the database pair
+    # this worktree owns; the stub is the one other setting with no default.
+    # Either half alone fails, at the first connection or at settings import.
+    SECRET_KEY=bench-stub .venv/bin/python scripts/dev/bench.py run -- .venv/bin/python -m pytest $tests || rc=1
 else
     echo "LITE GATE: the diff touches no test file, so pytest ran nothing"
 fi
@@ -432,7 +443,8 @@ and the failure on the issue, label it `needs-input` — and run the round only 
 Nathan's word, recorded with `--override-cap '<reason>'`.
 
 ```bash
-scripts/dev/with_test_env.py --env-file /home/natha/aigranthelper/.env make verify
+# It supplies its own stub settings and this worktree's bench databases.
+make verify
 ```
 
 **Opening a PR with no verdict block is a procedural failure, not a shortcut.**

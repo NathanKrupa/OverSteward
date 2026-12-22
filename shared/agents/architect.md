@@ -41,8 +41,8 @@ sanctioned shapes:
 
 ```bash
 git -C <repo> log | show | diff | grep | ls-tree | rev-parse
-gh issue view <n> --repo <owner>/<name> --comments
-gh pr view <n> --repo <owner>/<name>
+gh issue view <n> --repo <owner>/<name> --json title,body,labels,state,comments
+gh pr view <n> --repo <owner>/<name> --json title,body,state,comments,reviews
 gh pr diff <n> --repo <owner>/<name>
 cat | head | sed -n | ls | rg | grep | wc -l
 ```
@@ -127,7 +127,8 @@ is the *rebuilt* one, never the first draft.
    write; read the drift report before assuming a session sees it. Read the slice
    of every repo the plan touches, because it is all the executor will see; what
    the plan needs from outside it goes in the brief.
-2. The issue, body **and** comments (`gh issue view … --comments`). A comment
+2. The issue, body **and** comments (the `--json` form above; without `--json`
+   the installed `gh` exits 1 and shows neither, OS#942). A comment
    routinely overrides the body; an owner comment is the scope.
 3. The code paths the task names, and the tests that already cover them. Read
    the test file before proposing a new assertion — the estate's guards are

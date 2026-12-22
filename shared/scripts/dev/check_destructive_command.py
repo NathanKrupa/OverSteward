@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# ABOUTME: PreToolUse(Bash) guard — hard-deny hook evasion; ask before destructive commands.
+# ABOUTME: PreToolUse(Bash) guard — hard-deny hook evasion and gate kills by name; ask before destruction.
 # ABOUTME: Canonical in OverSteward shared/scripts/dev/; deployed to <repo>/.claude/hooks/.
-"""Two-tier PreToolUse(Bash) guard for destructive and hook-evasion commands.
+"""PreToolUse(Bash) guard for destructive, hook-evasion and kill-by-name commands.
 
-Two decision classes, checked in this priority order:
+Three decision classes, checked in the order 1, 3, 2:
 
 1. **Hook-evasion / secret-staging (``deny`` — hard block).** Estate invariant
    I-3: an agent NEVER bypasses git hooks and NEVER blind-stages the tree.
@@ -29,6 +29,12 @@ Two decision classes, checked in this priority order:
    ``kubectl delete``), and package-management footguns (``pip install``
    outside a venv, ``npm install -g``).
 
+3. **Stopping a gate by name (``deny``, OS#580).** ``pkill`` or ``killall`` of a
+   gate or a test runner matches every worktree's on the machine, another
+   agent's included, so it is denied and the message names the safe form:
+   ``kill <pid>``, after the process's working directory is seen to be this
+   worktree.
+
 On a class-2 match the hook does NOT hard-deny — ``careful.md`` is a confirm
 gate, not a wall. It emits an ``ask`` permission decision on stdout with a
 structured risk explanation. Claude Code surfaces that as a confirmation prompt:
@@ -39,7 +45,7 @@ context an unanswered ``ask`` blocks the command. Both match the intent.
 the session's own scratchpad, ``git stash``, ``git branch -d``, ``docker system
 prune`` without ``-a``) pass through cleanly — exit 0, no prompt.
 
-**Both tiers decide from lexed argv, not from the raw command string** (OS#402).
+**Every class decides from lexed argv, not from the raw command string** (OS#402).
 A command counts only where the shell would run it, and a flag counts only where
 the shell would pass it. That fixes two opposite defects of the pattern scan it
 replaces:
@@ -1609,6 +1615,47 @@ def _match_hook_evasion(command: str, search_path: str = "") -> tuple[str, str] 
     return _first_rule(command, _EVASION_RULES, withheld)
 
 
+# ---------------------------------------------------------------------------
+# Stopping a gate by name (OS#580).
+# ---------------------------------------------------------------------------
+
+_KILL_BY_NAME = frozenset({"pkill", "killall"})
+# What every worktree's gate is called. Square brackets are dropped before the
+# search, because ``[p]ytest`` is how a pattern is written to miss its own shell.
+_GATE_NAME = re.compile(r"\b(?:verify|pytest|make)\b|scripts/ci")
+_BRACKETS = str.maketrans("", "", "[]")
+
+
+def _kills_a_gate_by_name(argv: list[str]) -> bool:
+    """``pkill`` / ``killall`` with a gate or a test runner among its arguments."""
+    if _command_name(argv) not in _KILL_BY_NAME:
+        return False
+    return any(_GATE_NAME.search(token.translate(_BRACKETS)) for token in argv[1:])
+
+
+_GATE_KILL_RULES: tuple[tuple[str, object, str], ...] = (
+    ("pkill/killall of a gate", _any_argv(_kills_a_gate_by_name),
+     "matches every worktree's gate on this machine, another agent's included"),
+)
+
+
+def _match_gate_kill(command: str) -> tuple[str, str] | None:
+    """(category, reason) when ``command`` stops a gate or a test runner by its name."""
+    return _first_rule(command, _GATE_KILL_RULES)
+
+
+def _gate_kill_message(category: str, reason: str, command: str) -> str:
+    """The refusal, with the form that stops only the caller's own process."""
+    return (
+        "STOPPING A GATE BY NAME — blocked (OS#580)\n\n"
+        f"Command: {command.strip()}\n"
+        f"Pattern: {category}\n"
+        f"Reason: This {reason}.\n\n"
+        "Stop your own process by PID: `readlink /proc/<pid>/cwd` must print your "
+        "own worktree, then `kill <pid>`."
+    )
+
+
 def _deny_message(category: str, reason: str, command: str) -> str:
     """Human-readable hard-block explanation surfaced with the deny decision."""
     return (
@@ -1680,6 +1727,12 @@ def main() -> int:
     if evasion is not None:
         category, reason = evasion
         _emit_deny(_deny_message(category, reason, command))
+        return 0  # _emit_deny exits; unreachable, kept for type clarity
+
+    # Before the ``ask`` tier, so a destructive match cannot soften this deny.
+    gate_kill = _match_gate_kill(command)
+    if gate_kill is not None:
+        _emit_deny(_gate_kill_message(*gate_kill, command))
         return 0  # _emit_deny exits; unreachable, kept for type clarity
 
     hit = _match(command, _scratch_scope(event, os.environ), os.environ.get("PATH", ""))

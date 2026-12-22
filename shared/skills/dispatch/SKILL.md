@@ -265,7 +265,7 @@ branch checked out; by default the command finds it by that branch.
 
 It runs, in this order, and prints one line per step and a verdict:
 
-1. `gh pr view` must say `MERGED` — the PR state is the merged-check. A PR from
+1. `gh pr view <n> --json state` must say `MERGED` — the PR state is the merged-check. A PR from
    a fork, or one whose head is a trunk (the base, the default branch, or the
    branch the checkout sits on — a promote or a back-merge), is refused; tear
    down any worktree such a PR used with `worktree_doctor.py teardown <path>`.

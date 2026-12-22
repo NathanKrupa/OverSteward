@@ -639,6 +639,8 @@ PRE_ROUND_SEQUENCE_CARDS = {
             # ratchet (OS#591): AG#2904 first met it in `make verify`.
             ("lite-gate untyped-function ratchet", "make ci-types"),
             AG_BANDIT,
+            # The full gate's semgrep job (OS#857).
+            ("lite-gate semgrep", "make ci-semgrep"),
             # The touched tests run on this worktree's bench databases, which
             # only bench.py names; without it they reach no database (OS#678).
             (
@@ -1019,11 +1021,12 @@ def test_every_bandit_command_reads_the_repo_config(card: Path) -> None:
     assert not bare, f"{_card_id(card)} runs bandit without its pyproject.toml config: {bare}"
 
 
-#: Both halves an AG pytest line needs in a worktree (OS#678): `.env` for the
-#: settings (SECRET_KEY), and bench.py for the worktree's own database pair.
-#: Either half alone fails, at settings import or at the first connection.
+#: Both halves an AG pytest line needs in a worktree (OS#678, OS#945): a stub for
+#: SECRET_KEY, the one setting with no default that bench.py does not supply, and
+#: bench.py for the worktree's own database pair. Either half alone fails, at
+#: settings import or at the first connection.
 AG_PYTEST_HALVES = (
-    "scripts/dev/with_test_env.py --env-file /home/natha/aigranthelper/.env",
+    "SECRET_KEY=bench-stub ",
     "scripts/dev/bench.py run -- .venv/bin/python -m pytest",
 )
 AG_CARDS = [directory / "aigranthelper-dev.md" for directory in (CANONICAL_DIR, DEPLOYED_DIR)]
