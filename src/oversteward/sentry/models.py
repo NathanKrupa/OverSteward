@@ -37,6 +37,20 @@ class SentryIssue:
     last_seen: str = ""
 
 
+#: What Sentry calls a cron monitor that exists and takes no check-ins.
+MONITOR_DISABLED = "disabled"
+
+
+@dataclass(frozen=True)
+class SentryMonitor:
+    """One cron monitor. ``project_id`` is the numeric handle the stats API filters on."""
+
+    slug: str
+    project: str
+    project_id: str
+    status: str
+
+
 #: The event categories whose intake the sweep checks, in Sentry's own names.
 CATEGORY_ERROR = "error"
 CATEGORY_MONITOR = "monitor"

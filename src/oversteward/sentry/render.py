@@ -15,17 +15,41 @@ EMPTY_BUT_BLIND = "No stored issue awaits a verdict, but this is not a clean swe
 
 def render_sweep(result: SweepResult) -> str:
     """The sweep report: what Sentry took in, then the clean line or the queue with its context."""
-    return _render_intake(result) + _render_queue(result)
+    head = [*_unread_lines(result), *_intake_lines(result), *_unwatched_lines(result)]
+    return "".join(f"{line}\n" for line in head) + "\n" + _render_queue(result)
 
 
-def _render_intake(result: SweepResult) -> str:
+def _unread_lines(result: SweepResult) -> list[str]:
+    lines = []
     if result.intake_error:
-        return (
-            f"COULD NOT LOOK at what Sentry refused — {result.intake_error}\n"
-            "An error it refused is not in this queue.\n\n"
-        )
+        lines += [
+            f"COULD NOT LOOK at what Sentry refused — {result.intake_error}",
+            "An error it refused is not in this queue.",
+        ]
+    if result.monitors_error:
+        lines.append(f"COULD NOT LOOK at which cron monitors are disabled — {result.monitors_error}")
+    return lines
+
+
+def _unwatched_lines(result: SweepResult) -> list[str]:
+    if not result.unwatched:
+        return []
+    names = ", ".join(f"{monitor.project}/{monitor.slug}" for monitor in result.unwatched)
+    return [
+        f"UNWATCHED: {len(result.unwatched)} cron monitor(s) are disabled in Sentry, "
+        f"so it will not say when these jobs stop: {names}."
+    ]
+
+
+def _intake_lines(result: SweepResult) -> list[str]:
     worst_first = sorted(result.intake, key=lambda i: (not i.is_blind, not i.last_refused))
-    return "".join(f"{_intake_line(intake)}\n" for intake in worst_first) + "\n"
+    return [_intake_line(intake) + _explained(intake) for intake in worst_first]
+
+
+def _explained(intake: Intake) -> str:
+    if not intake.explained:
+        return ""
+    return f" Not counted: {intake.explained:,} refused in a project with a disabled monitor."
 
 
 def _intake_line(intake: Intake) -> str:

@@ -156,6 +156,17 @@ def test_outcomes_are_asked_for_by_outcome_reason_and_category() -> None:
     assert query["statsPeriod"] == ["30d"]
 
 
+def test_one_projects_outcomes_are_asked_for_by_its_id() -> None:
+    wire = SentryWire(stats=stats_body())
+
+    wire.client().read_outcomes("101")
+    wire.client().read_outcomes()
+
+    asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(r.full_url).query) for r in wire.requests]
+    assert asked[0]["project"] == ["101"]
+    assert "project" not in asked[1]
+
+
 # --- writes -----------------------------------------------------------------
 
 
