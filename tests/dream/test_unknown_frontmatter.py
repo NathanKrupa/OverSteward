@@ -66,6 +66,9 @@ def test_a_second_write_changes_nothing_more(tmp_path: Path) -> None:
     [
         "tags:\n  - one\n  - two\n",
         "summary: >-\n  folded\n  text\n",
+        "summary: |\n  two\n  lines\n",
+        "summary: >\n  folded\n  text\n",
+        "type: feedback  # keep me\nsummary: |\n  two\n  lines\n",
         "'quoted key': 1\n",
         "originSessionId: null\n",
         "when: 2026-01-02\n",
@@ -73,21 +76,36 @@ def test_a_second_write_changes_nothing_more(tmp_path: Path) -> None:
 )
 def test_each_shape_of_value_survives_as_written(extra: str) -> None:
     text = f"---\nname: n\n{extra}description: d\nmetadata: {{}}\n---\n\nBody.\n"
-    assert extra in _front(MemoryFile.parse(text, "n.md").render())
+    once = MemoryFile.parse(text, "n.md").render()
+    assert extra in _front(once)
+    assert yaml.safe_load(_front(once)) == yaml.safe_load(_front(text))
+    assert MemoryFile.parse(once, "n.md").render() == once
 
 
 @pytest.mark.parametrize(
     "front",
     [
         "{name: n, description: d, type: feedback, seen: [1, 2]}",
-        "name: n\nmetadata: &m\n  a: 1\ntype: feedback\nseen: *m",
+        "{type: feedback}",
+        "name: n\ndescription: d\nmetadata: &m\n  a: 1\ntype: feedback\nseen: *m",
+        "  name: n\n  description: d\n  type: feedback\n  metadata:\n    type: reference",
+        "  name: n\n  description: d\n  type: feedback",
     ],
-    ids=["one line", "alias"],
+    ids=["one line", "one line, unknown only", "alias", "indented", "indented, no metadata"],
 )
-def test_values_survive_where_their_lines_cannot_stand_alone(front: str) -> None:
-    before = yaml.safe_load(front)
-    after = yaml.safe_load(_front(MemoryFile.parse(f"---\n{front}\n---\n\nBody.\n", "n.md").render()))
-    assert (after["type"], after["seen"]) == (before["type"], before["seen"])
+def test_values_survive_where_their_lines_cannot_be_moved(front: str) -> None:
+    """The whole block must read back as it was: a line that parses alone can still land inside ``metadata``."""
+    known = {"name": "n", "description": "", "metadata": {}}
+    once = MemoryFile.parse(f"---\n{front}\n---\n\nBody.\n", "n.md").render()
+    assert yaml.safe_load(_front(once)) == {**known, **yaml.safe_load(front)}
+    assert MemoryFile.parse(once, "n.md").render() == once
+
+
+def test_a_write_to_metadata_leaves_a_key_that_shared_its_value_alone(tmp_path: Path) -> None:
+    text = "---\nname: a-note\nmetadata: &m\n  a: 1\nseen: *m\n---\n\nBody.\n"
+    after = yaml.safe_load(_front(_supersede(_store(tmp_path, text))))
+    assert after["metadata"] == {"a": 1, "superseded_by": "another note"}
+    assert after["seen"] == {"a": 1}
 
 
 def test_known_keys_are_written_once() -> None:

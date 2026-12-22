@@ -114,6 +114,37 @@ def test_a_linked_worktree_writes_nothing_while_a_state_path_is_unnamed(
     assert not (tree.root / "data").exists()
 
 
+HOLD = {
+    "candidate": {"type": "feedback", "description": "a live hold", "body": "b", "provenance": "claude-inferred",
+                  "confidence": "high", "is_procedural": True},
+    "reason": "test", "similarity": 0.9, "nearest_filename": "",
+}
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "primary"])
+@pytest.mark.parametrize("blank", ["", " "], ids=["empty", "space"])
+@pytest.mark.parametrize(("command", "option"), [*UNNAMED, ("finalize", "--flagged")])
+def test_an_empty_state_path_is_refused_and_never_means_the_default(
+    code: Path, tmp_path: Path, command: str, option: str, blank: str, linked: bool
+) -> None:
+    """An unset shell variable is not a path: the default it would fall back to is the live open set."""
+    tree = Tree(code, tmp_path, linked=linked)
+    live = tree.root / "data" / "dream" / "flagged.jsonl"
+    live.parent.mkdir(parents=True)
+    live.write_text(json.dumps(HOLD) + "\n", encoding="utf-8")
+    before = live.read_bytes()
+    others = [part for o, name in NEEDS[command].items() if o != option for part in (o, tree.state(name))]
+    done = tree.run(command, *others, option, blank)
+
+    assert live.read_bytes() == before, "the open set was drained"
+    assert tree.review.read_text(encoding="utf-8") == HOLDS
+    assert done.returncode == 2, done.stderr
+    assert f"argument {option}: " in done.stderr and "empty" in done.stderr
+    assert "Traceback" not in done.stderr
+    assert not tree.runs.exists()
+    assert [path.name for path in live.parent.iterdir()] == ["flagged.jsonl"]
+
+
 @pytest.mark.parametrize("command", NEEDS)
 def test_a_linked_worktree_runs_once_its_state_paths_are_named(
     code: Path, tmp_path: Path, command: str

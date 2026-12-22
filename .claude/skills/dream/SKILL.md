@@ -23,7 +23,7 @@ PROMOTION="python scripts/dream.py promotion"  # step 6 — likewise top-level
 CORRECTION="python scripts/dream.py correction"  # step 7 — likewise top-level
 ```
 
-The store is the private `steward-memory` repo; the ledger is OverSteward's `data/dream/`. The `cycle` subcommands default to the live paths — pass `--store` / `--ledger` / `--store-repo` only when testing.
+The store is the private `steward-memory` repo; the ledger is OverSteward's `data/dream/`. From the primary checkout the subcommands default to the live paths — pass `--store` / `--ledger` / `--store-repo` only when testing. `data/dream/` is the one beside the code that runs, so in a linked worktree it is not the live one (Step 0).
 
 ## Step 0 — take the run lock
 

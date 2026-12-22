@@ -35,18 +35,22 @@ format another reader expects.
 followed. The row was right to be red, so the row stays strict and the test's clock
 moved. A new test pins the strictness against a real snapshot.
 
+**Round 1 blocked, rightly.** The guard asked whether a path was given, and the fallback asked whether it was empty. An empty value was both, so `drain --flagged ""` emptied the live open set, where the old code had crashed first. An empty path is now refused while the arguments are read, and both questions are `is None`. The same round found that kept text was checked alone and not in the note it goes into; the whole block is now read back before it is used.
+
 ## What worked
 
 - [functional] Running the real CLI from a copied tree whose `.git` is a file or a directory — the default paths come from the module's own location, so nothing had to be patched
 - [functional] Counting over the real store before and after, read-only — the number of re-rendered notes did not move at all, and the keys lost went to none, which is the measure that mattered
 
-## What didn't  (cost: trivial)
+## What didn't  (cost: minutes)
 
+- [functional][minutes] Changing an option's default from a path to None let an empty value reach a fallback it never could before → remedy: when a default becomes None, test the empty string at every reader of that option
 - [process][trivial] The first red run stopped at the exit code and never showed the harm → remedy: assert the thing that was damaged first, then the exit code
 
 ## What was learned
 
 - [functional] A default path taken from the code's own location means "this checkout", and in a worktree that is a different, empty place; a command that writes shared state must say which it wants → promote: none
+- [functional] Text cut from one YAML document is valid in another only where it lands, so check the document, not the piece → promote: none
 
 ## Tools
 
