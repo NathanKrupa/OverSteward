@@ -17,8 +17,13 @@ a safe no-op rather than a nightly re-notification.
 **Why ``filed`` lapses.** The repo issue is what will get the bug fixed, so the
 verdict holds only while that issue is open (OS#856), as in the stage-health and
 ci-red sweeps. Once it closes, or if it never existed, a Sentry issue that is
-still unresolved comes back for a ``fixed`` or a fresh ruling. ``fixed`` and
-``noise-resolved`` do not lapse.
+still unresolved comes back for a ``fixed`` or a fresh ruling.
+
+**Why ``fixed`` and ``noise-resolved`` lapse.** Each rules on what had happened
+when it was recorded. An issue still unresolved whose last event came after that
+is the error happening again, so it comes back (OS#933). An event at the very
+moment of the verdict counts as after it, and so does a time that cannot be read:
+nothing shows that the verdict covered it.
 
 **Why "nothing new" and "could not look" must differ.** A sweep that could not
 reach Sentry has found nothing *and knows nothing*. Rendering it like a clean
@@ -68,6 +73,7 @@ KEY_ID = "id"
 KEY_PROJECT = "project"
 KEY_TITLE = "title"
 KEY_FIRST_SEEN = "firstSeen"
+KEY_LAST_SEEN = "lastSeen"
 
 
 #: ``(repo, number) -> "open" | "closed" | "missing"``.
@@ -187,6 +193,7 @@ def _row_for_issue(issue: SentryIssue) -> dict:
         KEY_FIRST_SEEN: issue.first_seen,
         "permalink": issue.permalink,
         "count": issue.count,
+        KEY_LAST_SEEN: issue.last_seen,
     }
 
 
@@ -199,6 +206,7 @@ def _issue_from_row(row: dict) -> SentryIssue:
         first_seen=str(row.get(KEY_FIRST_SEEN, "")),
         permalink=str(row.get("permalink", "")),
         count=int(row.get("count") or 0),
+        last_seen=str(row.get(KEY_LAST_SEEN) or ""),
     )
 
 
@@ -228,7 +236,8 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
     """Unresolved issues across every project, minus the ones already ruled on.
 
     A ``filed`` verdict counts only while the issue it names is open, and only the
-    refs of issues still unresolved in Sentry are read, each once.
+    refs of issues still unresolved in Sentry are read, each once. Any other verdict
+    counts only while the error has not been seen since it was recorded.
 
     Raises rather than returning an empty result when Sentry, or the state of an
     issue a verdict names, cannot be read — see the module docstring on why the
@@ -243,7 +252,8 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
     lapsed = {
         issue.short_id: reason
         for issue in issues
-        if issue.short_id in ruled and (reason := _lapse_reason(ruled[issue.short_id], read_once))
+        if issue.short_id in ruled
+        and (reason := _lapse_reason(ruled[issue.short_id], issue.last_seen, read_once))
     }
     new = tuple(i for i in issues if i.short_id not in ruled or i.short_id in lapsed)
     return SweepResult(
@@ -264,10 +274,37 @@ def filed_issue(ref: str) -> tuple[str, int, str] | None:
     return (repo, int(match["number"]), match["written"]) if repo else None
 
 
-def _lapse_reason(entry: LedgerEntry, issue_states: IssueStates) -> str:
+def _lapse_reason(entry: LedgerEntry, last_seen: str, issue_states: IssueStates) -> str:
     """Why ``entry`` no longer keeps its issue out of the queue, or ``""`` while it does."""
-    if entry.verdict != VERDICT_FILED:
+    if entry.verdict == VERDICT_FILED:
+        return _filed_lapse(entry, issue_states)
+    return _seen_since(entry, last_seen)
+
+
+def _seen_since(entry: LedgerEntry, last_seen: str) -> str:
+    """Why an error ruled ``fixed`` or ``noise-resolved`` counts as seen since, or ``""``."""
+    ruled = f"ruled {entry.verdict} → {entry.ref}" if entry.ref else f"ruled {entry.verdict} with no ref"
+    seen, recorded = _instant(last_seen), _instant(entry.recorded_at)
+    if seen is None:
+        return f"{ruled}, and its last-seen time cannot be read: {last_seen!r}"
+    if recorded is None:
+        return f"{ruled}, and the verdict's own time cannot be read: {entry.recorded_at!r}"
+    if seen < recorded:
         return ""
+    return f"{ruled} at {entry.recorded_at}, and last seen {last_seen}"
+
+
+def _instant(text: str) -> datetime | None:
+    """The instant an ISO 8601 time names; None when unreadable or without a zone."""
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _filed_lapse(entry: LedgerEntry, issue_states: IssueStates) -> str:
+    """Why the issue a ``filed`` verdict names no longer holds it, or ``""`` while it does."""
     issue = filed_issue(entry.ref)
     if issue is None:
         return f"ruled filed with a ref that names no issue: {entry.ref!r}"
@@ -289,7 +326,7 @@ def record(
     ref: str,
     when: datetime,
 ) -> LedgerEntry:
-    """Rule on one issue. The next sweep leaves it out, unless a ``filed`` ref names no open issue.
+    """Rule on one issue. The next sweep leaves it out until the verdict lapses.
 
     The issue's metadata comes from the pending snapshot rather than a fresh
     fetch, so a verdict can still be recorded after the issue was resolved in

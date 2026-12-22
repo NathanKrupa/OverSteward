@@ -87,13 +87,15 @@ def test_list_unresolved_issues_asks_only_for_unresolved() -> None:
 
 
 def test_an_issue_carries_the_project_it_was_fetched_from() -> None:
-    row = {"id": ISSUE_ID, "shortId": "PYTHON-9", "title": "boom", "firstSeen": "2026-08-01T00:00:00Z"}
+    row = {"id": ISSUE_ID, "shortId": "PYTHON-9", "title": "boom",
+           "firstSeen": "2026-08-01T00:00:00Z", "lastSeen": "2026-08-02T00:00:00Z"}
 
     issues = _client(_Opener([row])).list_unresolved_issues(GS)
 
     assert issues[0].project == GS
     assert issues[0].short_id == "PYTHON-9"
     assert issues[0].id == ISSUE_ID
+    assert issues[0].last_seen == "2026-08-02T00:00:00Z"
 
 
 def test_every_request_carries_bearer_auth_and_a_timeout() -> None:

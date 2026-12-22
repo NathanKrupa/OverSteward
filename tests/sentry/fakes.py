@@ -21,6 +21,8 @@ AG_2 = "AIGRANTHELPER-2"
 GS_9 = "PYTHON-9"
 
 FIRST_SEEN = "2026-08-01T00:00:00Z"
+#: Before every verdict the suites record, so a ruled issue has not been seen since.
+LAST_SEEN = "2026-08-02T00:00:00Z"
 AUTH_FAILURE = "Sentry returned HTTP 401"
 
 
@@ -34,6 +36,7 @@ def issue(short_id: str, project: str = AG, **overrides) -> SentryIssue:
         "first_seen": FIRST_SEEN,
         "permalink": f"https://sentry.io/x/{short_id}/",
         "count": 3,
+        "last_seen": LAST_SEEN,
     }
     fields.update(overrides)
     return SentryIssue(**fields)

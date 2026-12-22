@@ -25,7 +25,8 @@ tool itself makes zero LLM calls.
 
 `sweep` lists every unresolved Sentry issue and subtracts everything already
 ruled on in `data/sentry/ledger.jsonl`. A `filed` ruling counts only while the repo
-issue it names is open, which the sweep reads through `gh`. When the session-start pass already
+issue it names is open, which the sweep reads through `gh`, and any other ruling
+only until the error is seen again. When the session-start pass already
 drained the queue, the backstop finds nothing, prints `Sentry ledger current —
 nothing to triage.`, and exits **0** — so a weekly tick on top of an already-clean
 queue costs one short headless session and writes nothing.

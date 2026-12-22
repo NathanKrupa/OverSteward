@@ -153,6 +153,7 @@ def _issue_from_api(payload: dict, project_slug: str) -> SentryIssue:
         first_seen=str(payload.get("firstSeen") or ""),
         permalink=str(payload.get("permalink") or ""),
         count=int(payload.get("count") or 0),
+        last_seen=str(payload.get("lastSeen") or ""),
     )
 
 

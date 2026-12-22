@@ -34,3 +34,4 @@ class SentryIssue:
     first_seen: str
     permalink: str = ""
     count: int = 0
+    last_seen: str = ""

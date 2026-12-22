@@ -128,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser(
-        "sweep", help="Unresolved Sentry issues with no verdict, or whose filed issue closed."
+        "sweep", help="Unresolved Sentry issues with no verdict, or whose verdict has lapsed."
     ).set_defaults(func=_cmd_sweep)
     _add_record_command(sub)
     return parser
