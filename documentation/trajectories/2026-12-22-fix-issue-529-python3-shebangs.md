@@ -6,6 +6,7 @@ issues:
   - oversteward#529
 session_kind: in-session-pickup
 duration: "30min"
+reviewer: PASS findings=0 tokens=unknown
 ---
 
 # Trajectory: 28 scripts ask for python3, and a test holds the rest to it
