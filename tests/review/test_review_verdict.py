@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from oversteward.review_verdict import (
+    BRIEF,
     EXIT_COULD_NOT_LOOK,
     EXIT_OK,
     EXIT_VIOLATIONS,
@@ -16,9 +19,13 @@ from oversteward.review_verdict import (
     MissingVerdictError,
     Verdict,
     judge,
+    numbered_findings,
     parse_verdict,
     render_template,
 )
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _body(verdict: str = PASS, findings: int = 0, tokens: str = "41200", extra: str = "") -> str:
@@ -71,6 +78,35 @@ class TestParsing:
 
     def test_unknown_token_cost_is_allowed_because_it_is_not_always_reported(self):
         assert parse_verdict(_body(PASS, 0, "unknown")).tokens is None
+
+    @pytest.mark.parametrize(
+        "tokens", ["unknown (self-estimate ~75000)", "unknown (harness count (not shown to me))"]
+    )
+    def test_an_annotated_unknown_token_cost_reads_as_unknown(self, tokens):
+        assert parse_verdict(_body(PASS, 0, tokens)).tokens is None
+
+    @pytest.mark.parametrize(
+        "tokens",
+        [
+            "unknown ~75000",
+            "unknown (",
+            "unknown ()",
+            "unknown ( )",
+            "unknown (a) b",
+            "unknown(a)",
+            "unknowns (a)",
+            "75000 (estimate)",
+            "-5",
+            "+7",
+            "44_900",
+            "about 75000",
+            "n/a",
+            "(unknown)",
+        ],
+    )
+    def test_any_other_token_value_is_still_malformed(self, tokens):
+        with pytest.raises(MalformedVerdictError, match="tokens must be"):
+            parse_verdict(_body(PASS, 0, tokens))
 
     def test_a_second_block_is_refused_rather_than_the_first_silently_winning(self):
         doubled = _body(BLOCK, 3) + _body(PASS, 0)
@@ -126,3 +162,87 @@ class TestTemplate:
         # A copy-pasted, unfilled template must not certify anything.
         with pytest.raises((MalformedVerdictError, MissingVerdictError)):
             parse_verdict(render_template(None, findings=None, tokens=None))
+
+
+class TestTheBriefAndTheParserAgree:
+    """OS#468: the reviewer copies the brief's example, so the parser must read it."""
+
+    def _brief(self) -> str:
+        return (REPO_ROOT / BRIEF).read_text(encoding="utf-8")
+
+    def test_the_briefs_own_example_block_parses(self):
+        # parse_verdict refuses no block and two blocks, so this also pins that
+        # the brief shows exactly one.
+        assert parse_verdict(self._brief()) == Verdict(verdict=BLOCK, findings=1, tokens=44900)
+
+    def test_the_briefs_own_finding_entry_is_one_the_parser_counts(self):
+        entries = [line for line in self._brief().splitlines() if line.startswith("N. [")]
+        assert len(entries) == 1
+        assert numbered_findings(entries[0].replace("N.", "1.", 1)) == 1
+
+    def test_the_brief_names_the_annotated_token_form_the_parser_accepts(self):
+        assert "`unknown (<note>)`" in self._brief()
+
+    @pytest.mark.parametrize(
+        ("body", "names"),
+        [
+            ("no block here", "block"),
+            (_body(PASS) + _body(PASS), "2 ```reviewer-verdict blocks"),
+            (_body(PASS).replace("tokens:", "cost:"), "tokens"),
+            (_body("LGTM"), "LGTM"),
+            (_body(PASS, "many"), "findings"),
+            (_body(PASS, -1), "findings"),
+            (_body(PASS, 0, "n/a"), "tokens"),
+            (_body(PASS, 2), "findings"),
+            (_body(PASS_WITH_FINDINGS, 0), "findings"),
+            (_body(BLOCK, 0), "findings"),
+        ],
+    )
+    def test_every_parse_error_names_its_field_and_points_at_the_brief(self, body, names):
+        with pytest.raises((MalformedVerdictError, MissingVerdictError)) as refused:
+            parse_verdict(body)
+        assert names in str(refused.value)
+        assert BRIEF in str(refused.value)
+
+
+class TestNumberedFindings:
+    """OS#531: the list a re-review verifies, counted against the fence's own number."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "1. [hole] `a.py:1` — x",
+            "1) [pin] x",
+            "**1. [defect] `a.py` — x**",
+            "1. **[doc] `a.py` — x**",
+            "1. `[pin]` x",
+            "### 1. [defect] x",
+            "> 1. [pin] quoted from a PR body",
+            "  1. [Hole] indented, capitalised",
+            "- 1. [doc] bulleted",
+            "1. `a.py:1` [hole] the class after the path",
+            "1. [defect — fixed in abc] annotated",
+        ],
+    )
+    def test_the_shapes_a_finding_is_written_in_all_count(self, line):
+        assert numbered_findings(f"prose\n\n{line}\n   proof: ran it\n") == 1
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "1. Ran the suite: 40 passed.",
+            "- [hole] a class with no number",
+            "a [hole] in prose, 1. nothing",
+            "1. [x] a ticked box",
+            "1. [pinned] not a class",
+            "3.12 [pin] a version, not an entry",
+        ],
+    )
+    def test_a_line_that_is_not_a_numbered_classed_finding_does_not_count(self, line):
+        assert numbered_findings(line) == 0
+
+    def test_one_finding_restated_is_still_one(self):
+        assert numbered_findings("1. [hole] x\n1. [hole] x, again\n") == 1
+
+    def test_findings_on_consecutive_lines_and_across_blank_lines_all_count(self):
+        assert numbered_findings("1. [hole] x\n2. [pin] y\n\n3. [doc] z\n") == 3

@@ -59,6 +59,25 @@ _KEY_RE = re.compile(r"^(?P<key>[a-z_]+):\s*(?P<value>.*?)\s*$", re.MULTILINE)
 
 _REQUIRED_KEYS = ("verdict", "findings", "tokens")
 
+#: The document that states the block's schema; every parse error names it.
+BRIEF = "shared/agents/adversarial-reviewer.md"
+
+#: Digits only: ``int()`` alone would also read ``-5``, ``+7`` and ``44_900``.
+_WHOLE_NUMBER_RE = re.compile(r"[0-9]+")
+
+#: ``unknown``, alone or followed by one note in parentheses (OS#655).
+_UNKNOWN_TOKENS_RE = re.compile(rf"{UNKNOWN}(?: \(.*\S.*\))?")
+
+#: One finding as the brief has it written: a number, then its class in brackets
+#: on the same line. The class is required because a reviewer's narrative also
+#: numbers things that are not findings, such as the checks it ran. Bold, a
+#: heading, a bullet, a quote mark or an indent may wrap the number.
+_FINDING_RE = re.compile(
+    r"^[ \t>]*(?:#{1,6}[ \t]+|[-*][ \t]+)?\**(?P<number>\d+)[.)](?=[ \t*])"
+    r"[^\n]*?\[(?:hole|defect|pin|doc)\b[^\]\n]*\]",
+    re.MULTILINE | re.IGNORECASE,
+)
+
 
 class MissingVerdictError(RuntimeError):
     """The PR body carries no reviewer verdict block at all."""
@@ -81,19 +100,44 @@ class Verdict:
         return self.verdict == BLOCK
 
 
+def _malformed(problem: str) -> MalformedVerdictError:
+    """What is wrong with the block, and where its schema is written down (OS#468)."""
+    return MalformedVerdictError(f"{problem} The block's schema: {BRIEF} § Your output.")
+
+
+def _parse_tokens(raw: str) -> int | None:
+    """The token cost, or None for ``unknown`` with or without its parenthesised note."""
+    if _UNKNOWN_TOKENS_RE.fullmatch(raw):
+        return None
+    if _WHOLE_NUMBER_RE.fullmatch(raw):
+        return int(raw)
+    raise _malformed(
+        f"tokens must be a whole number, {UNKNOWN!r} or '{UNKNOWN} (<note>)', got {raw!r}."
+    )
+
+
+def numbered_findings(text: str) -> int:
+    """How many distinct numbered findings ``text`` lists.
+
+    A PR body may withhold findings (playbook step 15a), so the CI gate never
+    asks this; only the assembler does, of the file a re-review verifies against.
+    """
+    return len({int(match.group("number")) for match in _FINDING_RE.finditer(text)})
+
+
 def _check_consistency(verdict: str, findings: int) -> None:
     """Refuse a block whose own two halves disagree — the fabrication signature."""
     if verdict == PASS and findings != 0:
-        raise MalformedVerdictError(
+        raise _malformed(
             f"verdict is {PASS} but findings is {findings}. A PASS reports no findings; "
             f"use {PASS_WITH_FINDINGS}."
         )
     if verdict == PASS_WITH_FINDINGS and findings == 0:
-        raise MalformedVerdictError(
+        raise _malformed(
             f"verdict is {PASS_WITH_FINDINGS} but findings is 0. Use {PASS}."
         )
     if verdict == BLOCK and findings == 0:
-        raise MalformedVerdictError(
+        raise _malformed(
             f"verdict is {BLOCK} but findings is 0. A block must name what blocks it."
         )
 
@@ -104,43 +148,31 @@ def parse_verdict(body: str) -> Verdict:
     if not matches:
         raise MissingVerdictError(
             f"no ```{FENCE} block in the PR body. Run the adversarial reviewer "
-            "(shared/agents/adversarial-reviewer.md) and paste its verdict."
+            f"({BRIEF}) and paste its verdict."
         )
     if len(matches) > 1:
-        raise MalformedVerdictError(
+        raise _malformed(
             f"{len(matches)} ```{FENCE} blocks in the PR body. Exactly one verdict "
             "governs a PR; two mean an earlier verdict was left standing."
         )
     fields = {m.group("key"): m.group("value") for m in _KEY_RE.finditer(matches[0])}
     missing = [key for key in _REQUIRED_KEYS if key not in fields]
     if missing:
-        raise MalformedVerdictError(f"verdict block is missing: {', '.join(missing)}")
+        raise _malformed(f"verdict block is missing: {', '.join(missing)}.")
 
     verdict = fields["verdict"]
     if verdict not in VERDICTS:
-        raise MalformedVerdictError(
-            f"unknown verdict {verdict!r}; expected one of {', '.join(VERDICTS)}"
-        )
+        raise _malformed(f"unknown verdict {verdict!r}; expected one of {', '.join(VERDICTS)}.")
     try:
         findings = int(fields["findings"])
     except ValueError as exc:
-        raise MalformedVerdictError(
-            f"findings must be a whole number, got {fields['findings']!r}"
+        raise _malformed(
+            f"findings must be a whole number, got {fields['findings']!r}."
         ) from exc
     if findings < 0:
-        raise MalformedVerdictError(f"findings cannot be negative, got {findings}")
+        raise _malformed(f"findings cannot be negative, got {findings}.")
 
-    raw_tokens = fields["tokens"]
-    if raw_tokens == UNKNOWN:
-        tokens = None
-    else:
-        try:
-            tokens = int(raw_tokens)
-        except ValueError as exc:
-            raise MalformedVerdictError(
-                f"tokens must be a whole number or {UNKNOWN!r}, got {raw_tokens!r}"
-            ) from exc
-
+    tokens = _parse_tokens(fields["tokens"])
     _check_consistency(verdict, findings)
     return Verdict(verdict=verdict, findings=findings, tokens=tokens)
 

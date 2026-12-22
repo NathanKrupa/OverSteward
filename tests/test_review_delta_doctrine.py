@@ -37,7 +37,12 @@ STALE_FORMS = (
     re.compile(r"well-formed `BLOCK` verdict"),
     re.compile(r"must parse as a `BLOCK` verdict"),
     re.compile(r"OS#564 decides"),
+    # A file holding the fence alone gives the re-review nothing to verify (OS#531).
+    re.compile(r"verdict block, verbatim"),
 )
+
+#: What the workflow says the previous-verdict file holds.
+WORKFLOW_VERDICT_FILE = "<file with the verdict block and its numbered findings, both verbatim>"
 
 #: What the reviewer brief and the workflow must say in its place.
 DELTA_AFTER_A_PASS = "A commit your passing verdict did not ask for gets a delta round."
@@ -63,7 +68,8 @@ def _prose(path: Path) -> str:
 def _loop_documents() -> list[Path]:
     cards = sorted((REPO_ROOT / "shared" / "agents").glob("*.md"))
     cards += sorted((REPO_ROOT / ".claude" / "agents").glob("*.md"))
-    return [PR_WORKFLOW, *cards]
+    dispatch = sorted((REPO_ROOT / "shared" / "skills" / "dispatch").glob("*.md"))
+    return [PR_WORKFLOW, *cards, *dispatch]
 
 
 def test_there_are_loop_documents_to_check() -> None:
@@ -84,6 +90,10 @@ def test_no_document_still_says_a_passing_verdict_earns_no_delta_round(document:
         f"{document.relative_to(REPO_ROOT)} still states a rule the assembler no "
         f"longer keeps (OS#564): {stale}"
     )
+
+
+def test_the_workflow_says_the_verdict_file_carries_its_findings() -> None:
+    assert WORKFLOW_VERDICT_FILE in _prose(PR_WORKFLOW)
 
 
 def test_the_workflow_states_the_delta_round_after_a_pass() -> None:
