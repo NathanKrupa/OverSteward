@@ -90,6 +90,7 @@ Run these checks. Any failure → refuse to dispatch, report the reason to the u
 - `git -C <primary-checkout> status --porcelain`
 - A stray **untracked** file left in the primary checkout (e.g. a `db_scratch.py`, a debug script, a scratch `.txt`) rides along into the agent's baseline-comparison worktree and trips the agent's first gate — SMELL-003 / ruff-format / gaudi fire on a file the PR never touched. Surface any untracked entry (`??`) to the operator before firing the agent: **warn and park it** (move it out of the tree or add it to `.gitignore`) so the agent starts from a clean baseline. Uncommitted *tracked* edits are Nathan's live work — leave them (the agent's worktree is isolated), just note them.
 - Do NOT auto-delete or `git clean` anything — warn only; the operator decides.
+- Record what you saw, once anything stray is parked, for the check in step 4: `{ git -C <primary-checkout> branch --show-current; git -C <primary-checkout> status --porcelain; } > <scratchpad>/<repo>-<issue>/primary-before.txt`
 
 **Environment — docker (DB-touching issues):**
 - The agent's local `make verify` / full test suite needs the repo's `compose.test.yml` Postgres(+pgvector) container, which needs a docker runtime. Without it the verify marker can never be generated and a misbehaving agent may **loop** on the failing step (postmortem: AG#947, 2026-06-21). See `reference_gs_dispatch_needs_docker_verify` memory.
@@ -230,7 +231,14 @@ When the agent returns, read its YAML report and relay the terminal state direct
 - `final_state: STOPPED_FOR_INPUT` → "❓ Agent stopped with a question on issue #<n>. See comments. Answer with `/answer <repo> <n>`."
 - `final_state: REFUSED_PREFLIGHT` → "🚫 Agent refused: <reason>"
 
-Before relaying the report, check its duration. Save the YAML block to `<scratchpad>/<repo>-<issue>/report.yaml` and run `uv run python scripts/dispatch/dispatch_run.py report <file> --transcript ~/.claude/projects/<project>/<session>/subagents/agent-<agentId>.jsonl`. The span runs from the agent's first turn to the hand-back carrying its report, so messages queued before it launched or written after it returned do not count (OS#885); a report covering several PRs has one duration per PR, and none of them is that span. Exit `1` means `duration_seconds` was not measured. Relay the transcript's span instead, and say that the agent's figure failed the check.
+Before relaying the report, prove the run left the primary checkout alone, whatever the `final_state`; the agent's own word is not the check (OS#77, OS#144). The shared venv's editable `.pth` names the primary, so a tool can write files there with no git command for the agent to notice:
+
+- `{ git -C <primary-checkout> branch --show-current; git -C <primary-checkout> status --porcelain; } | diff <scratchpad>/<repo>-<issue>/primary-before.txt -` — no output means the same branch and the same entries as at preflight.
+- `git -C <primary-checkout> rev-list --count @{u}..HEAD` — `0` means it holds no commit its upstream lacks. Being behind is not a finding.
+
+Any other answer, a command that fails included, is reported to Nathan with its output, beside the agent's result. Do not restore, reset or delete what it shows: another session may have made the change, and an edit made by the agent may be the only copy of its work.
+
+Then check the report's duration. Save the YAML block to `<scratchpad>/<repo>-<issue>/report.yaml` and run `uv run python scripts/dispatch/dispatch_run.py report <file> --transcript ~/.claude/projects/<project>/<session>/subagents/agent-<agentId>.jsonl`. The span runs from the agent's first turn to the hand-back carrying its report, so messages queued before it launched or written after it returned do not count (OS#885); a report covering several PRs has one duration per PR, and none of them is that span. Exit `1` means `duration_seconds` was not measured. Relay the transcript's span instead, and say that the agent's figure failed the check.
 
 If the agent returns prose with no YAML block (rare in foreground), treat it as incomplete: check branch/PR/label state directly with `gh` and report what you find, rather than trusting a bare "done."
 
