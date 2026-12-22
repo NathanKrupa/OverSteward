@@ -318,6 +318,11 @@ def require_worktree_db():
             "worktree that owns databases and one that owns none look alike. "
             "Extract it beside this copy, or deploy the shared/scripts/dev/ family."
         )
+    if not hasattr(module, "owned_suffixes"):
+        raise CouldNotLook(
+            "the worktree_db.py beside this script is older than it, and does not say which "
+            "names a worktree owns — take both files from the same commit"
+        )
     return module
 
 
@@ -532,9 +537,11 @@ class Ownership:
 
     * a short name gets ``_<slug>`` appended verbatim;
     * a name that overflowed the 63-byte identifier limit gets ``_<digest>``,
-      the digest taken over the worktree's path.
+      the digest taken over the worktree's path;
+    * a worktree outside ``.claude/worktrees/`` always gets ``_<digest>``, and
+      never owns the bare ``_<slug>``: a home worktree may (OS#555).
 
-    Both are computable from the worktree alone, so matching on the suffix finds
+    ``worktree_db.owned_suffixes`` says which of them apply, so matching on the suffix finds
     every database it owns with no per-repo knowledge at all — on this
     checkout's own bench. Anywhere else the ``_<slug>`` suffix is no evidence:
     another repo's worktree of the same name derives it too. So the suffix is
@@ -547,10 +554,14 @@ class Ownership:
     #: The suffixes ``worktree_db.derive`` can append for this worktree.
     suffixes: tuple[str, ...] = ()
 
-    def owns(self, database: str) -> bool:
+    def match(self, database: str) -> int:
+        """How much of ``database`` this claim accounts for, in characters; 0 is no claim."""
         if self.exact is not None:
-            return database == self.exact
-        return any(database.endswith(suffix) for suffix in self.suffixes)
+            return len(database) if database == self.exact else 0
+        return max((len(s) for s in self.suffixes if database.endswith(s)), default=0)
+
+    def owns(self, database: str) -> bool:
+        return self.match(database) > 0
 
 
 #: A tree with no worktree-owned databases at all: a primary checkout, or a repo
@@ -558,17 +569,14 @@ class Ownership:
 UNOWNED = Ownership()
 
 
-def _suffix_claims(module, root: Path) -> Ownership:
+def _suffix_claims(module, root: Path, primary: Path) -> Ownership:
     """The suffixes ``worktree_db.derive`` can append for a tree at ``root``.
 
     The one place either verb turns a path into database names. ``teardown``
     reaches it forwards through :func:`_ownership`; the sweep reaches it for a
     tree it already knows is linked, because git said so.
     """
-    slug = module.sanitize(root.name)
-    if not slug:
-        return UNOWNED
-    return Ownership(suffixes=(f"_{slug}", f"_{module.path_digest(str(root))}"))
+    return Ownership(suffixes=module.owned_suffixes(root, primary))
 
 
 def _ownership(worktree: Path) -> Ownership:
@@ -587,17 +595,15 @@ def _ownership(worktree: Path) -> Ownership:
     if not module.is_linked_worktree(worktree):
         return UNOWNED
     root = module.toplevel(worktree) or worktree
-    slug = module.sanitize(root.name)
-    if not slug:
-        return UNOWNED
-    if f"_{slug}" == module.SUFFIX:
+    claims = _suffix_claims(module, root, checkout_of(worktree))
+    if module.SUFFIX in claims.suffixes:
         # A worktree named `test` derives the very suffix every *bench* name
         # ends with — `<project>_test`, for this repo and for every other repo
         # sharing the container. Nothing in the name distinguishes the two, so
         # rather than guess, the doctor claims only the one name it is certain
         # of and discovers no further stems.
         return Ownership(exact=module.database_name(worktree))
-    return _suffix_claims(module, root)
+    return claims
 
 
 #: Every database the server knows. The doctor filters the listing itself, since
@@ -704,6 +710,18 @@ def checkout_of(worktree: Path) -> Path:
     return owner.resolve()
 
 
+def _live_claims(home: Path) -> list[Ownership]:
+    """What every worktree of ``home`` claims, so a suffix two of them share can be settled.
+
+    A tree outside the home counts with its former name too: an older
+    ``worktree_db.py`` may have made its database under it.
+    """
+    module = require_worktree_db()
+    _, linked = live_worktrees(home)
+    trees = [_live_tree(module, path, home) for path in linked]
+    return [Ownership(suffixes=(*tree.ownership.suffixes, tree.former)) for tree in trees]
+
+
 def _holders(worktree: Path, docker: DockerRunner, name: str | None) -> list[tuple[str, str, str]]:
     """``(container, superuser, database)`` for every database ``worktree`` owns.
 
@@ -721,11 +739,16 @@ def _holders(worktree: Path, docker: DockerRunner, name: str | None) -> list[tup
 
     Whether the repo declares no bench is read from the primary checkout, not
     from ``worktree``: a branch's copy of the declaration is not the repo's word.
+
+    One home worktree's suffix can end another's: ``ci-lock``'s database ends with
+    ``_lock``. A name another live worktree accounts for in more characters is
+    that worktree's, and is left out here (OS#555).
     """
     ownership = Ownership(exact=name) if name is not None else _ownership(worktree)
     if ownership == UNOWNED:
         return []
     home = checkout_of(worktree)
+    claims = _live_claims(home) if name is None else []
     benches = _database_listings(docker, home=home, benchless=declares_no_bench(home))
     refuse_unplaced_claims(benches, ownership.owns)
     return [
@@ -733,6 +756,7 @@ def _holders(worktree: Path, docker: DockerRunner, name: str | None) -> list[tup
         for container, user, databases in benches.own
         for database in databases
         if ownership.owns(database)
+        and all(claim.match(database) <= ownership.match(database) for claim in claims)
     ]
 
 
@@ -849,6 +873,11 @@ class Candidate:
     database: str
     #: The live worktree whose path derives this name. None is the whole finding.
     claimed_by: Path | None
+    #: A live worktree outside ``.claude/worktrees/`` whose bare name this is — what
+    #: its database was called before OS#555, and still is under an older
+    #: ``worktree_db.py``. No claim, so no teardown drops it; reason enough not to
+    #: call it an orphan while that tree stands.
+    formerly: Path | None = None
 
     @property
     def held(self) -> tuple[str, str, str]:
@@ -864,6 +893,8 @@ class LiveTree:
     #: The verbatim ``_<slug>`` its name derives — "" when it derives none.
     suffix: str
     ownership: Ownership
+    #: The bare ``_<slug>`` a tree outside the home does not own — "" for a home tree.
+    former: str = ""
 
 
 @dataclass(frozen=True)
@@ -884,7 +915,11 @@ class Reconciliation:
 
     @property
     def orphans(self) -> tuple[Candidate, ...]:
-        return tuple(candidate for candidate in self.candidates if candidate.claimed_by is None)
+        return tuple(
+            candidate
+            for candidate in self.candidates
+            if candidate.claimed_by is None and candidate.formerly is None
+        )
 
 
 #: Databases the server creates for itself. Nobody's bench, so listing them as
@@ -933,10 +968,30 @@ def worktree_checkouts(repo: Path) -> list[tuple[Path, str | None]]:
     return trees
 
 
-def _live_tree(module, path: Path) -> LiveTree:
+def _live_tree(module, path: Path, primary: Path) -> LiveTree:
     """One worktree git listed, with the names its path derives."""
     slug = module.sanitize(path.name)
-    return LiveTree(path, f"_{slug}" if slug else "", _suffix_claims(module, path))
+    bare = f"_{slug}" if slug else ""
+    ownership = _suffix_claims(module, path, primary)
+    if bare in ownership.suffixes:
+        return LiveTree(path, bare, ownership)
+    return LiveTree(path, "", ownership, former=bare)
+
+
+def _claimant(database: str, trees: Sequence[LiveTree]) -> Path | None:
+    """The live tree that accounts for the most of ``database``, or None when none does."""
+    best = max(trees, key=lambda tree: tree.ownership.match(database), default=None)
+    return best.path if best is not None and best.ownership.owns(database) else None
+
+
+def _candidate(container: str, user: str, database: str, trees: Sequence[LiveTree]) -> Candidate:
+    claimed_by = _claimant(database, trees)
+    formerly = next(
+        (tree.path for tree in trees if tree.former and database.endswith(tree.former)), None
+    )
+    return Candidate(
+        container, user, database, claimed_by, formerly if claimed_by is None else None
+    )
 
 
 def _revealed_stem(database: str, tree: LiveTree, bench_suffix: str) -> str | None:
@@ -947,7 +1002,8 @@ def _revealed_stem(database: str, tree: LiveTree, bench_suffix: str) -> str | No
     every repo, so it cannot be told them. A live worktree reveals them instead:
     every database it owns ends with the suffix its own path derives.
 
-    Only the verbatim ``_<slug>`` reveals anything. The digest form cannot: a
+    Only the verbatim ``_<slug>`` reveals anything, and only a home worktree has
+    one. The digest form cannot: a
     shortened name is ``<stem>_<cut-slug>_<digest>``, so what precedes the digest
     is the slug, not a stem. Nor can a worktree named ``test``, which derives the
     very suffix every bench name ends with — read as a revelation,
@@ -1065,7 +1121,7 @@ def reconcile(repo: Path, docker: DockerRunner) -> Reconciliation:
     """Match every database on the container against the worktrees git still lists."""
     module = require_worktree_db()
     primary, linked = live_worktrees(repo)
-    trees = [_live_tree(module, path) for path in linked]
+    trees = [_live_tree(module, path, primary) for path in linked]
     benchless = declares_no_bench(primary)
     benches = _database_listings(docker, home=primary.resolve(), benchless=benchless)
     listings = benches.own
@@ -1075,12 +1131,7 @@ def reconcile(repo: Path, docker: DockerRunner) -> Reconciliation:
         benches, lambda database: _attributed(module, database, stems) is not None
     )
     candidates = [
-        Candidate(
-            container,
-            user,
-            database,
-            next((tree.path for tree in trees if tree.ownership.owns(database)), None),
-        )
+        _candidate(container, user, database, trees)
         for container, user, databases in listings
         for database in databases
         if _attributed(module, database, stems) is not None
@@ -1106,6 +1157,12 @@ def sweep_candidates(repo: Path, docker: DockerRunner) -> list[Candidate]:
 
 def format_candidate(candidate: Candidate) -> str:
     """One reconciled database and what it was matched against — the audit trail."""
+    if candidate.formerly is not None:
+        return (
+            f"  keep    {candidate.database} ({candidate.container})\n"
+            f"            former name: {candidate.formerly} stands outside .claude/worktrees/ and "
+            "no longer derives it (OS#555); an orphan once that tree is gone"
+        )
     if candidate.claimed_by is None:
         return (
             f"  ORPHAN  {candidate.database} ({candidate.container})\n"

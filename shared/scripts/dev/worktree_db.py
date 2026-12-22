@@ -15,6 +15,11 @@ the *database name* varies:
 
     primary checkout                        ->  grantspider_test
     .claude/worktrees/gs-2043-ci-lock       ->  grantspider_test_gs_2043_ci_lock
+    /anywhere/else/gs-2043-ci-lock          ->  grantspider_test_gs_2043_ci_lock_<digest>
+
+Only the trees side by side in ``.claude/worktrees/`` are sure to have different
+directory names (two that differ in punctuation alone still fold to one). A worktree registered anywhere else can share its name with one there, or
+with another elsewhere, so its database carries a digest of its path (OS#555).
 
 The primary checkout keeps the unsuffixed name, so anything that predates this
 split — a committed URL in the docs, an operator's shell history — still points
@@ -55,6 +60,9 @@ _UNSAFE = re.compile(r"[^a-z0-9_]+")
 _DIGEST_LENGTH = 8
 
 SUFFIX = "_test"
+
+#: Where the estate keeps its worktrees, beneath the primary checkout.
+WORKTREE_HOME = Path(".claude") / "worktrees"
 
 
 class UnregisteredTree(FileNotFoundError):
@@ -111,14 +119,17 @@ def _shorten(base: str, slug: str, key: str) -> str:
     return f"{base}_{slug[:room]}_{digest}"
 
 
-def derive(base: str, worktree: str | None, *, key: str = "") -> str:
+def derive(base: str, worktree: str | None, *, key: str = "", by_path: bool = False) -> str:
     """The database name for a tree.
 
     ``worktree`` is None for a primary checkout, which keeps ``base`` unchanged.
     ``key`` is the value hashed when the name has to be shortened — callers pass
-    the worktree's absolute path.
+    the worktree's absolute path. ``by_path`` adds that digest whatever the
+    length, for a worktree whose name alone does not tell it from another's.
     """
     slug = sanitize(worktree or "")
+    if by_path:
+        return _shorten(base, slug, key)
     if not slug:
         return base
     full = f"{base}_{slug}"
@@ -196,6 +207,34 @@ def registered_root(tree: Path) -> Path | None:
     return recorded.parent
 
 
+def is_home_worktree(root: Path, primary: Path) -> bool:
+    """True when ``root`` sits directly in ``<primary>/.claude/worktrees/``.
+
+    Directly, because only siblings in one directory are sure to differ by name.
+    """
+    return root.resolve().parent == (primary / WORKTREE_HOME).resolve()
+
+
+def path_key(root: Path) -> str:
+    """What a worktree's digest is taken over: its real path, however it was reached."""
+    return str(root.resolve())
+
+
+def owned_suffixes(root: Path, primary: Path) -> tuple[str, ...]:
+    """What the name of every database the worktree at ``root`` owns can end with.
+
+    The doctor matches on these and derives none itself. A home worktree's name
+    ends with its slug, or with its digest when it had to be shortened. One
+    registered elsewhere always ends with its digest: the bare slug may be the
+    name of a home worktree's database, so it is never a claim.
+    """
+    digest = f"_{path_digest(path_key(root))}"
+    if not is_home_worktree(root, primary):
+        return (digest,)
+    slug = sanitize(root.name)
+    return (f"_{slug}", digest) if slug else ()
+
+
 def base_name(primary: Path) -> str:
     """``<project>_test`` — the stem every tree of one repo shares."""
     return f"{sanitize(primary.name)}{SUFFIX}"
@@ -223,7 +262,8 @@ def database_name(tree: Path | None = None, *, base: str | None = None) -> str:
             f"{root} is a copy of {owner}, not one git lists — make a real worktree "
             "with `git worktree add` and name its database there"
         )
-    return derive(stem, root.name, key=str(root))
+    by_path = not is_home_worktree(root, primary)
+    return derive(stem, root.name, key=path_key(root), by_path=by_path)
 
 
 def main(argv: list[str] | None = None) -> int:

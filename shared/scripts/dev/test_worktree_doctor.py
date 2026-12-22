@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -771,6 +772,133 @@ def test_the_shared_bench_survives_a_worktree_whose_slug_is_the_stem(doctor, tmp
     named = _named(doctor.database_hits(worktree, docker))
 
     assert named == {"database repo_test_test"}
+
+
+# ---------------------------------------------------------------------------
+# a worktree claims its own databases and no other tree's (OS#555)
+# ---------------------------------------------------------------------------
+
+
+def _add_worktree(repo: Path, path: Path, branch: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git(repo, "worktree", "add", "-q", "-b", branch, str(path))
+    return path
+
+
+def _dropped_by_teardown(doctor, worktree: Path, repo: Path, *databases: str) -> list[str]:
+    """The databases a teardown of ``worktree`` drops, on a scripted bench holding these."""
+    events: list[str] = []
+    docker = _bench_docker(*databases, events=events, home=repo)
+    assert doctor.teardown(worktree, [], docker=docker, remove=lambda path: None) == 0
+    return [event for event in events if event.startswith("dropped ")]
+
+
+def test_teardown_outside_the_home_leaves_the_home_trees_database(doctor, wdb, tmp_path):
+    """``demo`` in a scratchpad and ``.claude/worktrees/demo`` are two trees with one name."""
+    repo, home_tree = _make_git_repo(tmp_path)
+    outside = _add_worktree(repo, tmp_path / "scratchpad" / "demo", "outside")
+    own = wdb.database_name(outside)
+
+    assert _dropped_by_teardown(doctor, outside, repo, "repo_test_demo", RESEARCH, own) == [
+        f"dropped {own}"
+    ]
+    assert _dropped_by_teardown(doctor, home_tree, repo, "repo_test_demo", own) == [
+        "dropped repo_test_demo"
+    ]
+
+
+def test_teardown_leaves_a_sibling_whose_name_ends_with_this_ones(doctor, tmp_path):
+    """``ci-lock``'s database ends with ``_lock``, so a suffix alone would hand it over."""
+    repo, _ = _make_git_repo(tmp_path)
+    home = repo / ".claude" / "worktrees"
+    lock = _add_worktree(repo, home / "lock", "lock")
+    ci_lock = _add_worktree(repo, home / "ci-lock", "ci-lock")
+    held = ("repo_test_lock", "repo_test_ci_lock", "test_research_ci_lock")
+
+    assert _dropped_by_teardown(doctor, lock, repo, *held) == ["dropped repo_test_lock"]
+    assert _dropped_by_teardown(doctor, ci_lock, repo, *held) == [
+        "dropped repo_test_ci_lock",
+        "dropped test_research_ci_lock",
+    ]
+
+
+def test_teardown_leaves_the_former_name_of_a_tree_that_still_stands(doctor, tmp_path):
+    """An older ``worktree_db.py`` named the crawl tree's database without a digest."""
+    repo, _ = _make_git_repo(tmp_path)
+    crawl = _add_worktree(repo, repo / ".claude" / "worktrees" / "crawl", "crawl")
+    _add_worktree(repo, tmp_path / "repo-crawl", "repo-crawl")
+    held = ("repo_test_crawl", "repo_test_repo_crawl")
+
+    assert _dropped_by_teardown(doctor, crawl, repo, *held) == ["dropped repo_test_crawl"]
+
+
+def test_check_reports_only_the_digest_name_outside_the_home(doctor, wdb, tmp_path):
+    repo, _ = _make_git_repo(tmp_path)
+    outside = _add_worktree(repo, tmp_path / "scratchpad" / "demo", "outside")
+    own = wdb.database_name(outside)
+    docker = _bench_docker("repo_test_demo", own, home=repo)
+
+    assert _named(doctor.database_hits(outside, docker)) == {f"database {own}"}
+
+
+def test_sweep_pairs_each_database_with_its_own_tree(doctor, wdb, tmp_path):
+    repo, home_tree = _make_git_repo(tmp_path)
+    outside = _add_worktree(repo, tmp_path / "scratchpad" / "demo", "outside")
+    lock = _add_worktree(repo, repo / ".claude" / "worktrees" / "lock", "lock")
+    ci_lock = _add_worktree(repo, repo / ".claude" / "worktrees" / "ci-lock", "ci-lock")
+    z_lock = _add_worktree(repo, repo / ".claude" / "worktrees" / "z-lock", "z-lock")
+    own = wdb.database_name(outside)
+    locks = ("repo_test_lock", "repo_test_ci_lock", "repo_test_z_lock")
+    docker = _bench_docker("repo_test_demo", own, *locks, home=repo)
+
+    found = doctor.sweep_candidates(repo, docker)
+
+    assert not any(candidate.formerly for candidate in found), "each has its own live tree"
+    assert {candidate.database: candidate.claimed_by for candidate in found} == {
+        "repo_test_demo": home_tree,
+        own: outside,
+        "repo_test_lock": lock,
+        "repo_test_ci_lock": ci_lock,
+        "repo_test_z_lock": z_lock,
+    }
+
+
+def test_sweep_keeps_the_former_name_of_a_tree_that_still_stands(doctor, tmp_path, capsys):
+    """``/home/natha/grantspider-crawl`` made its database, if any, under the bare name."""
+    repo, _ = _make_git_repo(tmp_path)
+    crawl = _add_worktree(repo, tmp_path / "repo-crawl", "crawl")
+    events: list[str] = []
+    docker = _bench_docker("repo_test_repo_crawl", events=events, home=repo)
+
+    assert doctor.sweep(repo, docker, drop=True) == 0
+    assert not any(event.startswith("dropped") for event in events)
+    assert f"former name: {crawl}" in capsys.readouterr().out
+
+    _git(repo, "worktree", "remove", str(crawl))
+    assert doctor.sweep(repo, docker, drop=True) == 0
+    assert "dropped repo_test_repo_crawl" in events
+
+
+def test_a_tree_outside_the_home_reveals_no_stem(doctor, tmp_path):
+    """``other_demo`` is not a stem of this repo's just because a tree here is named ``demo``."""
+    repo, home_tree = _make_git_repo(tmp_path)
+    _git(repo, "worktree", "remove", "--force", str(home_tree))
+    _add_worktree(repo, tmp_path / "scratchpad" / "demo", "outside")
+    docker = _bench_docker("other_demo", "other_gone", home=repo)
+
+    found = doctor.reconcile(repo, docker)
+
+    assert found.candidates == ()
+    assert {"other_demo", "other_gone"} <= set(found.unattributed)
+
+
+def test_an_older_worktree_db_beside_the_doctor_is_could_not_look(doctor, tmp_path, monkeypatch):
+    repo, worktree = _make_git_repo(tmp_path)
+    older = types.SimpleNamespace(sanitize=lambda text: text)
+    monkeypatch.setattr(doctor, "_load_worktree_db", lambda: older)
+
+    with pytest.raises(doctor.CouldNotLook, match="older than"):
+        doctor.teardown(worktree, [], docker=_bench_docker(home=repo), remove=lambda path: None)
 
 
 # ---------------------------------------------------------------------------
