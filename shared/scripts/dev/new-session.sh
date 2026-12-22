@@ -3,11 +3,23 @@
 # ABOUTME: Canonical (OverSteward shared/scripts/dev/); self-adapting — deployed byte-identical to every repo.
 set -euo pipefail
 
+usage() {
+    echo "usage: scripts/dev/new-session.sh <name> [base-ref]"
+    echo "  creates .claude/worktrees/<name> on branch session/<name>"
+    echo "  base-ref defaults to origin/staging if it exists, else the default branch"
+}
+
 name="${1:-}"
-if [ -z "$name" ]; then
-    echo "usage: scripts/dev/new-session.sh <name> [base-ref]" >&2
-    echo "  creates .claude/worktrees/<name> on branch session/<name>" >&2
-    echo "  base-ref defaults to origin/staging if it exists, else the default branch" >&2
+case "$name" in
+    -h | --help) usage; exit 0 ;;
+    "") usage >&2; exit 2 ;;
+    -*) echo "Not a session name: '$name' starts with '-'." >&2; usage >&2; exit 2 ;;
+esac
+# git allows a branch called session/--help, so the dash is refused above; every
+# other rule for a branch name is git's own.
+if ! git check-ref-format --branch "session/$name" >/dev/null 2>&1; then
+    echo "Not a session name: git refuses 'session/$name' as a branch." >&2
+    usage >&2
     exit 2
 fi
 

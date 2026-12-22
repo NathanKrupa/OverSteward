@@ -28,8 +28,13 @@ installed where the generator runs.
 
 Console scripts are augmented with **subcommand discovery**: each console script
 is invoked with ``--help`` (subprocess, timeout) and the resulting ``Commands:``
-block (Click) or ``{a,b,c}`` subparsers block (argparse) is parsed. Failure is
-silent — repos without installed console scripts simply skip the augmentation.
+block (Click) or ``{a,b,c}`` subparsers block (argparse) is parsed. The script is
+looked up in the running interpreter's own ``bin`` directory first, then on PATH.
+A declared script that cannot be looked at — not found, not runnable, ``--help``
+timing out or exiting non-zero, or a Click group whose commands do not parse —
+stops the run with exit 2 and no registry written, so that "could not look" does not
+write the same file as "has no subcommands". ``discover_subcommands`` names the two
+shapes of group that still can.
 
 Project-specific category names live in an optional sidecar at
 ``data/tool_registry.toml``:
@@ -53,6 +58,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -70,6 +76,7 @@ _SCRIPTS_DIR_NAME = "scripts"
 _DEFAULT_CATEGORY = "general"
 _PY_EXT = ".py"
 _MAIN_MODULE = "__main__.py"
+_DISCOVERY_FAILED_EXIT = 2
 _MD_RULE = "---"
 _MD_CELL_SEP = " | "
 _MD_DIVIDER_CELL = "---"
@@ -348,7 +355,21 @@ def tracked_python_files() -> list[Path]:
 _CLICK_COMMANDS_HEADER = re.compile(r"^Commands:\s*$")
 _CLICK_COMMAND_LINE = re.compile(r"^\s{2,}(\S+)(?:\s{2,}(.*))?$")
 _ARGPARSE_SUBPARSERS_BLOCK = re.compile(r"^\s{2,}\{([^}]+)\}\s*$", re.MULTILINE)
-_OPTIONAL_HEADER = re.compile(r"^(options:|optional arguments:)\s*$", re.IGNORECASE)
+# argparse ends its usage with the group's heading and `` ...``. Other arguments can come
+# before the dots too, but no commands are listed beneath those.
+_ARGPARSE_GROUP_USAGE = re.compile(r"(\{[^{}]+\}|\S+) \.\.\.$")
+_ARGPARSE_COMMAND_LINE = re.compile(r"^ {4}(\S+)(?: \(([^)]*)\))?(?:\s{2,}(.*))?$")
+_USAGE_PARAGRAPH = re.compile(r"^[ \t]*usage:.*(?:\n[ \t]*\S.*)*", re.IGNORECASE | re.MULTILINE)
+
+# Click prints this usage tail only for a group, which must list its commands.
+_CLICK_GROUP_USAGE = re.compile(r"\bCOMMAND1? \[ARGS\]\.\.\.")
+
+
+class SubcommandDiscoveryError(Exception):
+    """A declared console script's subcommands could not be read."""
+
+    def __init__(self, command_name: str, reason: str) -> None:
+        super().__init__(f"console script {command_name!r}: {reason}")
 
 
 def parse_click_commands(help_text: str) -> list[Subcommand]:
@@ -389,62 +410,113 @@ def parse_click_commands(help_text: str) -> list[Subcommand]:
     return out
 
 
+def _usage(help_text: str) -> str:
+    """The usage paragraph on one line, however the formatter wrapped or indented it."""
+    match = _USAGE_PARAGRAPH.search(help_text)
+    return " ".join(match.group(0).split()) if match else ""
+
+
+def _argparse_heading(help_text: str) -> tuple[str, bool]:
+    """The line that heads the subparser group, and whether the usage confirms it is one.
+
+    Unconfirmed, a ``{red,blue}`` heading may be a positional's ``choices``.
+    """
+    in_usage = _ARGPARSE_GROUP_USAGE.search(_usage(help_text))
+    if in_usage:
+        return in_usage.group(1), True
+    block = _ARGPARSE_SUBPARSERS_BLOCK.search(help_text)
+    return (block.group(0).strip() if block else ""), False
+
+
 def parse_argparse_subcommands(help_text: str) -> list[Subcommand]:
     """Parse argparse subparsers from ``--help`` output.
 
     argparse prints:
+        usage: tool [-h] {alpha,beta,b,gamma} ...
+
         positional arguments:
-          {alpha,beta}
+          {alpha,beta,b,gamma}
             alpha     Do alpha.
-            beta      Do beta.
+            beta (b)  Do beta.
+
+    A command declared without ``help=`` (gamma) is named only in the braces, and is
+    listed without a description. An alias (b) is not listed. When a ``metavar``
+    replaces the braces, only the commands with a line of their own can be read.
     """
-    match = _ARGPARSE_SUBPARSERS_BLOCK.search(help_text)
-    if not match:
+    heading, confirmed = _argparse_heading(help_text)
+    if not heading:
         return []
-    names = {n.strip() for n in match.group(1).split(",") if n.strip()}
-    out: list[Subcommand] = []
-    seen: set[str] = set()
-    lines = help_text.splitlines()
-    start = help_text[: match.start()].count("\n") + 1
-    for raw in lines[start:]:
-        if not raw.strip():
-            if out:
-                break
+    names = [name.strip() for name in heading[1:-1].split(",")] if heading.startswith("{") else []
+    described: dict[str, str] = {}
+    aliases: set[str] = set()
+    in_group = False
+    for raw in help_text.splitlines():
+        if not in_group:
+            in_group = raw.startswith("  ") and f"{raw.strip()}  ".startswith(f"{heading}  ")
             continue
-        if _OPTIONAL_HEADER.match(raw.strip()):
+        if raw.strip() and not raw.startswith("    "):
             break
-        m = re.match(r"^\s{4,}(\S+)(?:\s{2,}(.*))?$", raw)
-        if not m:
-            continue
-        name = m.group(1)
-        if name not in names or name in seen:
-            continue
-        out.append(Subcommand(name=name, description=(m.group(2) or "").strip()))
-        seen.add(name)
-    return out
+        match = _ARGPARSE_COMMAND_LINE.match(raw)
+        if match and (not names or match.group(1) in names):
+            described.setdefault(match.group(1), (match.group(3) or "").strip())
+            aliases.update((match.group(2) or "").split(", "))
+    listed = [name for name in (names if names and confirmed else described) if name not in aliases]
+    return [Subcommand(name=name, description=described.get(name, "")) for name in listed]
 
 
-def discover_subcommands(command_name: str) -> list[Subcommand]:
-    """Invoke ``<command> --help`` and parse subcommands. Fail-soft on any error."""
-    if not shutil.which(command_name):
-        return []
+def _resolve_command(command_name: str, bin_dir: Path, search_path: str | None) -> str:
+    """Find ``command_name`` in ``bin_dir`` first, then on ``search_path`` (None: PATH)."""
+    found = shutil.which(command_name, path=str(bin_dir)) or shutil.which(command_name, path=search_path)
+    if not found:
+        raise SubcommandDiscoveryError(
+            command_name, f"not found in {bin_dir} or on PATH; is the project installed?"
+        )
+    return found
+
+
+def _run_help(command_name: str, executable: str, timeout: float) -> str:
+    """What ``<executable> --help`` prints, or the reason it could not be read."""
     try:
         result = subprocess.run(
-            [command_name, _HELP_FLAG],
-            capture_output=True,
-            text=True,
-            timeout=_HELP_TIMEOUT_SECONDS,
-            check=False,
+            [executable, _HELP_FLAG], capture_output=True, text=True, timeout=timeout, check=False
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    output = (result.stdout or "") + "\n" + (result.stderr or "")
-    if not output.strip():
-        return []
-    subs = parse_click_commands(output)
-    if subs:
-        return subs
-    return parse_argparse_subcommands(output)
+    except OSError as exc:
+        raise SubcommandDiscoveryError(command_name, f"could not run {executable}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise SubcommandDiscoveryError(command_name, f"{_HELP_FLAG} timed out after {timeout}s") from exc
+    if result.returncode != 0:
+        raise SubcommandDiscoveryError(
+            command_name, f"{_HELP_FLAG} exited {result.returncode}: {result.stderr.strip()[-500:]}"
+        )
+    return (result.stdout or "") + "\n" + (result.stderr or "")
+
+
+def discover_subcommands(
+    command_name: str,
+    *,
+    bin_dir: Path | None = None,
+    search_path: str | None = None,
+    timeout: float = _HELP_TIMEOUT_SECONDS,
+) -> list[Subcommand]:
+    """Invoke ``<command> --help`` and parse its subcommands.
+
+    ``bin_dir`` defaults to the running interpreter's ``bin``, symlinks unresolved: a
+    venv's ``python`` is a link to the base interpreter, whose directory holds none of
+    the project's scripts. What could not be looked at raises
+    :class:`SubcommandDiscoveryError`. An empty list means a script that ran and shows
+    no group, with two shapes its help cannot tell apart from that: an argparse group
+    with a ``metavar`` and no ``help=`` on any command, which prints like a positional
+    before a REMAINDER argument, and a Click group with a ``subcommand_metavar`` of its
+    own whose commands do not parse.
+    """
+    executable = _resolve_command(command_name, bin_dir or Path(sys.executable).parent, search_path)
+    output = _run_help(command_name, executable, timeout)
+    subs = parse_click_commands(output) or parse_argparse_subcommands(output)
+    if not subs and _CLICK_GROUP_USAGE.search(_usage(output)):
+        raise SubcommandDiscoveryError(
+            command_name, f"is a Click group but {_HELP_FLAG} listed no parseable commands"
+        )
+    return subs
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +546,10 @@ def _resolve_console_script_path(module_path: str) -> tuple[Path, Path]:
     return PROJECT_ROOT / fallback_rel, fallback_rel
 
 
-def collect_console_scripts(config: RegistryConfig) -> list[ToolEntry]:
+def collect_console_scripts(
+    config: RegistryConfig,
+    discover: Callable[[str], list[Subcommand]] = discover_subcommands,
+) -> list[ToolEntry]:
     toml_path = PROJECT_ROOT / "pyproject.toml"
     if not toml_path.exists():
         return []
@@ -494,7 +569,7 @@ def collect_console_scripts(config: RegistryConfig) -> list[ToolEntry]:
                 description=desc,
                 category=_infer_console_script_category(module_path, config),
                 tool_type=ToolType.CONSOLE_SCRIPT,
-                subcommands=discover_subcommands(cmd_name),
+                subcommands=discover(cmd_name),
             )
         )
     return entries
@@ -773,7 +848,12 @@ def build_entries() -> list[ToolEntry]:
 
 def main() -> None:
     print("Scanning codebase for tools...")
-    all_entries = build_entries()
+    try:
+        all_entries = build_entries()
+    except SubcommandDiscoveryError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        print("  tool registry NOT written: it would drop this script's subcommands.", file=sys.stderr)
+        sys.exit(_DISCOVERY_FAILED_EXIT)
     out_path = PROJECT_ROOT / "data" / "tool_registry.md"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(render_markdown(all_entries), encoding="utf-8")

@@ -168,13 +168,14 @@ def test_parse_argparse_subcommands_returns_empty_on_no_block(gen):
 
 
 # ---------------------------------------------------------------------------
-# discover_subcommands fail-soft behavior
+# discover_subcommands: tests/test_tool_registry_discovery.py runs it end to end
 # ---------------------------------------------------------------------------
 
 
-def test_discover_subcommands_missing_command_is_silent(gen):
-    """A command that isn't on PATH should yield [] without raising."""
-    assert gen.discover_subcommands("oversteward_definitely_not_a_real_command_xyz") == []
+def test_discover_subcommands_names_a_command_it_cannot_find(gen):
+    """Not an empty list, which would read as a command with no subcommands."""
+    with pytest.raises(gen.SubcommandDiscoveryError, match="definitely_not_a_real_command.*not found"):
+        gen.discover_subcommands("oversteward_definitely_not_a_real_command_xyz")
 
 
 # ---------------------------------------------------------------------------
