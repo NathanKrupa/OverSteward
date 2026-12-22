@@ -319,16 +319,27 @@ his Todoist "Operator Steps" project **in the same breath as telling him**:
 .venv/bin/python scripts/operator_steps.py add "<short imperative>" \
     --description "<the full instructions, self-contained>" [--due <when>]
 .venv/bin/python scripts/operator_steps.py done TD<n>   # ONLY after verifying it landed
+.venv/bin/python scripts/operator_steps.py cancel TD<n> --reason "<why it is no longer needed>"
+.venv/bin/python scripts/operator_steps.py edit TD<n> [--content "<title>"] [--description "<all of it>"]
 ```
 
 Every step carries a reference number at the front of its content (`TD12: …`),
-allocated by `add` as one past the highest number Todoist still holds, open or
-completed. **Name a step by its TD number in every message to Nathan** —
+allocated by `add` as one past the highest number Todoist holds, open or
+completed, or this machine has already given out or closed: that is kept in
+`~/.local/state/oversteward/operator-step-numbers`, because Todoist lists a
+completed step some seconds late (OS#631). **Name a step by its TD number in every message to Nathan** —
 "pushed as TD12", "TD12 is done" — and read his replies the same way; it is the
 handle he uses from his phone. `list` prints the open steps by TD number and
 flags any without one (a step he added by hand); `number` gives those a number.
-Never hand-assign a number, and close steps rather than delete them — a deleted
-step's number comes back.
+Never hand-assign a number, and close steps rather than delete them — another
+machine could give a deleted step's number out again.
+
+An obsolete step is **cancelled, never marked `done`**: `cancel` records the reason
+on the step as a comment opening `CANCELLED:`, then closes it, and its number stays
+used. `edit` replaces the title or the whole description, printing the old text
+first. Write descriptions as they should read: `add` and `edit` put each word
+holding a `*`, `_` or backtick in a code span, since Todoist renders Markdown and
+would eat them (OS#561), and leave links, code spans and code blocks alone.
 
 The description must be self-contained — Nathan acts from his phone without the
 session log. Mark `done` only on verified completion (the job went green, the
