@@ -408,6 +408,19 @@ class QuestionTally:
 
 
 @dataclass(frozen=True, slots=True)
+class Judgement:
+    """One call's answer: which side was shown first, which side won, and why.
+
+    Sides are ``a`` and ``b``, and a winner can be ``tie``. ``reason`` is the
+    judge's own line, so "first" in it means the page ``shown_first`` names.
+    """
+
+    shown_first: str
+    winner: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class CompareTally:
     """How one pair fared across every ordering and sample.
 
@@ -424,6 +437,7 @@ class CompareTally:
     samples: int
     per_question: Mapping[str, QuestionTally] = field(default_factory=dict)
     groundedness: tuple[SideGroundedness, ...] = ()
+    judgements: tuple[Judgement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,6 +514,7 @@ __all__ = [
     "SEEKER_DIMENSIONS",
     "SEEKER_QUESTIONS",
     "CompareTally",
+    "Judgement",
     "Dimension",
     "JudgeReadError",
     "Manifest",

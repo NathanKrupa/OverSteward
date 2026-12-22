@@ -20,7 +20,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from oversteward.liveness.models import ServiceState
+from oversteward.liveness.models import Deployment, ServiceState
 
 #: Raised when Railway cannot be read — the "I could not look" case, which must
 #: never be reported as "I found nothing".
@@ -82,16 +82,7 @@ def read_project(
             environment,
         ]
     )
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise RailwayUnavailableError(
-            f"railway sent unparseable JSON for {project_name}: {exc}"
-        ) from None
-    if not isinstance(payload, list):
-        raise RailwayUnavailableError(
-            f"railway sent {type(payload).__name__}, expected a list, for {project_name}"
-        )
+    payload = _list(raw, project_name)
     return tuple(
         ServiceState(
             project=project_name,
@@ -100,8 +91,68 @@ def read_project(
             stopped=bool(service.get("deploymentStopped")),
             deployment_id=str(service.get("deploymentId") or ""),
             deployed_at=_created_at(service.get("latestDeployment")),
+            service_id=str(service.get("id") or ""),
         )
         for service in payload
+    )
+
+
+def _list(raw: str, subject: str) -> list:
+    """The JSON list Railway sent about ``subject``; anything else is "could not look"."""
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RailwayUnavailableError(f"railway sent unparseable JSON for {subject}: {exc}") from None
+    if not isinstance(payload, list):
+        raise RailwayUnavailableError(
+            f"railway sent {type(payload).__name__}, expected a list, for {subject}"
+        )
+    return payload
+
+
+#: Deployments read per service. All that is wanted is what is newer than the serving
+#: one, which was the newest on every service measured (OS#430).
+_DEPLOYMENTS = 20
+
+
+def read_deployments(
+    project_id: str,
+    environment: str,
+    state: ServiceState,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+) -> tuple[Deployment, ...]:
+    """The service's recent deployments, newest first: id, status and commit only.
+
+    Each entry's ``meta`` holds far more, and none of it is kept.
+    """
+    raw = runner(
+        [
+            "railway",
+            "deployment",
+            "list",
+            "--json",
+            "--limit",
+            str(_DEPLOYMENTS),
+            "--service",
+            state.service_id or state.name,
+            "--project",
+            project_id,
+            "--environment",
+            environment,
+        ]
+    )
+    subject = f"the deployments of {state.name}"
+    entries = _list(raw, subject)
+    if not all(isinstance(entry, dict) for entry in entries):
+        raise RailwayUnavailableError(f"railway sent an entry that is no deployment for {subject}")
+    return tuple(
+        Deployment(
+            id=str(entry.get("id") or ""),
+            status=str(entry.get("status") or ""),
+            commit=str((entry.get("meta") or {}).get("commitHash") or ""),
+        )
+        for entry in entries
     )
 
 
@@ -197,4 +248,11 @@ def read_final_line(
     return messages[-1]
 
 
-__all__ = ["RailwayConfigError", "RailwayUnavailableError", "read_final_line", "read_messages", "read_project"]
+__all__ = [
+    "RailwayConfigError",
+    "RailwayUnavailableError",
+    "read_deployments",
+    "read_final_line",
+    "read_messages",
+    "read_project",
+]

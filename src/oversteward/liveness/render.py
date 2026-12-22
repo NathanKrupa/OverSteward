@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from oversteward.liveness.models import Health, LivenessReport
+from oversteward.liveness.models import Health, LivenessReport, ServiceState
 
 
 def render(report: LivenessReport) -> str:
@@ -30,7 +30,8 @@ def render(report: LivenessReport) -> str:
     if not findings and not stale:
         healthy = "; ".join(f"{b.project}/{b.service} {b.detail}" for b in report.heartbeats)
         tail = f" — {healthy}" if healthy else ""
-        return f"All {checked} service(s) accounted for — {summary}. {beats}{tail}."
+        clean = f"All {checked} service(s) accounted for — {summary}. {beats}{tail}."
+        return "\n".join([clean, *_deployment_lines(report)])
 
     lines = [
         f"{len(findings) + len(stale)} finding(s) ({checked} service(s) checked — {summary}; {beats}):",
@@ -39,14 +40,51 @@ def render(report: LivenessReport) -> str:
     for state in findings:
         lines.append(
             f"  {state.project}/{state.name}  {state.health.value.upper()}  "
-            f"(status={state.status or '<none>'}, stopped={state.stopped})"
+            f"({_why(state)})"
         )
     for beat in stale:
         lines.append(f"  {beat.project}/{beat.service}  {beat.problem}  ({beat.detail})")
     for beat in report.heartbeats:
         if beat.problem is None:
             lines.append(f"  {beat.project}/{beat.service}  heartbeat ok  ({beat.detail})")
-    return "\n".join(lines)
+    return "\n".join([*lines, *_deployment_lines(report)])
+
+
+def _why(state: ServiceState) -> str:
+    newer = state.overriding
+    if newer is None:
+        return f"status={state.status or '<none>'}, stopped={state.stopped}"
+    return (
+        f"new deployment {newer.status or '<none>'} at {_short(newer.commit)}; "
+        f"{_short(state.commit)} still serves, status={state.status}"
+    )
+
+
+def _short(commit: str) -> str:
+    return commit[:8] or "no commit"
+
+
+def _deployment_lines(report: LivenessReport) -> list[str]:
+    """The deployments on their way, then which commit each project's services serve."""
+    lines = []
+    moving = [s for s in report.states if s.health is Health.IN_FLIGHT]
+    if moving:
+        named = ", ".join(
+            f"{s.project}/{s.name} ({s.overriding.status} {_short(s.overriding.commit)})"
+            if s.overriding
+            else f"{s.project}/{s.name} ({s.status} {_short(s.commit)})"
+            for s in moving
+        )
+        lines.append(f"In flight: {named}.")
+    projects = dict.fromkeys(state.project for state in report.states)
+    if projects:
+        lines.append("Serving: " + "; ".join(_serving(report, project) for project in projects) + ".")
+    return lines
+
+
+def _serving(report: LivenessReport, project: str) -> str:
+    commits = Counter(_short(s.commit) for s in report.states if s.project == project)
+    return f"{project} " + ", ".join(f"{commit} ({n})" for commit, n in commits.most_common())
 
 
 __all__ = ["render"]

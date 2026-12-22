@@ -15,17 +15,40 @@ cannot be read raises rather than contributing an empty list.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 
-from oversteward.liveness.client import RailwayConfigError, read_final_line, read_messages, read_project
+from oversteward.liveness.client import (
+    RailwayConfigError,
+    read_deployments,
+    read_final_line,
+    read_messages,
+    read_project,
+)
 from oversteward.liveness.heartbeat import check_heartbeats
-from oversteward.liveness.models import LivenessReport, ProjectRef, ServiceState
+from oversteward.liveness.models import (
+    Deployment,
+    LivenessReport,
+    ProjectRef,
+    ServiceState,
+    newest_over,
+)
+
+DeploymentReader = Callable[[str, str, ServiceState], Sequence[Deployment]]
+
+#: Deployment lists read at once: one call per service, each most of a second.
+_READERS = 8
+
+#: What stands for the commit of a serving deployment its own list does not hold.
+_UNLISTED = "unlisted"
 
 
 def sweep(
     projects: Sequence[ProjectRef],
     *,
     reader: Callable[..., tuple] = read_project,
+    deployments: DeploymentReader = read_deployments,
     log_reader: Callable[[str, str, ServiceState], list[str]] = read_messages,
     now: datetime | None = None,
 ) -> LivenessReport:
@@ -41,11 +64,24 @@ def sweep(
         raise RailwayConfigError(
             "no Railway projects configured — nothing to sweep. Add them to registry.yaml."
         )
-    states: list = []
-    for project in projects:
-        states.extend(reader(project.name, project.project_id, project.environment))
+    found = [
+        (project, state)
+        for project in projects
+        for state in reader(project.name, project.project_id, project.environment)
+    ]
+    with ThreadPoolExecutor(_READERS) as pool:
+        states = list(pool.map(lambda pair: _with_newest(*pair, deployments), found))
     heartbeats = check_heartbeats(projects, states, now or datetime.now(UTC), log_reader)
     return LivenessReport(states=tuple(states), heartbeats=heartbeats)
+
+
+def _with_newest(
+    project: ProjectRef, state: ServiceState, deployments: DeploymentReader
+) -> ServiceState:
+    """``state`` with the commit it serves and any deployment newer than the serving one."""
+    listed = deployments(project.project_id, project.environment, state)
+    commit = next((d.commit for d in listed if d.id == state.deployment_id), _UNLISTED)
+    return replace(state, commit=commit, newest=newest_over(state.deployment_id, listed))
 
 
 def crash_line(
@@ -54,10 +90,12 @@ def crash_line(
     *,
     reader: Callable[[str, str, ServiceState], str] = read_final_line,
 ) -> str:
-    """The final log line of ``state``'s latest deployment, read in its own project.
+    """The final log line of the deployment ``state`` is judged on, read in its own project.
 
     Raises :class:`RailwayUnavailableError` when the line cannot be read.
     """
+    if state.overriding is not None:
+        state = replace(state, deployment_id=state.overriding.id)
     return reader(project.project_id, project.environment, state)
 
 

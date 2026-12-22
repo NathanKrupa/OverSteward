@@ -10,6 +10,8 @@ not on the page is a verdict nobody can budget the next round from.
 
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from oversteward.judge.models import (
     GROUNDEDNESS,
     CompareTally,
@@ -86,6 +88,7 @@ def _tally_json(tally: CompareTally) -> dict:
         "b": tally.b,
         **_wins_json(tally.a_wins, tally.b_wins, tally.ties),
         "samples": tally.samples,
+        "judgements": [asdict(judgement) for judgement in tally.judgements],
     }
     if tally.per_question:
         payload["per_question"] = {
@@ -159,7 +162,8 @@ def compare_markdown(report: CompareReport) -> str:
         f"# Page judge — {report.name} (pairwise)",
         "",
         f"Rubric: **{report.rubric.value}**. Each pair was judged in both orders and the "
-        "swapped verdict mapped back, so an even split is what position bias looks like.",
+        "swapped verdict mapped back, so an even split is what position bias looks like. "
+        "Why each judgement went as it did is in the JSON report, under `judgements`.",
         "",
         *_table(("A", "B", "A wins", "B wins", "ties", "judgements"), rows),
         "",
