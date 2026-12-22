@@ -14,6 +14,14 @@ Discovery sources:
   4. Streamlit apps
   5. Root-level runnable scripts
 
+Files are found through ``git ls-files``, so an untracked scratch script is never
+listed, and a new tool is listed once it has been ``git add``-ed.
+
+The output depends on the tracked files alone: no timestamp and no totals. A line
+that every regeneration rewrites makes any two branches that each add a tool
+conflict, and a total goes wrong when both merge. So a repo can hold the committed
+file to an exact comparison with a fresh render.
+
 Console scripts are augmented with **subcommand discovery**: each console script
 is invoked with ``--help`` (subprocess, timeout) and the resulting ``Commands:``
 block (Click) or ``{a,b,c}`` subparsers block (argparse) is parsed. Failure is
@@ -42,7 +50,6 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -58,7 +65,7 @@ _ABOUTME_HASH_PREFIX = "# ABOUTME:"
 _SCRIPTS_DIR_NAME = "scripts"
 _DEFAULT_CATEGORY = "general"
 _PY_EXT = ".py"
-_PY_GLOB = "*.py"
+_MAIN_MODULE = "__main__.py"
 _MD_RULE = "---"
 _MD_CELL_SEP = " | "
 _MD_DIVIDER_CELL = "---"
@@ -305,6 +312,32 @@ def _should_skip(rel_str: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# File discovery
+# ---------------------------------------------------------------------------
+
+
+def tracked_python_files() -> list[Path]:
+    """Every tracked ``.py`` file, relative to the project root, in path order.
+
+    A git that cannot answer raises: an empty registry would read as a repo with
+    no tools.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--", f"*{_PY_EXT}"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise RuntimeError(f"git could not list the tracked files of {PROJECT_ROOT}: {exc}") from exc
+    # A path is listed once per stage while a merge is unresolved.
+    paths = sorted({Path(name) for name in listed.split("\0") if name})
+    return [path for path in paths if not _should_skip(str(path)) and (PROJECT_ROOT / path).is_file()]
+
+
+# ---------------------------------------------------------------------------
 # Subcommand discovery (runtime --help parsing)
 # ---------------------------------------------------------------------------
 
@@ -480,14 +513,11 @@ def _classify_script_entry(py_file: Path, rel: Path, config: RegistryConfig) -> 
 
 
 def collect_scripts_dir(config: RegistryConfig) -> list[ToolEntry]:
-    scripts_dir = PROJECT_ROOT / _SCRIPTS_DIR_NAME
-    if not scripts_dir.exists():
-        return []
     entries: list[ToolEntry] = []
-    for py_file in sorted(scripts_dir.rglob(_PY_GLOB)):
-        if py_file.name.startswith("__") or _should_skip(str(py_file)) or not is_cli_tool(py_file):
+    for rel in tracked_python_files():
+        py_file = PROJECT_ROOT / rel
+        if rel.parts[0] != _SCRIPTS_DIR_NAME or rel.name.startswith("__") or not is_cli_tool(py_file):
             continue
-        rel = py_file.relative_to(PROJECT_ROOT)
         rel_posix = str(rel).replace("\\", "/")
         name, category, internal = _classify_script_entry(py_file, rel, config)
         entries.append(
@@ -506,11 +536,11 @@ def collect_scripts_dir(config: RegistryConfig) -> list[ToolEntry]:
 
 def collect_module_entries(config: RegistryConfig) -> list[ToolEntry]:
     entries: list[ToolEntry] = []
-    for main_file in sorted(PROJECT_ROOT.rglob("__main__.py")):
-        rel = main_file.relative_to(PROJECT_ROOT)
-        rel_str = str(rel).replace("\\", "/")
-        if _should_skip(rel_str):
+    for rel in tracked_python_files():
+        if rel.name != _MAIN_MODULE:
             continue
+        main_file = PROJECT_ROOT / rel
+        rel_str = str(rel).replace("\\", "/")
         module_dir = main_file.parent
         module_name = str(module_dir.relative_to(PROJECT_ROOT)).replace("\\", ".").replace("/", ".")
         desc = extract_description(main_file)
@@ -538,11 +568,9 @@ def _streamlit_category(rel: Path, config: RegistryConfig) -> str:
 
 def collect_streamlit_apps(config: RegistryConfig) -> list[ToolEntry]:
     entries: list[ToolEntry] = []
-    for py_file in sorted(PROJECT_ROOT.rglob(_PY_GLOB)):
-        rel = py_file.relative_to(PROJECT_ROOT)
+    for rel in tracked_python_files():
+        py_file = PROJECT_ROOT / rel
         rel_str = str(rel).replace("\\", "/")
-        if _should_skip(rel_str):
-            continue
         text = _read_file(py_file)
         if not _imports_module(text, "streamlit"):
             continue
@@ -561,8 +589,9 @@ def collect_streamlit_apps(config: RegistryConfig) -> list[ToolEntry]:
 
 def collect_root_scripts(_config: RegistryConfig) -> list[ToolEntry]:
     entries: list[ToolEntry] = []
-    for py_file in sorted(PROJECT_ROOT.glob(_PY_GLOB)):
-        if py_file.name.startswith("__") or py_file.name.startswith("."):
+    for rel in tracked_python_files():
+        py_file = PROJECT_ROOT / rel
+        if len(rel.parts) > 1 or rel.name.startswith(("__", ".")):
             continue
         text = _read_file(py_file)
         if not text:
@@ -616,13 +645,11 @@ def _group_entries(entries: list[ToolEntry]) -> tuple[list[ToolEntry], dict[str,
     return console, categories
 
 
-def _render_header(total: int, cat_count: int) -> list[str]:
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+def _render_header() -> list[str]:
     return [
         "# Tool Registry",
         "",
-        f"> Auto-generated by `scripts/tools/generate_tool_registry.py` on {timestamp}",
-        f"> Found **{total}** tools across **{cat_count}** categories.",
+        "> Auto-generated by `scripts/tools/generate_tool_registry.py`; do not edit by hand.",
         *_md_section_separator(),
     ]
 
@@ -693,10 +720,9 @@ def _render_category_section(category: str, entries: list[ToolEntry]) -> list[st
 def render_markdown(entries: list[ToolEntry]) -> str:
     console, categories = _group_entries(entries)
     sorted_cats = sorted(categories.keys())
-    cat_count = len(sorted_cats) + (1 if console else 0)
 
     lines: list[str] = []
-    lines.extend(_render_header(total=len(entries), cat_count=cat_count))
+    lines.extend(_render_header())
     lines.extend(_render_toc(console, sorted_cats))
     lines.extend(_render_console_scripts_section(console))
     lines.extend(_render_subcommands_section(console))
@@ -729,8 +755,8 @@ def _run_collectors(config: RegistryConfig) -> list[ToolEntry]:
     return all_entries
 
 
-def main() -> None:
-    print("Scanning codebase for tools...")
+def build_entries() -> list[ToolEntry]:
+    """Every tool in the project, one entry per file."""
     config = load_registry_config(PROJECT_ROOT)
     all_entries = _run_collectors(config)
     before = len(all_entries)
@@ -738,6 +764,12 @@ def main() -> None:
     deduped = before - len(all_entries)
     if deduped:
         print(f"  Deduplicated: {deduped} duplicates removed")
+    return all_entries
+
+
+def main() -> None:
+    print("Scanning codebase for tools...")
+    all_entries = build_entries()
     out_path = PROJECT_ROOT / "data" / "tool_registry.md"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(render_markdown(all_entries), encoding="utf-8")
