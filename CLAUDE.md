@@ -248,7 +248,11 @@ Claude Code's Bash tool, so a terminal, a Makefile or direnv all bypass it.
 itself when the repair is provably lossless (it is ahead of its own remote but
 every commit it carries is published on some remote ref). Commits reachable from
 **no** remote — genuine unpushed work — stop it and ask for a human. It never
-touches a dirty tree, and never a checkout on a branch other than its target.
+touches a tree with tracked changes, and never a checkout on a branch other than
+its target. Untracked files ride a fast-forward, since git refuses one that would
+overwrite them (reported as `collision`, exit 1), but they stop the repair,
+because a hard reset gives them no such protection. A skip prints how far behind
+it leaves the checkout.
 Enable the sweep once per machine:
 
 ```bash

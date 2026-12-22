@@ -83,6 +83,18 @@ class TestExitCode:
         assert exit_code_for([]) == EXIT_COULD_NOT_LOOK
 
 
+class TestARefusedActionIsNotASuccess:
+    """Git was asked to move the checkout and did not (OS#349)."""
+
+    @pytest.mark.parametrize("action", [sr.ACTION_COLLISION, sr.ACTION_FAILED])
+    def test_a_refused_action_is_exit_one(self, action):
+        assert exit_code_for([_plan("current"), _plan(action)]) == sr.EXIT_REFUSED == 1
+
+    def test_could_not_look_outranks_a_refused_action(self):
+        plans = [_plan(sr.ACTION_COLLISION), _plan(ACTION_ABSENT)]
+        assert exit_code_for(plans) == EXIT_COULD_NOT_LOOK
+
+
 class TestUnreadableIsItsOwnAction:
     def test_could_not_determine_the_branch_is_not_filed_as_a_plain_skip(self):
         """String-matching a reason to classify it is how the two get confused."""
