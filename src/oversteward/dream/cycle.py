@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from pathlib import Path
@@ -77,6 +77,7 @@ __all__ = [
     "OpenSetWouldShrink",
     "PendingTranscript",
     "RunResults",
+    "StateNotNamed",
     "Verdict",
     "Worksheet",
     "apply_verdicts",
@@ -95,6 +96,7 @@ __all__ = [
     "gate_candidates",
     "pending_queue_count",
     "queued_hashes",
+    "require_named_state",
     "split_flagged",
 ]
 
@@ -125,6 +127,31 @@ _NEAREST_FILENAME = "nearest_filename"
 
 # What a flat-schema hold takes for the ``confidence`` it never recorded.
 _FLAT_CONFIDENCE = "medium"
+
+
+# ---- per-machine state ------------------------------------------------------
+
+
+class StateNotNamed(RuntimeError):
+    """A store write would take its open set or ledger from a linked worktree's own ``data/dream``."""
+
+
+def require_named_state(named: Mapping[str, str | None], *, root: Path = OVERSTEWARD_ROOT) -> None:
+    """Refuse a write whose state paths were left to default in a linked worktree (OS#703).
+
+    ``named`` maps each option to what the caller gave it, None for nothing. The
+    defaults sit under ``root``, the tree this module was loaded from. In a linked
+    worktree (its ``.git`` is a file) that ``data/dream`` is its own and starts empty,
+    so the review surface rebuilt from it would drop every hold the primary checkout
+    has, and a ledger row written there goes when the worktree does.
+    """
+    missing = [option for option, value in named.items() if value is None]
+    if missing and (root / ".git").is_file():
+        raise StateNotNamed(
+            f"{root} is a linked worktree, whose own data/dream is not the live one: name "
+            f"{' and '.join(missing)} (the primary checkout's), or run from the primary checkout. "
+            "Nothing was written."
+        )
 
 
 # ---- step 1: enumerate unprocessed ------------------------------------------

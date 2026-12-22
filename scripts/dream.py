@@ -42,6 +42,8 @@ from oversteward.stage_health.sources import GithubIssueStates
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = ROOT / "registry.yaml"
+#: The default of a state path a store write reads; see cycle.require_named_state.
+_NAMED_STATE = "this checkout's data/dream; required in a linked worktree"
 
 
 def _format_meta(meta: TranscriptMeta) -> str:
@@ -149,11 +151,12 @@ def _cmd_apply(args: argparse.Namespace) -> int:
 
 
 def _cmd_finalize(args: argparse.Namespace) -> int:
+    cycle.require_named_state({"--ledger": args.ledger})
     lock, holder, trigger = _run_lock(args)
     lock.ensure(holder, trigger)
     results = _read_json(args.results)
     store = MemoryStore(Path(args.store))
-    ledger = ProcessedLedger(Path(args.ledger))
+    ledger = ProcessedLedger(Path(args.ledger or cycle.DEFAULT_LEDGER_PATH))
     flagged, unreadable = cycle.split_flagged(results.get("flagged", []))
     run_results = cycle.RunResults(
         flagged=flagged,
@@ -232,7 +235,13 @@ def _cmd_correction_worklist(args: argparse.Namespace) -> int:
 
 
 def _corrections_ledger(args: argparse.Namespace) -> correction_ledger.CorrectionLedger:
-    return correction_ledger.CorrectionLedger(Path(args.corrections_ledger))
+    default = cycle.DEFAULT_LEDGER_PATH.parent / correction_ledger.FILENAME
+    return correction_ledger.CorrectionLedger(Path(args.corrections_ledger or default))
+
+
+def _flagged_store(args: argparse.Namespace) -> cycle.FlaggedStore:
+    default = cycle.DEFAULT_LEDGER_PATH.parent / cycle.FLAGGED_FILENAME
+    return cycle.FlaggedStore(Path(args.flagged or default))
 
 
 def _read_apply_input(args: argparse.Namespace) -> tuple[list[dict], list]:
@@ -249,6 +258,10 @@ def _cmd_correction_apply(args: argparse.Namespace) -> int:
     if args.aborted is None and not (args.worksheet and args.verdicts):
         print("dream: correction apply needs --worksheet and --verdicts, or --aborted", file=sys.stderr)
         return 2
+    named = {"--corrections-ledger": args.corrections_ledger}
+    if args.aborted is None:
+        named["--flagged"] = args.flagged
+    cycle.require_named_state(named)
     ledger = _corrections_ledger(args)
     rows, verdicts = ([], []) if args.aborted is not None else _read_apply_input(args)
     lock, holder, trigger = _run_lock(args)
@@ -261,7 +274,7 @@ def _cmd_correction_apply(args: argparse.Namespace) -> int:
         context = correction_apply.ApplyContext(
             store=MemoryStore(Path(args.store)),
             ledger=ledger,
-            flagged=cycle.FlaggedStore(Path(args.flagged)),
+            flagged=_flagged_store(args),
             commit=functools.partial(commit_store, Path(args.store_repo)),
             run=run,
             now=now,
@@ -288,8 +301,8 @@ def _cmd_correction_probe(args: argparse.Namespace) -> int:
 def _add_corrections_ledger_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--corrections-ledger",
-        default=str(cycle.DEFAULT_LEDGER_PATH.parent / correction_ledger.FILENAME),
-        help="correction ledger path (default: data/dream)",
+        default=None,
+        help=f"correction ledger path (default: data/dream; `apply`: {_NAMED_STATE})",
     )
 
 
@@ -317,8 +330,8 @@ def _add_correction_subparser(sub: argparse._SubParsersAction) -> None:
     app.add_argument("--store-repo", default=str(cycle.DEFAULT_STORE_REPO))
     app.add_argument(
         "--flagged",
-        default=str(cycle.DEFAULT_LEDGER_PATH.parent / cycle.FLAGGED_FILENAME),
-        help="open-set path (default: ledger sibling)",
+        default=None,
+        help=f"open-set path (default: {_NAMED_STATE})",
     )
     _add_corrections_ledger_arg(app)
     _add_lock_args(app)
@@ -331,10 +344,11 @@ def _add_correction_subparser(sub: argparse._SubParsersAction) -> None:
 
 
 def _cmd_drain(args: argparse.Namespace) -> int:
+    cycle.require_named_state({"--flagged": args.flagged})
     lock, holder, trigger = _run_lock(args)
     acquired = lock.ensure(holder, trigger)
     store = MemoryStore(Path(args.store))
-    flagged_store = cycle.FlaggedStore(Path(args.flagged))
+    flagged_store = _flagged_store(args)
     keys = args.key or None
     result = cycle.drain_flagged(store, flagged_store, keys=keys)
     if not args.no_commit and result.drained:
@@ -620,7 +634,7 @@ def _add_cycle_subparser(sub: argparse._SubParsersAction) -> None:
     fin.add_argument("--results", required=True, help="merged flagged/written/transcripts JSON")
     fin.add_argument("--store", default=str(cycle.DEFAULT_STORE_PATH))
     fin.add_argument("--store-repo", default=str(cycle.DEFAULT_STORE_REPO))
-    fin.add_argument("--ledger", default=str(cycle.DEFAULT_LEDGER_PATH))
+    fin.add_argument("--ledger", default=None, help=f"processed ledger (default: {_NAMED_STATE})")
     fin.add_argument("--queue", default=str(cycle.DEFAULT_QUEUE_PATH))
     fin.add_argument("--flagged", default=None, help="open-set path (default: ledger sibling)")
     fin.add_argument("--message", default=None, help="override the doc-only commit message")
@@ -641,8 +655,8 @@ def _add_cycle_subparser(sub: argparse._SubParsersAction) -> None:
     drn.add_argument("--store-repo", default=str(cycle.DEFAULT_STORE_REPO))
     drn.add_argument(
         "--flagged",
-        default=str(cycle.DEFAULT_LEDGER_PATH.parent / cycle.FLAGGED_FILENAME),
-        help="open-set path (default: ledger sibling)",
+        default=None,
+        help=f"open-set path (default: {_NAMED_STATE})",
     )
     drn.add_argument("--no-commit", action="store_true", help="rebuild the surface but do not commit")
     _add_lock_args(drn)
@@ -673,7 +687,7 @@ def main(argv: list[str], correction_sources: correction.Sources | None = None) 
     except runlock.Locked as exc:
         print(f"dream: skipped — {exc}", file=sys.stderr)
         return 3
-    except runlock.LockUnreadable as exc:
+    except (runlock.LockUnreadable, cycle.StateNotNamed) as exc:
         print(f"dream: {exc}", file=sys.stderr)
         return 2
     except (StandingOrdersOverBudget, cycle.OpenSetWouldShrink) as exc:

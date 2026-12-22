@@ -77,6 +77,34 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 # ---- §3 store ----------------------------------------------------------------
 
+#: The top-level frontmatter keys :class:`MemoryFile` has a field for.
+_KNOWN_KEYS = ("name", "description", "metadata")
+
+
+def _unknown_frontmatter(text: str, front: dict[str, Any]) -> str:
+    """The text of every top-level key in ``front`` that no field holds, in file order.
+
+    Taken from ``text`` line for line, so quoting, comments and indentation survive.
+    Where the lines do not read back as the same values on their own (two keys on
+    one line, an alias to an anchor elsewhere) the values are kept and re-dumped.
+    """
+    unknown = {key: value for key, value in front.items() if key not in _KNOWN_KEYS}
+    if not unknown:
+        return ""
+    lines = text.split("\n")
+    keys = [key for key, _value in yaml.compose(text, Loader=yaml.SafeLoader).value]
+    ends = [key.start_mark.line for key in keys[1:]] + [len(lines)]
+    kept = "\n".join(
+        "\n".join(lines[key.start_mark.line : end])
+        for key, end in zip(keys, ends, strict=True)
+        if key.value not in _KNOWN_KEYS
+    )
+    try:
+        same = yaml.safe_load(kept) == unknown
+    except yaml.YAMLError:
+        same = False
+    return kept if same else yaml.safe_dump(unknown, sort_keys=False, allow_unicode=True).rstrip("\n")
+
 
 @dataclass
 class MemoryFile:
@@ -85,7 +113,10 @@ class MemoryFile:
     ``name`` is the slug (and the ``<slug>.md`` filename stem); ``description`` is
     the one-line recall hook the judge compares against; ``metadata`` carries the
     §3 typed fields. ``body`` is the Markdown after the frontmatter. ``filename``
-    is the basename it was read from (or will be written to).
+    is the basename it was read from (or will be written to). ``extra`` is the
+    frontmatter text of the top-level keys no field holds (a note written by hand
+    or by another tool carries ``type`` or ``originSessionId`` there); ``render``
+    writes it back after ``metadata``, so a write never drops them (OS#700).
     """
 
     name: str
@@ -93,6 +124,7 @@ class MemoryFile:
     metadata: dict[str, Any]
     body: str
     filename: str
+    extra: str = ""
 
     @classmethod
     def parse(cls, text: str, filename: str) -> MemoryFile:
@@ -120,12 +152,15 @@ class MemoryFile:
             metadata=metadata,
             body=match.group(2),
             filename=filename,
+            extra=_unknown_frontmatter(match.group(1), front),
         )
 
     def render(self) -> str:
         """Serialize back to frontmatter + body text, ready to write to disk."""
         front = {"name": self.name, "description": self.description, "metadata": self.metadata}
         dumped = yaml.safe_dump(front, sort_keys=False, allow_unicode=True).rstrip("\n")
+        if self.extra:
+            dumped = f"{dumped}\n{self.extra}"
         body = self.body if self.body.endswith("\n") or not self.body else self.body
         return f"---\n{dumped}\n---\n\n{body.lstrip(chr(10))}"
 
