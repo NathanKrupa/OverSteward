@@ -10,12 +10,14 @@ Two questions, both raised by OS#674 (AG#2736, 2026-11-07):
   orchestrator. The transcript records it: a ``PreToolUse`` hook attachment
   carrying the ``ask`` for a ``tool_use`` id, and no ``tool_result`` for that id
   after it. AG#2736 sat that way from 03:52 to 10:36 UTC. A prompt the harness
-  raises by its own permission rules, with no hook involved, leaves no such
-  attachment, and this does not see it.
+  raises by its own permission rules leaves no such attachment (OS#860), only a
+  call with no result and a transcript that stops growing. That shape is read as
+  held once it is older than any foreground command may run: see
+  :func:`silent_call` for what it cannot tell apart.
 * **Was ``duration_seconds`` measured?** That agent reported 9000 for a run of
   about 27,060 seconds. A duration is measured when it equals the difference of
   the ``started_at`` and ``ended_at`` stamps the report carries, and, given the
-  transcript, when it agrees with the span of the transcript's own timestamps.
+  transcript, when it agrees with the span of the agent's own turns in it.
 """
 
 from __future__ import annotations
@@ -37,6 +39,18 @@ ASK = "ask"
 #: its stamps a little after its first entry and a little before its last.
 SPAN_TOLERANCE_S = 300
 
+#: Minutes a transcript may stand still on an unanswered call before the call is
+#: read as held. It has to exceed the longest legitimate wait, and the Bash tool
+#: caps a foreground command at 10 minutes. The hook ``ask`` keeps its
+#: own, shorter threshold: that prompt is on record and needs no inference.
+SILENT_MIN = 13.0
+
+#: Tools that run another agent, so a call with no result for hours is at work.
+NESTED_AGENT_TOOLS = frozenset({"Agent", "Task"})
+
+#: The tool whose call carries an agent's final report.
+HANDBACK_TOOL = "SubagentHandback"
+
 
 class TranscriptUnreadable(RuntimeError):
     """A transcript that could not be read or parsed — never "nothing pending"."""
@@ -44,12 +58,17 @@ class TranscriptUnreadable(RuntimeError):
 
 @dataclass(frozen=True)
 class PendingPrompt:
-    """A tool call the hook sent to a confirmation prompt that nobody answered."""
+    """A tool call that nobody answered: one a hook asked about, or a silent one.
+
+    ``tool`` is set for a silent call alone, whose prompt is inferred; ``asked_at``
+    is then the last time its transcript moved.
+    """
 
     transcript: str
     tool_use_id: str
     asked_at: datetime
     reason: str
+    tool: str = ""
 
     def age_min(self, now: datetime) -> float:
         return (now - self.asked_at).total_seconds() / 60.0
@@ -131,17 +150,68 @@ def _ask_reason(entry: Mapping) -> tuple[str, str] | None:
     return str(attachment.get("toolUseID", "")), (reason[0] if reason else ASK)
 
 
-def _answered_ids(entry: Mapping) -> set[str]:
-    """The ``tool_use`` ids a user entry carries results for."""
+def _blocks(entry: Mapping, kind: str) -> list[Mapping]:
+    """The content blocks of type ``kind`` in an entry's message."""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, Mapping) else None
     if not isinstance(content, list):
-        return set()
-    return {
-        str(block.get("tool_use_id"))
-        for block in content
-        if isinstance(block, Mapping) and block.get("type") == "tool_result"
-    }
+        return []
+    return [b for b in content if isinstance(b, Mapping) and b.get("type") == kind]
+
+
+def _answered_ids(entry: Mapping) -> set[str]:
+    """The ``tool_use`` ids a user entry carries results for."""
+    return {str(block.get("tool_use_id")) for block in _blocks(entry, "tool_result")}
+
+
+def _is_own_turn(entry: Mapping) -> bool:
+    return entry.get("type") == "assistant"
+
+
+def silent_call(entries: Iterable[Mapping], transcript: str = "") -> PendingPrompt | None:
+    """The call the agent's newest turn is waiting on, or None when it waits on none.
+
+    The clock is the last time the transcript moved, not the call's own stamp:
+    calls made in one turn run one after another, so a call may wait far longer
+    than a foreground command can run while those before it finish. For the same
+    reason the call named is the first unanswered one. A message sent to the agent
+    is not movement, since a held agent does not read it.
+
+    Nothing here says why a call is silent. A permission prompt, an agent whose
+    session died and a laptop that slept through the call all look the same. A
+    turn waiting on a nested agent is never reported, so neither is a call held
+    behind one.
+    """
+    turn: object = None
+    waiting: dict[str, str] = {}
+    moved: Mapping | None = None
+    for entry in entries:
+        if _is_own_turn(entry):
+            message = entry.get("message")
+            this = message.get("id") if isinstance(message, Mapping) else None
+            if this is None or this != turn:
+                waiting = {}  # the agent went on to a new turn, so older calls are settled
+            turn = this
+            for block in _blocks(entry, "tool_use"):
+                waiting[str(block.get("id"))] = str(block.get("name"))
+        elif entry.get("type") == "user" and (answered := _answered_ids(entry)):
+            for tool_use_id in answered:
+                waiting.pop(tool_use_id, None)
+        else:
+            continue
+        moved = entry
+    if moved is None or not waiting:
+        return None
+    tool_use_id, tool = next(iter(waiting.items()))
+    if tool in NESTED_AGENT_TOOLS:
+        return None
+    try:
+        stamp = parse_stamp(str(moved["timestamp"]))
+    except (KeyError, ValueError) as error:
+        raise TranscriptUnreadable(
+            f"{transcript}: the newest turn carries no readable timestamp"
+        ) from error
+    return PendingPrompt(transcript, tool_use_id, stamp, "no result", tool)
 
 
 def pending_prompts(entries: Iterable[Mapping], transcript: str = "") -> list[PendingPrompt]:
@@ -175,9 +245,19 @@ def recent_transcripts(
     watches the agents it launched and not another session's. A held agent
     writes nothing while it waits, so the window must outlast the longest hold
     worth reporting; it bounds the sweep, not the detection.
+
+    Raises ``ValueError`` for a ``session`` that is not an id, or that has no
+    ``subagents`` directory: an id that names nothing is not an empty session.
     """
     if session is not None and (session in {"", ".", ".."} or set(session) & set("/\\*?[]")):
         raise ValueError(f"session {session!r} is not a session id")
+    if session is not None and not any(p.is_dir() for p in root.glob(f"*/{session}/subagents")):
+        raise ValueError(
+            f"session {session!r} has no subagents directory under {root}. --session takes the "
+            "session's UUID, the name of its transcript (<project>/<uuid>.jsonl), which Bash "
+            "prints as $CLAUDE_CODE_SESSION_ID; the number in a scratchpad path is not it. If "
+            "the UUID is right, the session has launched no subagent yet"
+        )
     cutoff = now.timestamp() - window_hours * 3600
     recent = []
     for path in root.glob(f"*/{session or '*'}/subagents/agent-*.jsonl"):
@@ -190,11 +270,30 @@ def recent_transcripts(
     return sorted(recent)
 
 
+def _carries_report(entry: Mapping) -> bool:
+    """Whether ``entry`` hands back a report that states a duration."""
+    return any(
+        block.get("name") == HANDBACK_TOOL and "duration_seconds" in str(block.get("input"))
+        for block in _blocks(entry, "tool_use")
+    )
+
+
 def transcript_span_s(entries: Iterable[Mapping]) -> float | None:
-    """Seconds from the first timestamped entry to the last; None if fewer than two."""
-    stamps = [parse_stamp(str(e["timestamp"])) for e in entries if e.get("timestamp")]
-    if len(stamps) < 2:
+    """Seconds from the agent's first own turn to its last; None if fewer than two.
+
+    Only the agent's own turns count. A background subagent's transcript can open
+    with messages queued for the session hours before the agent was launched, and
+    can gain a notification after it returned (OS#885). An agent woken by such a
+    notification takes further turns, so the span ends at the last hand-back that
+    carries a report, where there is one.
+    """
+    own = [e for e in entries if _is_own_turn(e) and e.get("timestamp")]
+    reports = [number for number, entry in enumerate(own, start=1) if _carries_report(entry)]
+    if reports:
+        own = own[: reports[-1]]
+    if len(own) < 2:
         return None
+    stamps = [parse_stamp(str(entry["timestamp"])) for entry in own]
     return (max(stamps) - min(stamps)).total_seconds()
 
 
@@ -214,7 +313,7 @@ def duration_problems(report: Mapping, span_s: float | None = None) -> list[str]
     """Why ``report``'s ``duration_seconds`` is not a measurement; empty when it is.
 
     It must equal ``ended_at - started_at`` to the second. When ``span_s`` (the
-    transcript's own span) is given, it must also agree with that within
+    span of the agent's turns in its transcript) is given, it must also agree with that within
     :data:`SPAN_TOLERANCE_S`, so a pair of stamps written to fit an estimate
     fails as well.
     """
@@ -247,15 +346,40 @@ class Sweep:
     blocked: tuple[PendingPrompt, ...]
 
 
-def sweep(paths: Sequence[Path], now: datetime, warn_min: float) -> Sweep:
-    """Read every transcript in ``paths`` and collect the prompts held past ``warn_min``.
+def held_calls(
+    entries: Sequence[Mapping],
+    now: datetime,
+    warn_min: float,
+    silent_min: float = SILENT_MIN,
+    transcript: str = "",
+) -> list[PendingPrompt]:
+    """The hook prompts held past ``warn_min``, then the call silent past ``silent_min``.
+
+    A call a hook asked about is judged by ``warn_min`` alone and named once.
+    """
+    held = blocked_prompts(entries, now, warn_min, transcript)
+    asked = {prompt.tool_use_id for prompt in pending_prompts(entries)}
+    silent = silent_call(entries, transcript)
+    if (
+        silent is not None
+        and silent.tool_use_id not in asked
+        and silent.age_min(now) >= silent_min
+    ):
+        held.append(silent)
+    return held
+
+
+def sweep(
+    paths: Sequence[Path], now: datetime, warn_min: float, silent_min: float = SILENT_MIN
+) -> Sweep:
+    """Read every transcript in ``paths`` and collect what :func:`held_calls` finds.
 
     Raises :class:`TranscriptUnreadable` on the first transcript that cannot be
     read, so a sweep that could not look never reports a clear result.
     """
     blocked: list[PendingPrompt] = []
     for path in paths:
-        blocked.extend(blocked_prompts(read_entries(path), now, warn_min, str(path)))
+        blocked.extend(held_calls(read_entries(path), now, warn_min, silent_min, str(path)))
     return Sweep(len(paths), tuple(blocked))
 
 
@@ -265,6 +389,7 @@ def watch(
     for_min: float,
     poll_sec: float,
     *,
+    silent_min: float = SILENT_MIN,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleeper: Callable[[float], None] = time.sleep,
 ) -> Sweep:
@@ -276,7 +401,7 @@ def watch(
     start = clock()
     while True:
         now = clock()
-        result = sweep(find(now), now, warn_min)
+        result = sweep(find(now), now, warn_min, silent_min)
         if result.blocked or (now - start).total_seconds() >= for_min * 60:
             return result
         sleeper(poll_sec)

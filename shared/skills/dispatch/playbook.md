@@ -470,7 +470,7 @@ question: "<text>" | null
 notes: "anything unexpected"
 ```
 
-`duration_seconds` is a measurement, never an estimate. The orchestrator checks it with `scripts/dispatch/dispatch_run.py report`. That check fails a report whose duration differs from `ended_at - started_at` by more than a second, or from the transcript's own span by more than 300 seconds. (OS#674: the AG#2736 agent reported 9000 for a run whose transcript spans 27,059 seconds.)
+`duration_seconds` is a measurement, never an estimate. The orchestrator checks it with `scripts/dispatch/dispatch_run.py report`. That check fails a report whose duration differs from `ended_at - started_at` by more than a second, or from the span of the agent's own turns in the transcript by more than 300 seconds. (OS#674: the AG#2736 agent reported 9000 for a run whose transcript spans 27,059 seconds.)
 
 ## Failure Cleanup (always release resources)
 

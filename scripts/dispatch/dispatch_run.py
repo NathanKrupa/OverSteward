@@ -3,12 +3,16 @@
 # ABOUTME: Thin: parse args, call oversteward.dispatch_run, print. Exit codes are in the module docstring.
 """Read dispatched agents' transcripts for what their own reports cannot say (OS#674).
 
-``prompts`` — is any subagent waiting on an ``ask`` prompt nobody will answer?
+``prompts`` — is any subagent waiting on a prompt nobody will answer?
 
-* **0** — measured: no prompt held past ``--warn-min`` (prints the count checked).
-* **3** — alert: at least one prompt held; each is named with its transcript.
+Held means a hook's ``ask`` unanswered for ``--warn-min``, or any other call with no
+result while its transcript stood still for ``--silent-min`` (OS#860).
+
+* **0** — measured: nothing held (prints the count checked).
+* **3** — alert: at least one call held; each is named with its transcript.
 * **1** — a transcript could not be read.
-* **2** — nothing to look at: no subagent transcript in the window.
+* **2** — nothing to look at: no subagent transcript in the window, or ``--session``
+  names no session with subagents.
 
 ``report`` — was the YAML report's ``duration_seconds`` measured?
 
@@ -29,6 +33,20 @@ from oversteward import dispatch_run
 DEFAULT_ROOT = Path.home() / ".claude" / "projects"
 
 
+def _describe(held: dispatch_run.PendingPrompt, now: datetime) -> str:
+    since = f"{held.asked_at:%Y-%m-%dT%H:%M:%SZ}"
+    if held.tool:
+        return (
+            f"{held.tool} call {held.tool_use_id} has no result and the transcript has not "
+            f"moved for {held.age_min(now):.0f}m, since {since}. No foreground command runs "
+            "that long, so it is probably on a permission prompt"
+        )
+    return (
+        f"tool call {held.tool_use_id} has waited {held.age_min(now):.0f}m on a "
+        f"confirmation prompt since {since} ({held.reason})"
+    )
+
+
 def _prompts(args: argparse.Namespace) -> int:
     def find(now: datetime) -> list[Path]:
         if args.transcript:
@@ -37,10 +55,12 @@ def _prompts(args: argparse.Namespace) -> int:
 
     try:
         if args.watch:
-            result = dispatch_run.watch(find, args.warn_min, args.for_min, args.poll_sec)
+            result = dispatch_run.watch(
+                find, args.warn_min, args.for_min, args.poll_sec, silent_min=args.silent_min
+            )
         else:
             now = datetime.now(UTC)
-            result = dispatch_run.sweep(find(now), now, args.warn_min)
+            result = dispatch_run.sweep(find(now), now, args.warn_min, args.silent_min)
     except dispatch_run.TranscriptUnreadable as error:
         print(f"could not read a transcript: {error}")
         return 1
@@ -52,11 +72,7 @@ def _prompts(args: argparse.Namespace) -> int:
         return 2
     now = datetime.now(UTC)
     for held in result.blocked:
-        print(
-            f"BLOCKED {held.transcript}: tool call {held.tool_use_id} has waited "
-            f"{held.age_min(now):.0f}m on a confirmation prompt since "
-            f"{held.asked_at:%Y-%m-%dT%H:%M:%SZ} ({held.reason})"
-        )
+        print(f"BLOCKED {held.transcript}: {_describe(held, now)}")
     print(f"{len(result.blocked)} held prompt(s) across {result.checked} transcript(s) checked")
     return 3 if result.blocked else 0
 
@@ -67,6 +83,8 @@ def _report(args: argparse.Namespace) -> int:
         span = None
         if args.transcript:
             span = dispatch_run.transcript_span_s(dispatch_run.read_entries(args.transcript))
+            if span is None:
+                raise ValueError(f"{args.transcript} holds fewer than two turns of the agent's own")
     except (OSError, ValueError, dispatch_run.TranscriptUnreadable) as error:
         print(f"could not read: {error}")
         return 2
@@ -84,8 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
     prompts = sub.add_parser("prompts", help="find a subagent held on a confirmation prompt")
     prompts.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     prompts.add_argument("--transcript", action="append", help="check only this transcript")
-    prompts.add_argument("--session", help="check only this session's subagents (its id)")
-    prompts.add_argument("--warn-min", type=float, default=10.0)
+    prompts.add_argument(
+        "--session", help="check only this session's subagents (its UUID, $CLAUDE_CODE_SESSION_ID)"
+    )
+    prompts.add_argument("--warn-min", type=float, default=10.0,
+                         help="minutes a hook's ask may go unanswered")
+    prompts.add_argument("--silent-min", type=float, default=dispatch_run.SILENT_MIN,
+                         help="minutes any other call may hold its transcript still")
     prompts.add_argument("--window-hours", type=float, default=24.0)
     prompts.add_argument("--watch", action="store_true", help="poll until held or --for-min")
     prompts.add_argument("--for-min", type=float, default=480.0)

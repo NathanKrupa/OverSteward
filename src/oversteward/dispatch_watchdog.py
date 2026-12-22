@@ -25,8 +25,13 @@ same until then (OS#632). The signals, any of which counts as movement:
 
 None of them depends on a heartbeat push (OS#569). A reading that could not be
 taken (``None``) carries the previous reading forward, so a network blip on the
-remote probe is never mistaken for movement. The run is finished once a
-worktree that was seen is gone: the agent tears it down at the end of every run.
+remote probe is never mistaken for movement.
+
+An agent that splits its work continues in ``dispatch-<n>-<suffix>``, so every such
+sibling is read beside the base and the run is finished only when none is left
+(OS#883). An agent given several issues moves on to a worktree named for another
+number, which this cannot attribute to it; :func:`finish_note` names whatever other
+dispatch worktrees are live, so a finished watch is not read as a finished agent.
 """
 
 from __future__ import annotations
@@ -47,6 +52,9 @@ DEFAULT_WARN_MIN = 60
 DEFAULT_POLL_SEC = 60
 WORKTREE_DIR = Path(".claude") / "worktrees"
 VERIFY_MARKER = ".verify-marker"
+#: Scratch worktrees made beside a dispatch worktree. They outlive an agent that
+#: died, so they never count as its work.
+SCRATCH_SUFFIXES = (".baseline", ".review")
 _GIT_TIMEOUT_S = 30
 
 #: Exit codes: the run ended (its worktree was torn down), it stalled, or the
@@ -82,6 +90,37 @@ class ProgressVerdict:
 def worktree_path(checkout: Path, issue: int) -> Path:
     """The dispatch worktree the playbook (step 5) creates for ``issue``."""
     return checkout / WORKTREE_DIR / f"dispatch-{issue}"
+
+
+def _is_dispatch(path: Path) -> bool:
+    return path.is_dir() and path.suffix not in SCRATCH_SUFFIXES
+
+
+def live_worktrees(base: Path) -> list[Path]:
+    """The run's worktrees on disk: ``base`` and every ``<base>-<suffix>``."""
+    found = [base, *sorted(base.parent.glob(f"{base.name}-*"))]
+    return [path for path in found if _is_dispatch(path)]
+
+
+def other_dispatches(base: Path) -> list[str]:
+    """Names of the checkout's live dispatch worktrees that are not this run's."""
+    ours = live_worktrees(base)
+    found = sorted(base.parent.glob("dispatch-[0-9]*"))
+    return [path.name for path in found if _is_dispatch(path) and path not in ours]
+
+
+def finish_note(others: Iterable[str]) -> str:
+    """What a finished watch still cannot say, for the session that reads it."""
+    names = ", ".join(others)
+    if names:
+        return (
+            f"still live in this checkout: {names}. An agent given several issues may have "
+            "moved on there: arm the watch with that number"
+        )
+    return (
+        "no other dispatch worktree is live in this checkout. The worktree ended, which is "
+        "not proof that the agent did"
+    )
 
 
 def checkout_for(full_name: str, contexts: Iterable[Mapping]) -> Path | None:
@@ -121,11 +160,11 @@ def assess_dispatch_progress(
 ) -> ProgressVerdict:
     """Decide dispatch health from what moved and how long nothing has.
 
-    A worktree seen and now gone is a finished run. Any moved signal is
+    Worktrees seen and now all gone are a finished run. Any moved signal is
     progress. Nothing moved for ``warn_min`` is a probable silent loop.
     """
     if worktree_seen and not worktree_present:
-        return ProgressVerdict("finished", False, "the dispatch worktree was torn down")
+        return ProgressVerdict("finished", False, "every dispatch worktree was torn down")
     if moved:
         return ProgressVerdict("progressing", False, "moved: " + ", ".join(moved))
     if idle_min >= warn_min:
@@ -182,23 +221,35 @@ def remote_branches(full_name: str, issue: int, *, runner: Callable = subprocess
     return getattr(result, "stdout", "").strip()
 
 
+#: The signals read from a worktree's own files.
+_LOCAL = ("commit", "review files", "verify marker")
+
+
+def _worktree_marks(worktree: Path, runner: Callable) -> dict[str, str | None]:
+    readings = (_head(worktree, runner), _review_files(worktree), _mtime(worktree / VERIFY_MARKER))
+    return dict(zip(_LOCAL, readings, strict=True))
+
+
 def read_snapshot(
     worktree: Path,
     remote_probe: Callable[[], str | None],
     *,
     runner: Callable = subprocess.run,
 ) -> ProgressSnapshot:
-    """Read every signal once."""
-    present = worktree.is_dir()
-    return ProgressSnapshot(
-        worktree_present=present,
-        marks={
-            "commit": _head(worktree, runner) if present else "",
-            "review files": _review_files(worktree) if present else "",
-            "verify marker": _mtime(worktree / VERIFY_MARKER) if present else "",
-            "remote branch": remote_probe(),
-        },
-    )
+    """Read every signal once, in ``worktree`` and in each of its ``-<suffix>`` siblings.
+
+    The base's marks keep their plain names; a sibling's carry its own. A sibling's
+    marks take their baseline when it appears, so ``worktrees`` is what moves then.
+    """
+    live = live_worktrees(worktree)
+    marks = _worktree_marks(worktree, runner) if worktree in live else dict.fromkeys(_LOCAL, "")
+    marks["remote branch"] = remote_probe()
+    for sibling in live:
+        if sibling != worktree:
+            read = _worktree_marks(sibling, runner)
+            marks.update({f"{signal} ({sibling.name})": mark for signal, mark in read.items()})
+    marks["worktrees"] = " ".join(path.name for path in live)
+    return ProgressSnapshot(worktree_present=bool(live), marks=marks)
 
 
 def watch(
