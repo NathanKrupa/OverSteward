@@ -15,8 +15,16 @@ case "$name" in
     "") usage >&2; exit 2 ;;
     -*) echo "Not a session name: '$name' starts with '-'." >&2; usage >&2; exit 2 ;;
 esac
-# git allows a branch called session/--help, so the dash is refused above; every
-# other rule for a branch name is git's own.
+# git allows a branch called session/--help, so the dash is refused above. It allows
+# session/@ too, but not a worktree directory called @: `git worktree add` makes the
+# branch, then fails and leaves it behind. Every other rule is git's own.
+case "$name" in
+    @ | */@)
+        echo "Not a session name: git makes no worktree in a directory called '@'." >&2
+        usage >&2
+        exit 2
+        ;;
+esac
 if ! git check-ref-format --branch "session/$name" >/dev/null 2>&1; then
     echo "Not a session name: git refuses 'session/$name' as a branch." >&2
     usage >&2
@@ -47,7 +55,9 @@ if [ -z "$base" ]; then
     if git -C "$root" rev-parse --verify --quiet origin/staging >/dev/null; then
         base="origin/staging"
     else
-        default="$(git -C "$root" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/@@')"
+        # A repo that was never cloned has no origin/HEAD, and symbolic-ref then exits
+        # 1: without `|| true`, `set -e` ends the script here and says nothing.
+        default="$(git -C "$root" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's@^refs/remotes/@@' || true)"
         base="${default:-origin/main}"
     fi
 fi
