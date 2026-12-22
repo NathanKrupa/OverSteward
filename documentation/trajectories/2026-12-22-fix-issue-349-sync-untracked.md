@@ -44,9 +44,10 @@ state file.
 
 - [functional] Real git fixtures for the fast-forward cases — they measured git's refusal rather than a stub's idea of it
 
-## What didn't  (cost: trivial)
+## What didn't  (cost: small)
 
 - [tooling][trivial] The trunk-pull guard refused a heredoc whose body was docstring text naming the pull command → remedy: write such text with the file tool
+- [process][small] A push chained to a heredoc holding the PR body was held 13 minutes on a prompt nobody could answer → remedy: write bodies with the file tool and push in a command of its own
 
 ## What was learned
 
@@ -60,5 +61,4 @@ state file.
 ## Open threads
 
 - Git overwrites ignored files on a fast-forward, and a failed fetch still reads as `current`. Both predate this change.
-- The comments in `shared/scripts/dev/sync-repos.service` still say it never touches a dirty tree and exits 0 on a partial result. The unit was out of bounds for this pickup.
 - Whether `uv.lock` is committed or ignored across the estate is Nathan's call, noted on the issue.
