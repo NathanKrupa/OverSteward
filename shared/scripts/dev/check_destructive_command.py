@@ -33,7 +33,7 @@ Three decision classes, checked in the order 1, 3, 2:
    gate or a test runner matches every worktree's on the machine, another
    agent's included, so it is denied and the message names the safe form:
    ``kill <pid>``, after the process's working directory is seen to be this
-   worktree.
+   worktree. It knows the names in ``_GATE_NAME`` and no others.
 
 On a class-2 match the hook does NOT hard-deny — ``careful.md`` is a confirm
 gate, not a wall. It emits an ``ask`` permission decision on stdout with a
@@ -1622,7 +1622,7 @@ def _match_hook_evasion(command: str, search_path: str = "") -> tuple[str, str] 
 _KILL_BY_NAME = frozenset({"pkill", "killall"})
 # What every worktree's gate is called. Square brackets are dropped before the
 # search, because ``[p]ytest`` is how a pattern is written to miss its own shell.
-_GATE_NAME = re.compile(r"\b(?:verify|pytest|make)\b|scripts/ci")
+_GATE_NAME = re.compile(r"\b(?:verify|pytest|make|run-local)\b|scripts/ci")
 _BRACKETS = str.maketrans("", "", "[]")
 
 

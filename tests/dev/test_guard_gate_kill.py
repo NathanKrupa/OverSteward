@@ -32,6 +32,7 @@ def _decide(command: str) -> tuple[str, str]:
     [
         "pkill -f scripts/ci/verify.sh",
         "pkill -f scripts/ci/run-local.sh",
+        "pkill -f run-local.sh",
         "pkill -f 'make verify'",
         "pkill -f pytest",
         "pkill -9 -f '.venv/bin/python -m pytest tests'",

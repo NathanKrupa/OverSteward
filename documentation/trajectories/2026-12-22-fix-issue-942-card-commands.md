@@ -9,6 +9,7 @@ issues:
   - oversteward#857
   - oversteward#773
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown (harness: 183887 cache-write, 1535829 cache-read, 17052 output)
 ---
 
 # Trajectory — The cards prescribe commands an unattended agent can run
@@ -46,12 +47,14 @@ targets in the doctrine with the ones the cards run, so both had to move togethe
 ## What didn't  (cost: minutes)
 
 - [process][minutes] A Python script that writes a regex into another file turned `\b` into a backspace character, and the hook then matched only one of its four names → remedy: hold replacement text holding a backslash in a raw string; the refusal fixtures caught it, one per name
+- [process][minutes] A scanner for a forbidden command knew one spelling of it: a quoted issue number and `.` for `source` both passed → remedy: list the shell's synonyms and quotings as fixtures before writing the pattern
 - [process][trivial] New card prose named the full gate ahead of the findings step, which the card tests refuse → remedy: run `tests/test_agent_cards.py` after any card edit, prose included
 
 ## What was learned
 
 - [functional] The hook reads a top-level heredoc's body as commands, and one inside `"$(cat <<…)"` as data; a new rule inherits that → promote: none
 - [process] A card that names a hook as the control must say where that hook is registered, or it promises a refusal that never comes → promote: none
+- [process] That no command loads a file is not that no gate reads it: code can look in its parent directories, and a worktree sits beneath its primary checkout → promote: none
 
 ## Tools
 

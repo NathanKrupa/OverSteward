@@ -245,7 +245,9 @@ directory, so the wait never ends (OS#868, OS#747).
 `readlink /proc/<pid>/cwd` prints your own worktree. Never `pkill` or `killall` a
 gate or a test runner: the name matches every worktree's gate on this machine,
 another agent's included. In a session started from OverSteward,
-`check_destructive_command.py` refuses it; elsewhere nothing does.
+`check_destructive_command.py` refuses it for the names `verify`, `pytest`,
+`make`, `run-local` and `scripts/ci`; other spellings pass, and elsewhere
+nothing refuses any.
 
 **Write prose with the Write tool, never an unquoted heredoc** (OS#580). The
 shell runs whatever such a heredoc holds in backticks: a trajectory note written

@@ -43,8 +43,11 @@ def test_there_are_documents_to_check() -> None:
 
 # --- gh issue view / gh pr view (OS#942) -------------------------------------
 
-#: One view command, to the end of its line, its quotes or its part of a pipeline.
-VIEW = re.compile(r"gh (?:issue|pr) view[^\n`\"';|&)]*")
+#: One view command and its words, to the end of its line, its quotes or its part of a
+#: pipeline. A quoted word is a word; a closing quote around the whole command ends it.
+VIEW = re.compile(
+    r"""gh(?: (?:-R|--repo)[ =]\S+)? (?:issue|pr) view(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|[^\s`"';|&)]+))*"""
+)
 #: What makes a mention of the command a use of it: a number, a placeholder or an option.
 VIEW_ARGUMENT = re.compile(r"[<$\d]|--")
 
@@ -62,6 +65,9 @@ def bare_views(text: str) -> list[str]:
         "gh pr view <n> --repo <owner>/<name>\n",
         'probe: "gh pr view 1853 --repo NathanKrupa/aigranthelper"',
         "gh issue view $N",
+        'gh issue view "$N" --repo o/r --comments',
+        "gh issue view '5' --comments",
+        "gh -R o/r issue view 5",
         "(`gh issue view … --comments`)",
         "gh issue view <n> \\\n  --repo o/r\n--json body",
     ],
@@ -74,6 +80,7 @@ def test_the_view_forms_that_fail_are_found(text: str) -> None:
     "text",
     [
         "gh issue view <n> --repo o/r \\\n  --json number,body",
+        'gh -R o/r issue view "$N" --json body',
         "$(gh issue view <n> --json body --jq '.body | length')",
         "re-polling `gh pr view` by hand",
     ],
@@ -100,7 +107,9 @@ def test_the_playbook_reads_every_part_of_the_issue_and_a_failed_read_as_one() -
 
 #: A checkout's own env file handed to a command: named by an option, copied, linked or sourced.
 CHECKOUT_ENV = re.compile(
-    r"--env-file[ =]\S*\.env(?![\w.])|\b(?:cp|ln|source)\b[^\n`]*/\.env(?![\w.])"
+    r"--env-file[ =]\S*\.env(?![\w.])"
+    r"|(?:\b(?:cp|ln|source)\b|(?:^|[\s;&(`])\.[ \t])[^\n`]*/\.env(?![\w.])",
+    re.MULTILINE,
 )
 
 
@@ -112,6 +121,8 @@ CHECKOUT_ENV = re.compile(
         "with_test_env.py \\\n    --env-file /home/x/.env pytest",
         "cp <repo-primary-checkout>/.env <worktree-path>/.env",
         "source /home/x/.env",
+        ". /home/x/.env",
+        "cd repo && . ./.env",
     ],
 )
 def test_a_command_given_a_checkouts_env_file_is_found(text: str) -> None:
