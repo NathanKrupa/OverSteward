@@ -6,6 +6,7 @@ issues:
   - oversteward#551
 session_kind: in-session-pickup
 duration: "1h"
+reviewer: PASS-WITH-FINDINGS findings=7 tokens=unknown
 ---
 
 # Trajectory: the dispatch playbook waits for the checks before it merges
