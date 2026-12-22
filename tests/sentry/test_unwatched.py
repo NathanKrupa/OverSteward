@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
 
-from oversteward.sentry.triage import TriageStore
+from oversteward.sentry.triage import TriageStore, sweep
 
 from .fakes import AG, AG_1, GS
 from .test_sentry_triage_cli import SWEEP, _load_cli
@@ -17,6 +18,7 @@ from .wire import (
     BACKOFF,
     MONITOR_OVER_QUOTA,
     OVER_QUOTA,
+    PROJECT_IDS,
     UNKNOWN_MONITOR,
     SentryWire,
     issue_row,
@@ -37,14 +39,19 @@ def cli():
 
 @pytest.fixture
 def run(cli, tmp_path: Path, capsys):
-    """Sweep one wire; returns ``(exit code, stdout)``. ``check_ins`` are the organization's."""
+    """Sweep one wire; returns ``(exit code, stdout)``. ``check_ins`` are the organization's.
 
-    def _run(check_ins, *, monitors=(NIGHTLY,), by_project=None, errors=HEALTHY, days=None):
+    ``project_errors`` are the error counts every project in ``by_project`` reports.
+    """
+
+    def _run(
+        check_ins, *, monitors=(NIGHTLY,), by_project=None, errors=HEALTHY, days=None, project_errors=None
+    ):
         stats = stats_body(errors, {**HEALTHY, **check_ins})
         if days:
             stats["intervals"] = days
         project_stats = {
-            slug: rows if isinstance(rows, Exception) else stats_body(None, rows)
+            slug: rows if isinstance(rows, Exception) else stats_body(project_errors, rows)
             for slug, rows in (by_project or {}).items()
         }
         wire = SentryWire([[issue_row(AG_1)]], stats, monitors=monitors, project_stats=project_stats)
@@ -104,7 +111,43 @@ def test_two_disabled_monitors_in_one_project_explain_its_refusals_once(run) -> 
     assert "8 refused" in out.splitlines()[0]
 
 
+def test_disabled_monitors_in_two_projects_explain_both_projects_refusals(run) -> None:
+    code, out = run(
+        {UNKNOWN_MONITOR: (6, 6, 6, 6)},
+        monitors=[NIGHTLY, monitor_row("weekly-count", project=GS)],
+        by_project={AG: FOUR_A_DAY, GS: {UNKNOWN_MONITOR: (2, 2, 2, 2)}},
+    )
+
+    assert code == 0
+    assert "Not counted: 24 " in _line(out, "Sentry cron check-ins")
+
+
 # --- what it does not -------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", ["ok", "error", "muted"])
+def test_only_a_disabled_monitor_is_unwatched_or_explains_anything(run, status) -> None:
+    code, out = run(FOUR_A_DAY, monitors=[monitor_row("nightly-mail", status)], by_project={AG: FOUR_A_DAY})
+
+    assert code == 1
+    assert "UNWATCHED" not in out
+    assert "16 invalid_monitor" in out.splitlines()[0]
+
+
+def test_a_refusal_under_another_outcome_is_not_explained(run) -> None:
+    """The reason alone does not make it Sentry's refusal of a monitor."""
+    rows = {("abuse", "invalid_monitor"): (4, 4, 4, 4)}
+    code, out = run(rows, by_project={AG: rows})
+
+    assert code == 1
+    assert "16 invalid_monitor" in out.splitlines()[0]
+
+
+def test_a_projects_error_counts_explain_no_check_in(run) -> None:
+    code, out = run(FOUR_A_DAY, by_project={AG: {}}, project_errors=FOUR_A_DAY)
+
+    assert code == 1
+    assert "16 invalid_monitor" in out.splitlines()[0]
 
 
 def test_refusals_with_no_disabled_monitor_anywhere_still_exit_one(run) -> None:
@@ -154,6 +197,17 @@ def test_errors_refused_beside_an_explained_monitor_still_exit_one(run, refusal)
 # --- the two counts are read at different moments ---------------------------
 
 
+def test_each_projects_counts_are_read_before_the_organizations(tmp_path: Path) -> None:
+    """A check-in refused between the reads is then unexplained, never hidden."""
+    wire = SentryWire(monitors=[NIGHTLY, monitor_row("weekly-count", project=GS)])
+    store = TriageStore(tmp_path / "ledger.jsonl", tmp_path / "pending.json")
+    sweep(wire.client(), store, lambda _repo, _number: "OPEN")
+
+    urls = [urllib.parse.urlsplit(request.full_url) for request in wire.requests]
+    read = [urllib.parse.parse_qs(url.query).get("project") for url in urls if "stats_v2" in url.path]
+    assert read == [[PROJECT_IDS[AG]], [PROJECT_IDS[GS]], None]
+
+
 def test_explained_refusals_are_matched_by_date_when_the_window_moves_on(run) -> None:
     """Read just before midnight UTC, the project's window is one day behind the organization's."""
     days = [f"2026-03-0{n}T00:00:00Z" for n in (2, 3, 4, 5)]
@@ -173,6 +227,12 @@ def test_an_organization_count_behind_the_projects_own_is_not_a_refusal(run) -> 
 
 
 # --- could not look ---------------------------------------------------------
+
+
+def test_every_page_of_monitors_is_read() -> None:
+    wire = SentryWire(monitor_pages=[[NIGHTLY], [monitor_row("weekly-count")]])
+
+    assert [monitor.slug for monitor in wire.client().list_monitors()] == ["nightly-mail", "weekly-count"]
 
 
 @pytest.mark.parametrize(

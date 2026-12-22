@@ -87,6 +87,7 @@ class SentryWire:
 
     ``stats`` is the organization's outcomes, ``project_stats`` those of one project by
     slug, and ``monitors`` the cron monitors. Any of them may be an exception to raise.
+    ``monitor_pages`` answers the monitor list in pages instead.
     """
 
     def __init__(
@@ -95,8 +96,10 @@ class SentryWire:
         stats=None,
         *,
         monitors=(),
+        monitor_pages: list[list[dict]] | None = None,
         project_stats: dict | None = None,
     ) -> None:
+        self.monitor_pages = monitor_pages
         self.monitors = monitors
         self.project_stats = {PROJECT_IDS[k]: v for k, v in (project_stats or {}).items()}
         self.pages = pages if pages is not None else [[]]
@@ -112,6 +115,8 @@ class SentryWire:
                 return self._answer(self.project_stats.get(query["project"][0], stats_body()))
             return self._answer(self.stats)
         if url.path.endswith("/monitors/"):
+            if self.monitor_pages is not None:
+                return self._page(self.monitor_pages, query)
             return self._answer(self.monitors)
         if url.path.endswith("/issues/"):
             return self._page(self.pages, query)

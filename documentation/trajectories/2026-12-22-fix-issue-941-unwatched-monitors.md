@@ -5,6 +5,7 @@ branch: fix/issue-941-unwatched-monitors
 issues:
   - oversteward#941
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=5 tokens=unknown (harness: 98844 cache-write, 529536 cache-read, 9771 output)
 ---
 
 # Trajectory — A disabled cron monitor is an unwatched job, not a red sweep
@@ -43,6 +44,7 @@ left out, since "none refused" over a thousand explained refusals would be false
 
 ## What didn't  (cost: trivial)
 
+- [process][trivial] My mutants tested each condition the change adds, but not each part of a condition, nor a second project or page; the reviewer's found five gaps there → remedy: one mutant per element of a tuple comparison, and a fixture with two of whatever a loop runs over
 - [process][trivial] One mutant survived: the discount printed on the errors line too, and no test looked at that line → remedy: when a value is attached to one of several rows, assert it is absent from the others
 
 ## What was learned

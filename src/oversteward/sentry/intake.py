@@ -31,10 +31,12 @@ exception to the last: ``invalid`` there names a monitor Sentry will not take
 check-ins for, so every run of that job goes unseen. An outcome this list does not
 know counts as refused, so that a new one is reported rather than missed.
 
-One refusal is explained rather than alarming (OS#941). Sentry turns away every
-check-in sent to a **disabled** monitor as ``invalid_monitor``, and a plan with
-fewer monitor seats than jobs keeps some disabled for good, so counting those would
-keep the sweep red for good. A project's ``invalid_monitor`` refusals are therefore
+One refusal is explained rather than alarming (OS#941). Sentry turns away check-ins
+sent to a **disabled** monitor as ``invalid_monitor``, and a plan with fewer monitor
+seats than jobs keeps some disabled for good, so counting those would keep the sweep
+red for good. It has also been seen refusing a disabled monitor's check-ins as
+``over_quota``; nothing in the counts tells those from any other quota refusal, so
+they count, and the sweep stays red on them. A project's ``invalid_monitor`` refusals are therefore
 left out of the judgement, and counted beside it, when that project has a disabled
 monitor; the sweep names the monitor as an unwatched job instead. Sentry's counts
 do not name the monitor, so another monitor failing the same way in that project is
@@ -84,7 +86,7 @@ class Intake:
     refused: Mapping[str, int]
     refusing: bool
     partial: bool
-    #: Refused because the monitor is disabled, and left out of everything above.
+    #: ``invalid_monitor`` refusals in projects with a disabled monitor, left out of everything above.
     explained: int = 0
 
     @property

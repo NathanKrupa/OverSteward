@@ -56,11 +56,12 @@ for a monitor Sentry will not take (`invalid`): a refused check-in hides a misse
 job. Sampling, filters and network errors are not refusals.
 
 A plan with fewer monitor seats than jobs keeps some monitors disabled for good, and
-Sentry refuses every check-in sent to one as `invalid_monitor` (OS#941). In a project
+Sentry refuses check-ins sent to one as `invalid_monitor` (OS#941). In a project
 with a disabled monitor those refusals do not turn the sweep red: the check-in line
 ends `Not counted: N refused in a project with a disabled monitor`, and the
 `UNWATCHED` line names the jobs. In a project with none disabled they still exit 1,
-and so does a quota refusal anywhere. Sentry's counts do not name the monitor, so a
+and so does a quota refusal anywhere, including one of a disabled monitor's own
+check-ins, which Sentry has also been seen refusing as `over_quota`. Sentry's counts do not name the monitor, so a
 second monitor failing as `invalid_monitor` in a project that also has a disabled one
 is not told apart.
 
