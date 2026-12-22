@@ -6,6 +6,7 @@ issues:
   - oversteward#888
   - oversteward#900
 session_kind: in-session-pickup
+reviewer: PASS findings=0 tokens=unknown
 ---
 
 # Trajectory — break the liveness package's import cycles
@@ -32,6 +33,12 @@ relative to the path it scans, so from the repo root the module is
 `src/oversteward/...` and an `oversteward.*` import resolves to nothing. The
 test therefore copies the package into a temporary source root and runs gaudi
 there, with a planted back-import as the case that must be reported.
+
+The machine restarted while the first reviewer launch was running, leaving a
+0-byte capture. `check_verdict_capture.py` recorded it as a blind round (exit 3,
+no usage to report), and one relaunch on the same input returned PASS with no
+findings. The reviewer reported no token count; the harness counted 479,878
+(387,294 of them cache reads, 4,718 output).
 
 ## What worked
 
