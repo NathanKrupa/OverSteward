@@ -470,8 +470,10 @@ class FlaggedStore:
     A new line is ``{"key": <key>, ...flagged_to_dict(item)}``.
 
     A line already on disk is carried over byte for byte, whichever schema it is in
-    and whether or not it carries a key: the key is computed on read (OS#334). A line
-    that does not parse is logged, left out of the surface, and kept on disk (OS#345).
+    and whether or not it carries a key: the key is computed on read (OS#334). The one
+    exception is a hold this run raises again, whose new line replaces the old one,
+    body and stored key included. A line that does not parse is logged, left out of
+    the surface, and kept on disk (OS#345).
     """
 
     def __init__(self, path: Path) -> None:
@@ -528,9 +530,9 @@ class FlaggedStore:
     ) -> list[FlaggedItem]:
         """Fold ``items`` into the open set (de-duped by key); return every readable hold.
 
-        Existing entries are preserved and re-surfaced holds collapse onto their
-        key rather than duplicating, so the set only ever grows by genuinely new
-        holds. ``unreadable`` lines are appended as they are, once each. Raises
+        A re-surfaced hold replaces the entry with its key rather than duplicating
+        it, and every other entry is kept as it is, so the set only ever grows by
+        genuinely new holds. ``unreadable`` lines are appended as they are, once each. Raises
         :class:`OpenSetWouldShrink`, writing nothing, if a hold on disk would be lost.
         """
         holds = self._holds()
@@ -550,7 +552,8 @@ class FlaggedStore:
         Returns the number removed. This is the explicit approve/drain operation
         the open-set model needs: a hold leaves the set only here, never by a
         later run silently overwriting the surface. An unreadable line was never on
-        the surface to be approved, so only naming its stored key clears it.
+        the surface to be approved, so it clears only when named, by its stored key or
+        by the line's exact text.
         """
         holds = self._holds()
         if keys is None:

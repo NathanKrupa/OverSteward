@@ -85,6 +85,14 @@ def test_a_barren_finalize_surfaces_and_keeps_a_legacy_and_a_current_hold(run, t
     assert "feedback_widget.md" in surface and "Synthetic body one." in surface
 
 
+def test_whitespace_around_a_carried_line_is_kept(run, tmp_path) -> None:
+    path = _disk(tmp_path, f"  {LEGACY} \r", f"{CURRENT}\t", " {broken \r")
+    before = path.read_bytes()
+    result = run()
+    assert (result.open_flagged, result.unreadable_flagged) == (2, 1)
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("line", [LEGACY, CURRENT])
 def test_a_hold_without_a_key_survives_a_finalize(run, tmp_path, line) -> None:
     """OS#334's wipe: a migrated entry lost its key and the rebuild dropped it."""
@@ -151,6 +159,8 @@ MALFORMED = {
     "similarity is text": CURRENT.replace("0.88", '"high"').encode(),
     "similarity is null": CURRENT.replace("0.88", "null").encode(),
     "similarity overflows": CURRENT.replace("0.88", "1" + "0" * 400).encode(),
+    "similarity is a boolean": CURRENT.replace("0.88", "true").encode(),
+    "reason is null": json.dumps({**json.loads(CURRENT), "reason": None}).encode(),
     "reason missing": _without(CURRENT, "reason").encode(),
     "nearest is a number": CURRENT.replace('"project_gadget.md"', "7").encode(),
     "undecodable byte": CURRENT.replace("two", "tw\u00ff").encode("latin-1"),
@@ -243,3 +253,5 @@ def test_draining_everything_leaves_a_hold_that_was_never_surfaced(tmp_path) -> 
     assert path.read_text() == f"{{broken\n{named}\n"
     assert store.drain(["deadbeef"]) == 1
     assert path.read_text() == "{broken\n"
+    assert store.drain(["{broken"]) == 1
+    assert path.read_text() == ""

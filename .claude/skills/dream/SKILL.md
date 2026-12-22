@@ -297,7 +297,7 @@ $DREAM drain                       # approve & clear every hold
 $DREAM drain --key <hold-key>      # clear just one
 ```
 
-Either form of a hold's key works: the one the surface prints, or one stored on its line. Draining everything leaves an unreadable line in place, since it was never on the surface to be approved.
+A hold's key is the one the surface prints; the one stored on its line in `flagged.jsonl` works too. Draining everything leaves an unreadable line in place, since it was never on the surface to be approved. Clear one by its stored key or, when it has none, by its exact text: `--key '<the whole line>'`.
 
 `drain` removes the items from the open set and rebuilds `MEMORY_REVIEW.md` from what remains, committing the surface as a doc-only `[skip ci]` change.
 

@@ -6,6 +6,7 @@ issues:
   - oversteward#334
   - oversteward#345
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory — a held item survives a finalize whatever shape it is in
@@ -20,8 +21,9 @@ was dropped in silence, the only copy with it (OS#334).
 
 The loss came from rewriting the file through a parser: whatever the parser did
 not carry was gone. So the open set now works on lines. A line already on disk is
-written back byte for byte, its key is computed when it is read, and a line that
-does not parse is logged, counted and kept. A migration would have been one more
+written back byte for byte unless the run raises the same hold again, its key is
+computed when it is read, and a line that does not parse is logged, counted and
+kept. A migration would have been one more
 rewrite of the same kind.
 
 "Does not parse" had to mean "the review surface cannot render it". A string
@@ -33,6 +35,9 @@ unreadable lines Nathan had never been shown, so they now stay until named.
 
 The shrink guard compares holds by identity, not by count, because a run that
 adds one hold while losing another keeps the count level.
+
+The reviewer found the byte-for-byte claim too broad, the way to clear a keyless
+unreadable line undocumented, and three parts of the parsing rules unpinned.
 
 ## What worked
 
