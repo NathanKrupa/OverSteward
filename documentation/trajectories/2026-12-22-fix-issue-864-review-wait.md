@@ -6,6 +6,7 @@ issues:
   - oversteward#864
   - oversteward#868
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory — A review wait ends on its own worktree's launch and nothing else
@@ -39,6 +40,12 @@ The change passed 1,000 lines with the agent cards included, so the mechanism is
 its own PR and the cards adopt it in the next one. Until they do, a review
 launched by hand leaves no record and is judged exactly as before.
 
+The reviewer found that an I/O error after the reviewer had started printed "NOT
+LAUNCHED", so a billed, complete review would have read as one that never ran,
+and that a record of invalid bytes crashed the wait. It also found a test that
+passed only because its environment lacked the variable it asserts, and a
+reviewer's own environment always has that variable.
+
 ## What worked
 
 - [design] Splitting the process table out as a directory the tests can fill — killed, reused, zombie and rebooted reviewers are four one-line fixtures, with nothing patched
@@ -51,6 +58,7 @@ launched by hand leaves no record and is judged exactly as before.
 
 - [design] A pid names a process only together with its start time and the boot it ran under → promote: none
 - [process] A wait needs a distinct answer for each way it can end: finished, died, directory gone, out of time → promote: none
+- [functional] One handler around a whole operation reports a failure at its end as a failure to start; name each failure by how far the work got → promote: none
 
 ## Tools
 

@@ -27,6 +27,7 @@ from oversteward.review_run import (
     WAIT_DIED,
     WAIT_FINISHED,
     WAIT_WORKTREE_GONE,
+    EndNotRecordedError,
     Host,
     Launch,
     LaunchRefusedError,
@@ -182,9 +183,17 @@ class TestTheWait:
         clock = Clock(10, lambda: _record(this, machine.start(100)))
         assert _wait(this, machine, clock) == WAIT_DEADLINE
 
-    def test_an_unreadable_record_is_could_not_look(self, tmp_path, machine) -> None:
+    def test_the_last_sleep_stops_at_the_deadline(self, tmp_path, machine) -> None:
         this = Launch(_worktree(tmp_path), 1)
-        this.record.write_text("{}", encoding="utf-8")
+        _record(this, machine.start(100))
+        clock = Clock()
+        assert _wait(this, machine, clock, timeout=7) == WAIT_DEADLINE
+        assert clock.now == 7
+
+    @pytest.mark.parametrize("content", [b"{}", b"", b"\xff\xfe", b"\x80"])
+    def test_an_unreadable_record_is_could_not_look(self, tmp_path, machine, content) -> None:
+        this = Launch(_worktree(tmp_path), 1)
+        this.record.write_bytes(content)
         assert _wait(this, machine) == WAIT_COULD_NOT_LOOK
 
     def test_every_way_it_ends_has_its_own_exit_code(self) -> None:
@@ -350,6 +359,44 @@ class TestTheLaunch:
             launch(second, _stub(""), checkout=tmp_path, host=machine.host)
         assert not second.record.exists() and not second.envelope.exists()
 
+    def test_it_refuses_beside_a_record_it_cannot_read(self, tmp_path) -> None:
+        worktree = _worktree(tmp_path)
+        Launch(worktree, 1).record.write_text("{}", encoding="utf-8")
+        with pytest.raises(LaunchRefusedError, match="delete it"):
+            launch(Launch(worktree, 2), _stub(""), checkout=tmp_path)
+        assert not Launch(worktree, 2).record.exists()
+
+    def test_an_envelope_it_cannot_open_starts_no_reviewer(self, tmp_path) -> None:
+        this = Launch(_worktree(tmp_path), 1)
+        this.envelope.mkdir()
+        with pytest.raises(LaunchRefusedError, match="could not write"):
+            launch(this, _stub(""), checkout=tmp_path)
+
+    @pytest.mark.parametrize("reopened", [False, True])
+    def test_a_reviewer_that_ran_is_never_called_unlaunched(self, tmp_path, reopened) -> None:
+        """A record that cannot be written neither starves the reviewer nor hides its end."""
+        this = Launch(_worktree(tmp_path), 1)
+
+        class Sealing(Host):
+            """Makes the worktree read-only just before the reviewer's pid is recorded."""
+
+            def process(self, pid: int) -> Process | None:
+                if pid != os.getpid():
+                    this.worktree.chmod(0o555)
+                return super().process(pid)
+
+        reopen = f"import os; os.chmod({str(this.worktree)!r}, 0o755)\n" if reopened else ""
+        stub = _stub("import sys; print(sys.stdin.read(), end='')\n" + reopen)
+        try:
+            if reopened:
+                assert launch(this, stub, checkout=tmp_path, host=Sealing()) == 0
+            else:
+                with pytest.raises(EndNotRecordedError, match="exited 0"):
+                    launch(this, stub, checkout=tmp_path, host=Sealing())
+        finally:
+            this.worktree.chmod(0o755)
+        assert "return your verdict" in this.envelope.read_text(encoding="utf-8")
+
     def test_it_refuses_without_an_assembled_input(self, tmp_path) -> None:
         this = Launch(_worktree(tmp_path), 1)
         (this.worktree / ".review-input.md").unlink()
@@ -359,7 +406,7 @@ class TestTheLaunch:
 
     def test_a_reviewer_that_cannot_start_is_recorded_as_ended(self, tmp_path) -> None:
         this = Launch(_worktree(tmp_path), 1)
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(LaunchRefusedError, match="could not be started"):
             launch(this, [str(tmp_path / "absent")], checkout=tmp_path)
         assert wait(this, timeout=0)[0] == WAIT_FINISHED
 
@@ -367,6 +414,8 @@ class TestTheLaunch:
 class TestTheScript:
     def _run(self, *args: str, path: str | None = None) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **({"PATH": path} if path else {})}
+        # Set in every reviewer's own environment, where this suite also runs.
+        env.pop("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", None)
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env
         )
@@ -396,8 +445,29 @@ class TestTheScript:
         assert again.returncode == 2 and "NOT LAUNCHED" in again.stderr
         assert "Traceback" not in again.stderr
         stub.write_text(f"#!{sys.executable}\nraise SystemExit(9)\n", encoding="utf-8")
+        assert again.stderr.count("--relaunch") == 1
         failed = self._run("launch", *where, "--relaunch", "--primary", "/p", path=str(bin_dir))
         assert failed.returncode == 3 and "exited 9" in failed.stdout
+
+    def test_a_review_whose_end_was_not_recorded_has_its_own_exit(self, tmp_path) -> None:
+        worktree = _worktree(tmp_path)
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "claude"
+        stub.write_text(
+            f"#!{sys.executable}\nimport os, sys\nsys.stdin.read()\nprint('verdict')\n"
+            f"os.chmod({str(worktree)!r}, 0o555)\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        where = ["--worktree", str(worktree), "--round", "1", "--primary", "/p"]
+        try:
+            done = self._run("launch", *where, path=str(bin_dir))
+        finally:
+            worktree.chmod(0o755)
+        assert done.returncode == 4, done.stderr
+        assert "NOT RECORDED" in done.stderr and "NOT LAUNCHED" not in done.stderr
+        assert (worktree / ".review-round-1.json").read_text(encoding="utf-8") == "verdict\n"
 
     def test_the_reviewer_command_is_the_headless_opus_reviewer(self) -> None:
         line = " ".join(reviewer_command(Path("/p")))
@@ -410,8 +480,9 @@ class TestTheScript:
         me = Host().process(os.getpid())
         assert me is not None
         _record(this, me, boot=Host().boot_id())
-        waited = self._run("wait", "--worktree", str(reviewed), "--round", "1", "--timeout", "0")
+        waited = self._run("wait", "--worktree", str(reviewed), "--round", "1", "--timeout", "1.5")
         assert waited.returncode == WAIT_DEADLINE, waited.stderr
+        assert "after 1.5 s" in waited.stdout
         checked = subprocess.run(
             [sys.executable, str(CHECK), str(reviewed / ".review-verdict-1.md")],
             capture_output=True,

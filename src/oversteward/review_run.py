@@ -28,6 +28,7 @@ launched without this module leaves no record and is reported by neither.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess  # nosec B404 - fixed reviewer argv, no shell
@@ -56,7 +57,11 @@ FOREGROUND_ONLY = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
 
 
 class LaunchRefusedError(Exception):
-    """The reviewer was not started, and nothing was written."""
+    """The reviewer was not started."""
+
+
+class EndNotRecordedError(Exception):
+    """The reviewer ran to its end, and its exit code could not be written down."""
 
 
 class UnreadableRunError(Exception):
@@ -156,12 +161,15 @@ def launch(
     run = Run(host.boot_id(), (launcher,) if launcher else ())
     try:
         _write(this.record, run, exclusive=True)
+        out = this.envelope.open("wb")
     except FileExistsError as exc:
         raise LaunchRefusedError(
             f"{this.record.name} exists, so this launch already ran: check its capture. A "
             "blind one is relaunched with --relaunch"
         ) from exc
-    with this.envelope.open("wb") as out:
+    except OSError as exc:
+        raise LaunchRefusedError(f"could not write in {this.worktree}: {exc}") from exc
+    with out:
         try:
             reviewer = subprocess.Popen(  # nosec B603 - fixed argv, no shell
                 command,
@@ -170,15 +178,22 @@ def launch(
                 cwd=checkout,
                 env={**os.environ, **FOREGROUND_ONLY},
             )
-        except OSError:
+        except OSError as exc:
             _write(this.record, replace(run, exit_code=127))
-            raise
+            raise LaunchRefusedError(f"the reviewer could not be started: {exc}") from exc
         # The reviewer is recorded too: it can outlive a launcher that is killed.
+        # Failing to add it must not leave a started reviewer without its instruction.
         child = host.process(reviewer.pid)
-        if child:
-            _write(this.record, replace(run, processes=(*run.processes, child)))
+        with contextlib.suppress(OSError):
+            _write(this.record, replace(run, processes=(*run.processes, *filter(None, [child]))))
         reviewer.communicate(f"Read {review_input} and return your verdict.\n".encode())
-    _write(this.record, replace(run, exit_code=reviewer.returncode))
+    try:
+        _write(this.record, replace(run, exit_code=reviewer.returncode))
+    except OSError as exc:
+        raise EndNotRecordedError(
+            f"the reviewer exited {reviewer.returncode}, but {this.record.name} could not be "
+            f"written: {exc}"
+        ) from exc
     return reviewer.returncode
 
 
@@ -237,13 +252,13 @@ def _is_running(record: Path, host: Host) -> bool:
 def _read(record: Path) -> Run | None:
     """The record, or None when there is none."""
     try:
-        text = record.read_text(encoding="utf-8")
+        content = record.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise UnreadableRunError(f"could not read {record}: {exc}") from exc
     try:
-        fields = json.loads(text)
+        fields = json.loads(content)
         processes = tuple(Process(p["pid"], p["started"]) for p in fields["processes"])
         return Run(fields["boot_id"], processes, fields["exit_code"])
     except (ValueError, KeyError, TypeError) as exc:

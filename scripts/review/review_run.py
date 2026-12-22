@@ -10,8 +10,9 @@
 ``launch`` runs to the reviewer's end, so call it with ``run_in_background:
 true``. It writes the JSON envelope to ``<W>/.review-round-<N>.json`` and its
 run record beside it; ``--relaunch`` names the one relaunch of a blind round.
-It exits 0 when the reviewer did, 3 when the reviewer exited non-zero, and 2
-when it refused to start one.
+It exits 0 when the reviewer did, 3 when the reviewer exited non-zero, 2 when
+none was started, and 4 when one ran to its end but the record of that could not
+be written: its envelope stands, so capture and check it.
 
 ``wait`` exits:
 
@@ -38,6 +39,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CHECKOUT / "src"))  # noqa: STRUCT-010
 
 from oversteward.review_run import (  # noqa: E402
+    EndNotRecordedError,
     Launch,
     LaunchRefusedError,
     launch,
@@ -48,6 +50,7 @@ from oversteward.review_run import (  # noqa: E402
 GATE = "review-run:"
 EXIT_REFUSED = 2
 EXIT_REVIEWER_FAILED = 3
+EXIT_END_NOT_RECORDED = 4
 
 
 def main(argv: list[str]) -> int:
@@ -69,9 +72,12 @@ def main(argv: list[str]) -> int:
         return code
     try:
         code = launch(this, reviewer_command(args.primary.absolute()), checkout=CHECKOUT)
-    except (LaunchRefusedError, OSError) as exc:
+    except LaunchRefusedError as exc:
         print(f"{GATE} NOT LAUNCHED — {exc}", file=sys.stderr)
         return EXIT_REFUSED
+    except EndNotRecordedError as exc:
+        print(f"{GATE} ENDED, NOT RECORDED — {exc}; check {this.envelope}", file=sys.stderr)
+        return EXIT_END_NOT_RECORDED
     print(f"{GATE} the reviewer exited {code}; its envelope is {this.envelope}")
     return EXIT_REVIEWER_FAILED if code else 0
 
