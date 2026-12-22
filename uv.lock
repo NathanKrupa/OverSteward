@@ -520,6 +520,7 @@ dependencies = [
 dev = [
     { name = "gaudi-linter" },
     { name = "pre-commit" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pytest" },
 ]
 vintner = [
@@ -530,6 +531,7 @@ vintner = [
 requires-dist = [
     { name = "gaudi-linter", marker = "extra == 'dev'", specifier = ">=0.3.0" },
     { name = "google-genai", specifier = ">=2.20" },
+    { name = "oversteward", extras = ["vintner"], marker = "extra == 'dev'" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'vintner'", specifier = ">=3.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },

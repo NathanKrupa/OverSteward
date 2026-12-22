@@ -20,7 +20,7 @@ No arguments.
 ## Prerequisites
 
 - `VINTNER_RESEARCH_DATABASE_URL` must be set (the `vintner_reader` connection string → GS `neondb`, view-only). It lives in OverSteward `.env`, out of version control. The script exits `2` with a clear message if it is unset.
-- The `psycopg` driver (declared in the `vintner` optional extra). `uv run` resolves it.
+- The `psycopg` driver (declared in the `vintner` extra, which `dev` includes). `uv run` resolves it.
 
 ## What the skill does
 

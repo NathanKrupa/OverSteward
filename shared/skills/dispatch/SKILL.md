@@ -95,6 +95,11 @@ Run these checks. Any failure → refuse to dispatch, report the reason to the u
 - The agent's local `make verify` / full test suite needs the repo's `compose.test.yml` Postgres(+pgvector) container, which needs a docker runtime. Without it the verify marker can never be generated and a misbehaving agent may **loop** on the failing step (postmortem: AG#947, 2026-06-21). See `reference_gs_dispatch_needs_docker_verify` memory.
 - If the issue plausibly touches DB code (models, migrations, an ingest/seam service, anything that hits the test DB), run `docker info >/dev/null 2>&1`. If docker is **down**, refuse and tell the operator to start it first. Pure-doc / non-DB issues don't need this gate.
 
+**Hook registration (carve it out of the brief — OS#364):**
+- `text=$(gh issue view <n> --repo <owner>/<repo> --json body,comments --jq '.body, .comments[].body')` — a non-zero exit is a failed read: report it as one, never as "no hook work".
+- `printf '%s\n' "$text" | grep -Ein 'settings(\.local)?\.json|(Pre|Post)ToolUse|SessionStart|UserPromptSubmit|\bstop hooks?\b|regist(er|ers|ered|ering|ration)\b.*\bhooks?\b|\bhooks?\b.*\b(registered|registration|wired)\b'`
+- A match is a prompt to read those lines, not a verdict. If the acceptance needs a hook registered, or any `.claude/settings.json` changed, warn the operator: that step is theirs. A dispatch agent hangs on the write, with no error, and never returns. Write the brief without the step, name it there as the operator's, and carry it into the dispatch report so it is applied after the merge. An issue that holds nothing else is not dispatched.
+
 **Tribe displacement (a notice, never a refusal — OS#613):**
 - `.venv/bin/python scripts/intake.py displaced <repo> <n>` (from the OverSteward checkout)
 - `tribe` — a food-pantry user of AI Grant Helper would notice it — outranks every other issue, a paying consulting client's ask included (Nathan, 2026-10-21, "for now"). If `#<n>` is not `tribe` and a ready `tribe` issue waits in the same repo, the command prints each one it passes over. Relay that list to Nathan verbatim and carry it into the dispatch report; it does not stop the dispatch.
