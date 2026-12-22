@@ -227,11 +227,15 @@ def trace(this: Launch) -> str:
     if run is None or run.left_behind is None:
         return f"not measured: no listing of {this.worktree} was recorded for this launch."
     if not run.left_behind:
-        return f"nothing appeared, changed or went in {this.worktree} while the reviewer ran."
+        return (
+            f"nothing compared in {this.worktree} changed while the reviewer ran: its commit, "
+            "its branch, and each path git lists. Not compared: what an ignored file holds, or "
+            "a file added inside an untracked or ignored directory that was already there."
+        )
     return (
-        f"{len(run.left_behind)} path(s) in {this.worktree} differ since the reviewer "
+        f"{len(run.left_behind)} difference(s) in {this.worktree} since the reviewer "
         f"started: {'; '.join(run.left_behind)}. Remove or restore each one you did not "
-        "touch yourself before you run a gate."
+        "make yourself before you run a gate or push."
     )
 
 

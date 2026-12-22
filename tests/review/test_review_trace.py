@@ -16,7 +16,8 @@ from oversteward.review_trace import differences, listing
 
 CHECK = Path(__file__).resolve().parents[2] / "scripts" / "review" / "check_verdict_capture.py"
 VERDICT = "```reviewer-verdict\nverdict: PASS\nfindings: 0\ntokens: 1200\n```\n"
-CLEAN = "nothing appeared, changed or went"
+CLEAN = "nothing compared in"
+GIT = "import subprocess\nsubprocess.run(['git', {}], check=True, capture_output=True)"
 
 
 @pytest.fixture
@@ -66,7 +67,7 @@ class TestWhatTheReviewerLeft:
             ["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True
         )
         assert ".env" not in status.stdout
-        assert "1 path(s)" in trace(this)
+        assert "1 difference(s)" in trace(this)
         assert ".env (new: link to /primary/.env)" in trace(this)
 
     @pytest.mark.parametrize(
@@ -89,6 +90,47 @@ class TestWhatTheReviewerLeft:
     def test_each_kind_of_trace_is_named(self, worktree, act, phrase) -> None:
         assert f"started: {phrase}. Remove" in trace(_review(worktree, act))
 
+    @pytest.mark.parametrize(
+        "act",
+        [
+            "p = pathlib.Path('notes.txt'); s = p.stat(); p.write_text('THE AUTHOR\\'S OWN\\n')\n"
+            "os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns + 1))",
+            "p = pathlib.Path('notes.txt'); s = p.stat(); p.write_text('longer than it was before')\n"
+            "os.utime(p, ns=(s.st_atime_ns, s.st_mtime_ns))",
+            "os.chmod('notes.txt', 0o755)",
+            GIT.format("'add', 'notes.txt'"),
+        ],
+        ids=["same-size", "same-time", "mode-only", "staged-only"],
+    )
+    def test_a_file_already_dirty_is_a_change_on_any_one_field(self, worktree, act) -> None:
+        os.chmod(worktree / "notes.txt", 0o644)
+        this = _review(worktree, act)
+        assert "1 difference(s)" in trace(this) and "notes.txt (changed: file)" in trace(this)
+
+    def test_a_commit_is_named_though_it_leaves_the_tree_clean(self, worktree) -> None:
+        """The author would push it (the reviewer's first prohibition)."""
+        act = "pathlib.Path('code.py').write_text('A = 2')\n" + GIT.format("'commit', '-qam', 'm'")
+        this = _review(worktree, act)
+        head = subprocess.run(
+            ["git", "-C", str(worktree), "rev-parse", "HEAD"], capture_output=True, text=True
+        ).stdout.strip()
+        assert "1 difference(s)" in trace(this)
+        assert f"git HEAD (changed: refs/heads/master at {head})" in trace(this)
+
+    def test_a_branch_switched_at_the_same_commit_is_named(self, worktree) -> None:
+        this = _review(worktree, GIT.format("'checkout', '-qb', 'other'"))
+        assert "1 difference(s)" in trace(this)
+        assert "git HEAD (changed: refs/heads/other at " in trace(this)
+
+    def test_a_staged_rename_names_both_paths_whole(self, worktree) -> None:
+        """A rename entry carries a second, bare path, which would lose its first characters."""
+        this = _review(worktree, GIT.format("'mv', 'code.py', 'moved.py'"))
+        assert "started: code.py (new: deleted); moved.py (new: file). Remove" in trace(this)
+
+    def test_a_file_that_only_borrows_the_reviews_prefix_is_named(self, worktree) -> None:
+        this = _review(worktree, "pathlib.Path('.review-mutant.py').write_text('x')")
+        assert ".review-mutant.py (new: ignored file)" in trace(this)
+
     def test_a_link_pointed_somewhere_else_is_a_change(self, worktree) -> None:
         (worktree / ".env").symlink_to("/mine")
         act = "os.unlink('.env'); os.symlink('/theirs', '.env')"
@@ -106,6 +148,7 @@ class TestWhatIsNotATrace:
         """The author's own untracked and ignored files were there before."""
         this = _review(worktree)
         assert CLEAN in trace(this)
+        assert "Not compared: what an ignored file holds" in trace(this)
         assert json.loads(this.record.read_text(encoding="utf-8"))["left_behind"] == []
 
     @pytest.mark.parametrize(
@@ -175,7 +218,20 @@ class TestTheCheckPrintsIt:
         _review(worktree, "os.symlink('/p', '.env')", relaunch="relaunch" in name)
         done = _check(worktree, name, text)
         assert done.returncode == code, done.stderr
-        assert "worktree — 1 path(s)" in done.stdout and "link to /p" in done.stdout
+        assert "worktree — 1 difference(s)" in done.stdout and "link to /p" in done.stdout
+
+    def test_each_round_is_judged_on_its_own_record(self, worktree) -> None:
+        _review(worktree, "os.symlink('/p', '.env')")
+        second = Launch(worktree, 2)
+        launch(second, [sys.executable, "-c", ""], checkout=worktree.parent)
+        assert "link to /p" in _check(worktree).stdout
+        assert CLEAN in _check(worktree, ".review-verdict-2.md").stdout
+
+    def test_a_record_nobody_can_read_is_not_measured_and_no_crash(self, worktree) -> None:
+        Launch(worktree, 1).record.write_text("{", encoding="utf-8")
+        done = _check(worktree)
+        assert done.returncode == 0 and "Traceback" not in done.stderr
+        assert "worktree — not measured: " in done.stdout
 
     def test_a_review_launched_the_old_way_is_judged_as_before(self, worktree) -> None:
         done = _check(worktree)

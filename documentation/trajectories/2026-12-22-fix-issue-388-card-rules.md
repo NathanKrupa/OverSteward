@@ -9,6 +9,7 @@ issues:
   - oversteward#504
   - oversteward#460
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=5 tokens=150000 (harness: 12613 output, 143699 cache-write)
 ---
 
 # Trajectory — Card rules checked against the repos they describe, and a reviewer's traces named
@@ -41,6 +42,12 @@ The launcher brackets the reviewer, so it takes both listings, and the capture c
 prints the difference. It reports and never fails: the author's own tools can write
 there during a review, and nothing can tell whose write a path was.
 
+**What the review found.** The report could say a worktree was clean when it was not:
+a reviewer that committed to the author's branch left no path for git to list, and the
+author would have pushed that commit. The commit and branch are now compared, and the
+clean sentence says what it does not compare. Three live conditions had no test of
+their own; each now has one, seen red under its mutant.
+
 ## What worked
 
 - [process] Reading each fact in the repo it describes before writing it down — two of the nine had expired, and the card would have taught both
@@ -49,6 +56,7 @@ there during a review, and nothing can tell whose write a path was.
 
 - [tooling][trivial] Naming grantspider's full gate by its command in the gotchas broke a test that keeps the command after the review step → remedy: say "the full gate" outside the step that runs it
 - [tooling][trivial] A `.venv/` ignore line does not cover the link a worktree gets, and the playbook said every repo ignored it → remedy: the playbook now says which pattern misses it
+- [tooling][trivial] One fixture changed a file's size and time together, so four compared fields covered for each other → remedy: one fixture per field, each holding the other fields still
 
 ## What was learned
 

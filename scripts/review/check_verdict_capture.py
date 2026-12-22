@@ -19,9 +19,10 @@ Exit codes:
 * ``5`` — the reviewer launched by ``review_run.py`` is still running. Nothing
   was recorded or removed: wait for it, then capture and check again.
 
-Once the reviewer has ended it also prints one ``worktree —`` line: the paths
-that differ in the author's worktree since the launch began, that none do, or
-that nobody measured it (OS#460). The line never changes the exit code.
+Once the reviewer has ended it also prints one ``worktree —`` line: what differs
+in the author's worktree since the launch began, that nothing it compares does
+(it says what it does not compare), or that nobody measured it (OS#460). The
+line never changes the exit code.
 
 ``1`` is never returned on purpose: it is what an uncaught exception exits
 with, so a crash can never read as "relaunch".
