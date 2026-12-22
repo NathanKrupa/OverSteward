@@ -6,6 +6,7 @@ issues:
   - oversteward#439
   - oversteward#500
 session_kind: in-session-pickup
+reviewer: PASS findings=0 tokens=75000 (round 2; harness: 6,972 output, 86,310 cache-write. Round 1: BLOCK findings=4 tokens=110000; harness: 11,675 output, 125,344 cache-write)
 ---
 
 # Trajectory — A promotion has to commit to something, and a crash is not a goodbye
