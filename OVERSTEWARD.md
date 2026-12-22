@@ -80,7 +80,7 @@ Both pillars share a principle: **Nathan is the principal; the OverSteward is th
          │
          └─── ORCHESTRATION ──────────────────────────────────────
              /dispatch launches repo-scoped subagent
-             agent works GH issue → PR → auto-merge
+             agent works GH issue → PR → merge
              agent blocks → needs-input + structured question comment
              /answer <repo> <n> → posts Nathan's reply → re-dispatch
              /project-status / /questions → pipeline visibility
@@ -560,7 +560,7 @@ frontmatter names (canonical in `shared/scripts/dev/`, deployed to
     ▼
 scoped subagent reads issue → implements → tests → lints
     │
-    ├── clean path: opens PR → enables auto-merge → polls → terminal YAML report
+    ├── clean path: opens PR → waits for its checks → merges → terminal YAML report
     │
     └── blocked path: posts a structured `@nathankrupa question:` comment
                       on the issue (plan / holes / gaudi check / revised plan)
@@ -636,7 +636,7 @@ When the ready queue drops below threshold, `/project-status` surfaces the oldes
 | Re-dispatch trigger | `ready-for-agent` label (swapped by `/answer <repo> <n>`) |
 | Self-critique gate | Coherence audit against playbook ratchet before PR open |
 | Scoping anti-starve | `/project-status` surfaces oldest unscoped issue when queue thins |
-| PR merge strategy | Auto-merge on green CI; `--admin` bypass never allowed |
+| PR merge strategy | The agent merges once every check on the head is green, never with `--auto`; `--admin` bypass never allowed |
 
 ---
 

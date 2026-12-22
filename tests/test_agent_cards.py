@@ -497,7 +497,7 @@ def test_no_dispatch_document_says_to_leave_the_background_flag_out(doc: Path) -
 
 
 #: Cards whose repo has auto-merge switched off, with the hand merge each states.
-#: Step 16's `--auto` cannot stick there, so the card must carry the manual path.
+#: Each names its own repo, where the playbook's step 16 has placeholders.
 MANUAL_MERGE_CARDS = {
     "exchequer-dev.md": "gh pr merge <PR#> --merge --repo NathanKrupa/exchequer",
     "marketing-manager-dev.md": "gh pr merge <PR#> --merge --repo NathanKrupa/marketing-manager",

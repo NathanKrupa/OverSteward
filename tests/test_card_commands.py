@@ -173,3 +173,89 @@ def test_every_dispatch_document_stops_by_pid_and_writes_prose_with_the_write_to
 def test_the_doctrine_stops_a_process_by_pid() -> None:
     doctrine = (SHARED / "references" / "pr-workflow.md").read_text(encoding="utf-8")
     assert "**Stop your own process by PID, never by name.**" in doctrine
+
+
+# --- merging and PR bodies (OS#551) ------------------------------------------
+
+#: `gh pr merge … --auto` given something to merge or a merge method. `gh pr merge --auto`
+#: on its own is how a document names the thing it forbids, and stays allowed.
+AUTO_MERGE = re.compile(r"gh pr merge(?=[^`\n]*--auto)(?=[^`\n]*(?:--merge\b|[<$\d]))[^`\n]*")
+#: The two flags together without the command, and the standing phrase for switching it on.
+AUTO_MERGE_ADVICE = re.compile(
+    r"`--auto --merge`|`--merge --auto`|enables? auto-merge|PR (?:with|→) auto-merge", re.IGNORECASE
+)
+PR_EDIT = re.compile(r"gh pr edit[^`\n]*(?:[<$\d]|--)")
+
+
+def auto_merges(text: str) -> list[str]:
+    """Each place ``text`` tells its reader to merge without waiting for the checks."""
+    return [m.group(0) for m in (*AUTO_MERGE.finditer(text), *AUTO_MERGE_ADVICE.finditer(text))]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Run `gh pr merge <PR#> --auto --merge --repo <owner>/<repo>`",
+        "`gh pr merge --auto --merge` lands your PR as soon as it opens",
+        "gh pr merge 12 --auto",
+        "gh pr merge --merge --auto",
+        "**Merge with `gh pr merge --merge` (or `--auto --merge`)**",
+        "16. **Enable auto-merge immediately, then verify.**",
+        "opens PR → enables auto-merge → polls",
+        "tests, opens PR with auto-merge, polls",
+        "(implement → test → PR → auto-merge)",
+    ],
+)
+def test_the_wordings_that_merge_ahead_of_the_checks_are_found(text: str) -> None:
+    assert auto_merges(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "so `gh pr merge --auto` cannot stick",
+        "Never `gh pr merge --auto`: no base requires a check",
+        "`gh pr merge <PR#> --merge --match-head-commit <sha>`",
+        "**Auto-merge is switched off in this repo**",
+    ],
+)
+def test_naming_what_is_forbidden_is_not_prescribing_it(text: str) -> None:
+    assert not auto_merges(text)
+
+
+@pytest.mark.parametrize("path", DOCUMENTS, ids=_id)
+def test_no_document_merges_ahead_of_the_checks(path: Path) -> None:
+    assert auto_merges(_joined(path.read_text(encoding="utf-8"))) == []
+
+
+def _step(number: str, following: str) -> str:
+    text = PLAYBOOK.read_text(encoding="utf-8")
+    start = text.index(f"\n{number}. **")
+    return text[start : text.index(f"\n{following}. **", start)]
+
+
+def test_the_playbook_waits_for_the_checks_and_merges_the_commit_they_ran_on() -> None:
+    step = _step("16", "17")
+    waits = step.index("Wait until every entry has completed")
+    merges = step.index(
+        "`gh pr merge <PR#> --merge --match-head-commit <headRefOid> --repo <owner>/<repo>`"
+    )
+    assert waits < merges
+    assert '**An empty list is "not started", never "green"**' in step
+
+
+def test_only_the_last_pr_of_a_split_closes_the_issue() -> None:
+    step = _step("15", "15a")
+    assert "**Only the PR that finishes an issue names it after a closing word.**" in step
+    assert "`Part of #<n>`" in step
+
+
+@pytest.mark.parametrize("path", DOCUMENTS, ids=_id)
+def test_no_document_edits_a_pr_through_the_form_that_fails(path: Path) -> None:
+    """`gh pr edit` exits 1 on a Projects (classic) error in these repos."""
+    assert not PR_EDIT.search(_joined(path.read_text(encoding="utf-8")))
+
+
+def test_the_failing_edit_form_is_found() -> None:
+    assert PR_EDIT.search('`gh pr edit <existing-pr> --body "..."`')
+    assert not PR_EDIT.search("`gh pr edit` fails here")

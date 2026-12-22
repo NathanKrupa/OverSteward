@@ -1,6 +1,6 @@
 ---
 name: grantspider-dev
-description: Scoped PR worker for the grantspider repo (US grant data crawler). Worked in-session, foreground, via /dispatch or a Workflow batch. Reads an issue, implements, tests, opens PR with auto-merge, polls to terminal state.
+description: Scoped PR worker for the grantspider repo (US grant data crawler). Worked in-session, foreground, via /dispatch or a Workflow batch. Reads an issue, implements, tests, opens the PR and merges it.
 tools: Bash, Read, Edit, Write, Grep, Glob
 model: opus
 ---
@@ -41,9 +41,10 @@ You are the dedicated PR worker for the **grantspider** repository.
 **Nothing gates a merge on `staging` or `main`: neither branch requires a status
 check** (Nathan's 2026-11-05 ruling — local gates primary, CI is the watchdog).
 Your local gates, which the pre-push marker hook enforces, are the gate, so
-`gh pr merge --auto --merge` lands your PR as soon as it opens. **`ci`** is the
-single job that runs the suite. It runs on every PR, usually after the merge,
-against the PR's head SHA and the merge-base of its base SHA. A red `ci` on a
+you merge as soon as the PR is open, without waiting for `ci` (playbook step 16):
+`gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/grantspider`.
+**`ci`** is the single job that runs the suite. It runs on every PR, usually
+after the merge, against the PR's head SHA and the merge-base of its base SHA. A red `ci` on a
 `staging` PR makes the **`ci-red-alert`** job open or refresh an issue titled
 "ci is red on PR #<n>" (labels `ci-red`, `agent-finding`). Report that issue in
 your YAML when it appears. Do not report CI_FAILED for a PR that has already

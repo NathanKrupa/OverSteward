@@ -44,7 +44,7 @@ gh api repos/NathanKrupa/ai-assistants/branches/main/protection \
   --jq '.required_status_checks.contexts'
 ```
 
-Empty on both → auto-merge fires immediately and there is nothing to wait on. If
+Empty on both → no check runs on a pull request and there is nothing to wait on. If
 a workflow has landed, read its checks on your own PR (`gh pr checks <PR#>`)
 rather than assuming either way.
 
