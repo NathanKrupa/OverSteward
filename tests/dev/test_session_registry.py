@@ -568,6 +568,179 @@ class TestGuardsTheReviewerCouldNotRedden:
         assert shlex.split(window.command) == ["claude", "-r", nasty]
 
 
+class TestABurstOfRetirementsIsACrash:
+    """OS#500: a host crash fires SessionEnd for every session in the same few seconds."""
+
+    NOW = datetime.now(UTC)
+
+    def _row(self, name: str, *, ended: float | None, reason: str = "other") -> dict:
+        """A synthetic session, retired ``ended`` seconds before now; None is still live."""
+        stamp = (self.NOW - timedelta(seconds=ended or 0)).isoformat()
+        return {
+            "session_id": f"synthetic-{name}",
+            "name": name,
+            "name_source": "explicit",
+            "cwd": f"/work/{name}",
+            "transcript_path": "",
+            "started_at": stamp,
+            "last_seen": stamp,
+            "ended_at": None if ended is None else stamp,
+            "end_reason": "" if ended is None else reason,
+        }
+
+    def _store(self, tmp_path: Path, *rows: dict) -> Path:
+        store = tmp_path / "session-registry.jsonl"
+        store.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        return store
+
+    def _planned(self, store: Path, stub: Path) -> set[str]:
+        result = run_cli(
+            "resume", "--dry-run", "--registry", str(store), "--tmux-bin", str(stub)
+        )
+        assert result.returncode == EXIT_OK, result.stderr
+        plans = [shlex.split(line) for line in result.stdout.splitlines() if str(stub) in line]
+        return {plan[plan.index("-n") + 1] for plan in plans}
+
+    def test_the_bare_resume_reopens_the_burst_and_not_the_session_closed_before_it(
+        self, tmp_path, tmux_stub
+    ):
+        store = self._store(
+            tmp_path,
+            self._row("earlier", ended=3700),
+            self._row("one", ended=100.0),
+            self._row("two", ended=99.6),
+            self._row("three", ended=99.1),
+        )
+        assert self._planned(store, tmux_stub) == {"one", "two", "three"}
+
+    def test_the_incident_is_offered_whole(self, tmp_path, tmux_stub):
+        """The five real offsets of 2026-09-17: four within 2.1 s, the last 12.7 s later."""
+        offsets = {"one": 0, "two": 0.46, "three": 2.1, "four": 2.1, "straggler": 14.84}
+        store = self._store(tmp_path, *(self._row(n, ended=100 - s) for n, s in offsets.items()))
+        assert self._planned(store, tmux_stub) == set(offsets)
+
+    @pytest.mark.parametrize(("gap", "offered"), [(15.0, True), (15.1, False)], ids=["in", "out"])
+    @pytest.mark.parametrize("side", [1, -1], ids=["after", "before"])
+    def test_a_straggler_is_within_fifteen_seconds_of_the_burst(
+        self, tmp_path, tmux_stub, gap, offered, side
+    ):
+        burst = [self._row(name, ended=100) for name in ("one", "two", "three")]
+        store = self._store(tmp_path, *burst, self._row("straggler", ended=100 - side * gap))
+        assert ("straggler" in self._planned(store, tmux_stub)) is offered
+
+    def test_a_straggler_brings_no_straggler_of_its_own(self, tmp_path, tmux_stub):
+        burst = [self._row(name, ended=100) for name in ("one", "two", "three")]
+        store = self._store(
+            tmp_path, *burst, self._row("straggler", ended=88), self._row("later", ended=76)
+        )
+        assert self._planned(store, tmux_stub) == {"one", "two", "three", "straggler"}
+
+    def test_an_end_that_gives_no_reason_counts(self, tmp_path, tmux_stub):
+        rows = [self._row(name, ended=100, reason="") for name in ("one", "two", "three")]
+        assert self._planned(self._store(tmp_path, *rows), tmux_stub) == {"one", "two", "three"}
+
+    def test_two_sessions_closed_together_are_not_a_crash(self, tmp_path, tmux_stub):
+        store = self._store(tmp_path, self._row("one", ended=100), self._row("two", ended=100))
+        assert self._planned(store, tmux_stub) == set()
+
+    @pytest.mark.parametrize(
+        ("spread", "crashed"), [(5.0, {"one", "two", "three"}), (5.1, set())], ids=["in", "out"]
+    )
+    def test_a_burst_is_no_wider_than_five_seconds(self, tmp_path, tmux_stub, spread, crashed):
+        store = self._store(
+            tmp_path,
+            self._row("one", ended=100),
+            self._row("two", ended=100 - spread),
+            self._row("three", ended=100 - spread),
+        )
+        assert self._planned(store, tmux_stub) == crashed
+
+    def test_a_chain_of_ends_five_seconds_apart_is_not_one_burst(self, tmp_path, tmux_stub):
+        """The first and the third are ten seconds apart: no window of five holds all three."""
+        rows = [self._row(name, ended=100 - 5 * i) for i, name in enumerate(("one", "two", "three"))]
+        assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
+
+    @pytest.mark.parametrize("reason", ["clear", "logout", "prompt_input_exit"])
+    def test_a_session_somebody_ended_is_neither_offered_nor_counted(
+        self, tmp_path, tmux_stub, reason
+    ):
+        store = self._store(
+            tmp_path,
+            self._row("one", ended=100),
+            self._row("two", ended=100),
+            self._row("closed", ended=100, reason=reason),
+        )
+        assert self._planned(store, tmux_stub) == set()
+
+    def test_resuming_one_leaves_the_others_on_offer(self, tmp_path, tmux_stub):
+        """Its new row supersedes its end, and the burst must not shrink below its size."""
+        store = self._store(
+            tmp_path,
+            *(self._row(name, ended=100) for name in ("one", "two", "three")),
+            self._row("one", ended=None),
+        )
+        listed = run_cli("list", "--registry", str(store)).stdout
+        assert "3 live of 3 recorded session(s), 2 of them crashed" in listed
+        assert self._planned(store, tmux_stub) == {"one", "two", "three"}
+
+    def test_one_session_retired_three_times_is_not_a_burst(self, tmp_path, tmux_stub):
+        store = self._store(tmp_path, *(self._row("one", ended=100 - i) for i in range(3)))
+        assert self._planned(store, tmux_stub) == set()
+
+    def test_a_resumed_session_closed_again_on_its_own_is_not_crashed(self, tmp_path, tmux_stub):
+        store = self._store(
+            tmp_path,
+            *(self._row(name, ended=100) for name in ("one", "two", "three")),
+            self._row("one", ended=None),
+            self._row("one", ended=10),
+        )
+        assert self._planned(store, tmux_stub) == {"two", "three"}
+
+    def test_a_burst_older_than_the_window_is_not_offered(self, tmp_path, tmux_stub):
+        rows = [self._row(name, ended=25 * 3600) for name in ("one", "two", "three")]
+        assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
+
+    def test_each_listed_row_says_how_it_ended(self, tmp_path):
+        store = self._store(
+            tmp_path,
+            *(self._row(name, ended=100) for name in ("one", "two", "three")),
+            self._row("running", ended=None),
+            self._row("earlier", ended=3700),
+        )
+        listed = run_cli("list", "--include-ended", "--registry", str(store)).stdout
+        states = {line.split()[1]: line.split()[2] for line in listed.splitlines()[1:6]}
+        assert states == {
+            "one": "crashed", "two": "crashed", "three": "crashed",
+            "running": "live", "earlier": "ended",
+        }  # fmt: skip
+
+    def test_resume_says_how_many_it_judged_crashed(self, tmp_path, tmux_stub):
+        store = self._store(
+            tmp_path, *(self._row(name, ended=100) for name in ("one", "two", "three"))
+        )
+        result = run_cli(
+            "resume", "--dry-run", "--registry", str(store), "--tmux-bin", str(tmux_stub)
+        )
+        assert "3 of them crashed (ended together)" in result.stdout
+
+    def test_a_real_resume_says_so_too(self, tmp_path, tmux_stub):
+        store = self._store(
+            tmp_path, *(self._row(name, ended=100) for name in ("one", "two", "three"))
+        )
+        result = run_cli(
+            "resume", "--registry", str(store), "--tmux-bin", str(tmux_stub),
+            env_extra={"TMUX_STUB_LOG": str(tmp_path / "tmux.log")},
+        )  # fmt: skip
+        assert "opened 3 window(s)" in result.stdout
+        assert "3 of them crashed (ended together)" in result.stdout
+
+    @pytest.mark.parametrize("stamp", ["soon", "2026-09-17T03:19:00"], ids=["no-date", "no-zone"])
+    def test_an_end_nobody_can_date_joins_no_burst(self, tmp_path, tmux_stub, stamp):
+        rows = [self._row(name, ended=100) for name in ("one", "two", "three")]
+        rows[2]["ended_at"] = stamp
+        assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
+
+
 def test_canonical_and_deployed_copies_are_byte_identical():
     """A one-sided edit to a canonical byte-copy is the drift bug this family keeps hitting."""
     assert SCRIPT_PATH.read_bytes() == DEPLOYED_PATH.read_bytes(), (

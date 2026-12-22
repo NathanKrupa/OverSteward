@@ -499,9 +499,19 @@ def _cmd_kaizen_next(args: argparse.Namespace) -> int:
 
 def _cmd_kaizen_resolve(args: argparse.Namespace) -> int:
     today = date.fromisoformat(args.today) if args.today else date.today()
-    kaizen.record_verdict(
-        _kaizen_ledger(args), key=args.key, verdict=args.verdict, on=today, note=args.note or ""
-    )
+    try:
+        kaizen.resolve(
+            _kaizen_ledger(args),
+            key=args.key,
+            verdict=args.verdict,
+            on=today,
+            note=args.note or "",
+            kind=args.kind,
+            root=Path(args.repo_root),
+        )
+    except kaizen.UntypedVerdictError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 1
     return _emit({"key": args.key, "verdict": args.verdict, "on": today.isoformat()})
 
 
@@ -521,7 +531,17 @@ def _add_kaizen_subparser(sub: argparse._SubParsersAction) -> None:
     res = actions.add_parser("resolve", help="record a verdict so the item stops resurfacing")
     res.add_argument("--key", required=True, help="the item key printed by `kaizen next`")
     res.add_argument("--verdict", required=True, choices=kaizen.VERDICTS)
-    res.add_argument("--note", default=None, help="why — one line")
+    res.add_argument(
+        "--note",
+        default=None,
+        help="why — one line; a promoted procedural lesson needs `mechanism: <path>` or `budget: <n>`",
+    )
+    res.add_argument(
+        "--kind",
+        choices=kaizen.KINDS,
+        default=kaizen.PROCEDURAL,
+        help="dispositional: a lesson about judgement or manner, which may promote to prose",
+    )
     res.add_argument("--repo-root", default=str(cycle.OVERSTEWARD_ROOT))
     res.add_argument("--ledger", default=None, help="verdict-ledger path (default: data/dream)")
     res.add_argument("--today", default=None, help="YYYY-MM-DD stamp (default: today)")

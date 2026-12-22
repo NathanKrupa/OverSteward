@@ -30,12 +30,20 @@ Verdict vocabulary is deliberately three-valued. ``promoted`` and ``declined``
 are terminal. ``deferred`` records a decision *to wait*, not a decision to drop,
 so a deferred item stays in the queue — otherwise "not today" would silently
 become "never", which is the failure mode this whole queue exists to correct.
+
+**A procedural lesson is not promoted to prose** (OS#439). :func:`resolve` takes a
+``promoted`` verdict only when its note names a mechanism that exists, or a budget
+of recurrences that puts the item back in the queue, or when the caller declares
+the lesson dispositional. It checks that the mechanism exists and is a kind of file
+that can act, not that anything runs it or that it acts on this lesson: that is
+still a judgement, and the note names the file to judge.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -55,6 +63,24 @@ TERMINAL_VERDICTS: frozenset[str] = frozenset({"promoted", "declined"})
 KAIZEN_LABEL = "kaizen"
 
 DEFAULT_REPO = "oversteward"
+
+#: A rule that applies at a tool call, or one about judgement and manner.
+PROCEDURAL, DISPOSITIONAL = KINDS = ("procedural", "dispositional")
+
+CLUSTER_PREFIX = "cluster:"
+
+_MECHANISM_RE = re.compile(r"\bmechanism:[ \t]*`?([^\s`;,)]+)", re.IGNORECASE)
+_BUDGET_RE = re.compile(r"\bbudget:[ \t]*([1-9]\d*)\b", re.IGNORECASE)
+
+#: The kinds of file that can be a hook, gate, test or workflow, judged by name alone. An
+#: executable with no suffix is one too. Any other config or data file only describes.
+_CODE_SUFFIXES = frozenset({".py", ".sh", ".js", ".ts"})
+_ACTING_NAMES = frozenset({"Makefile", "pyproject.toml", ".pre-commit-config.yaml", "settings.json"})
+_WORKFLOWS = (".github", "workflows")
+
+
+class UntypedVerdictError(ValueError):
+    """A procedural lesson was promoted with nothing a script can check."""
 
 _PUNCT_RE = re.compile(r"[^\w\s]")
 _SPACE_RE = re.compile(r"\s+")
@@ -78,7 +104,7 @@ def candidate_key(candidate: PromotionCandidate) -> str:
     the common case. Semantic clustering (Fiscus `embeddings` extra) would make
     the identity considerably steadier.
     """
-    return "cluster:" + hashlib.sha256(_normalize(candidate.canonical_text).encode()).hexdigest()[:16]
+    return CLUSTER_PREFIX + hashlib.sha256(_normalize(candidate.canonical_text).encode()).hexdigest()[:16]
 
 
 def issue_key(repo: str, number: int) -> str:
@@ -107,14 +133,76 @@ def record_verdict(
     verdict: str,
     on: date,
     note: str = "",
+    **commitment: object,
 ) -> None:
-    """Rule on one item. A later verdict supersedes an earlier one for the same key."""
+    """Rule on one item. A later verdict supersedes an earlier one for the same key.
+
+    ``commitment`` is what :func:`resolve` read out of a promotion: its kind and budget.
+    """
     if verdict not in VERDICTS:
         raise ValueError(f"unknown verdict {verdict!r} — expected one of {VERDICTS}")
     verdicts = read_verdicts(path)
-    verdicts[key] = {"verdict": verdict, "on": on.isoformat(), "note": note}
+    verdicts[key] = {"verdict": verdict, "on": on.isoformat(), "note": note, **commitment}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"verdicts": verdicts}, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def resolve(
+    path: Path,
+    *,
+    key: str,
+    verdict: str,
+    on: date,
+    note: str = "",
+    kind: str = PROCEDURAL,
+    root: Path,
+) -> None:
+    """Record a verdict, refusing a procedural promotion that commits to nothing.
+
+    A relative mechanism path is read from ``root``. Raises
+    :class:`UntypedVerdictError`, with nothing written.
+    """
+    if verdict != "promoted":
+        record_verdict(path, key=key, verdict=verdict, on=on, note=note)
+        return
+    budget = _BUDGET_RE.search(note)
+    if kind == PROCEDURAL:
+        _require_commitment(key, note, budget is not None, root)
+    commitment: dict[str, object] = {"kind": kind}
+    if budget is not None and key.startswith(CLUSTER_PREFIX):
+        commitment["budget"] = int(budget[1])
+    record_verdict(path, key=key, verdict=verdict, on=on, note=note, **commitment)
+
+
+def _require_commitment(key: str, note: str, budgeted: bool, root: Path) -> None:
+    named = [path.rstrip(".") for path in _MECHANISM_RE.findall(note)]
+    if any(_can_act(root / Path(path).expanduser()) for path in named):
+        return
+    if budgeted and key.startswith(CLUSTER_PREFIX):
+        return
+    if named:
+        why = f"{', '.join(map(repr, named))} is not an existing hook, gate, test or workflow file"
+    elif budgeted:
+        why = "nothing counts an issue's recurrences, so a budget on one never re-opens it"
+    else:
+        why = "the note names neither a mechanism nor a budget"
+    raise UntypedVerdictError(
+        f"REFUSED, nothing recorded: {why}. A procedural lesson kept only as prose recurs "
+        "(OS#424). Put one of these in --note:\n"
+        "  mechanism: <path>   an existing hook, gate, test or workflow (relative to the repo, or absolute)\n"
+        "  budget: <n>         a cluster re-opens after n more recurrences\n"
+        "With neither, the honest verdict is --verdict deferred. A lesson about judgement or manner, "
+        "which no hook could see, takes --kind dispositional."
+    )
+
+
+def _can_act(path: Path) -> bool:
+    return path.is_file() and (
+        path.suffix in _CODE_SUFFIXES
+        or path.name in _ACTING_NAMES
+        or path.parent.parts[-2:] == _WORKFLOWS
+        or (not path.suffix and os.access(path, os.X_OK))
+    )
 
 
 @dataclass
@@ -147,6 +235,22 @@ def _is_resolved(key: str, verdicts: dict[str, dict]) -> bool:
     return (verdicts.get(key) or {}).get("verdict") in TERMINAL_VERDICTS
 
 
+def _reopened(candidate: PromotionCandidate, row: dict | None) -> str:
+    """Why a promoted cluster is back in the queue; empty when it is not.
+
+    A recurrence is a note dated after the verdict: see
+    :attr:`PromotionCandidate.sightings` for how two notes are told apart.
+    """
+    budget = (row or {}).get("budget")
+    if not isinstance(budget, int) or (row or {}).get("verdict") != "promoted":
+        return ""
+    on = str(row["on"])
+    since = {note for note, seen in candidate.sightings if seen > on}
+    if len(since) < budget:
+        return ""
+    return f"re-opened: {len(since)} recurrence(s) since it was promoted on {on}, budget {budget} · "
+
+
 def build_queue(
     *,
     candidates: list[PromotionCandidate],
@@ -172,7 +276,8 @@ def build_queue(
 
     for candidate in candidates:
         key = candidate_key(candidate)
-        if _is_resolved(key, verdicts):
+        reopened = _reopened(candidate, verdicts.get(key))
+        if _is_resolved(key, verdicts) and not reopened:
             continue
         prs = ", ".join(candidate.prs[:6])
         items.append(
@@ -183,7 +288,7 @@ def build_queue(
                 reference=candidate.prs[0] if candidate.prs else "",
                 count=candidate.count,
                 target=candidate.target,
-                detail=f"{candidate.count}x across {', '.join(candidate.repos)} · PRs: {prs}",
+                detail=f"{reopened}{candidate.count}x across {', '.join(candidate.repos)} · PRs: {prs}",
             )
         )
 

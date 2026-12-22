@@ -47,18 +47,21 @@ exchange) but never demotes it, and ``list``/``resume`` re-resolve it again at
 read time: the crashed session this tool exists for never fires another hook,
 so a name frozen at ``SessionStart`` would always be its directory's.
 
-**Liveness is the absence of a clean end.** A row with no ``ended_at`` is live:
-a crashed or killed session never ran its ``SessionEnd`` hook, so it still
-looks live, which is precisely the state ``resume`` exists for. Age is measured
-from ``last_seen`` and ``--max-age-hours`` drops rows too old to be "what was
-running when the machine went down".
+**A session is live when it never ended, or ended in a crash.** A row with no
+``ended_at`` is live: the process died before its ``SessionEnd`` hook could
+run. A host going down can also run that hook: on 2026-09-17 a WSL crash retired
+five sessions within 15 seconds, and a bare ``resume`` said nothing had been
+running (OS#500). So sessions that end together are read as crashed and offered
+too: at least ``BURST_SIZE`` of them within ``BURST_SECONDS``, and any other that
+ended within ``STRAGGLER_SECONDS`` of one of those. None counts that ended for a
+reason somebody chose (``/clear``, a logout, an exit at the prompt). The size is counted over every end the log
+holds, so resuming one of them does not hide the rest. It is a guess, and
+labelled as one: closing an editor on three sessions looks the same, and so do
+three headless runs that finish together. ``--include-ended`` still offers
+every row.
 
-**Unverified:** whether Claude Code runs the ``SessionEnd`` hook when the
-process is terminated by a signal (``pkill``) is *not* established here — it
-could not be driven from the sandbox this was written in. If a signal does
-fire ``SessionEnd``, those rows carry ``ended_at`` and ``resume`` skips them;
-``--include-ended`` is the escape hatch for that case. Treat this paragraph as
-a claim awaiting the acceptance run, not as a verified invariant.
+Age is measured from ``last_seen`` and ``--max-age-hours`` drops rows too old to
+be "what was running when the machine went down".
 
 Exit codes, which must not be collapsed:
 
@@ -78,9 +81,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 EXIT_OK = 0
@@ -91,6 +95,16 @@ DEFAULT_REGISTRY = Path.home() / ".claude" / "session-registry.jsonl"
 DEFAULT_TRANSCRIPT_ROOT = Path.home() / ".claude" / "projects"
 DEFAULT_TMUX_SESSION = "claude"
 DEFAULT_MAX_AGE_HOURS = 24.0
+
+# Sessions that ended together, which is what a host going down looks like. In the
+# crash of 2026-09-17 four ended within 2.1 s and the fifth 12.7 s later.
+BURST_SIZE = 3
+BURST_SECONDS = 5
+STRAGGLER_SECONDS = 15
+# The reasons a SessionEnd hook gives when nobody chose to end the session.
+UNCHOSEN_ENDS = ("", "other")
+
+LIVE, CRASHED, ENDED = "live", "crashed", "ended"
 
 # Name tiers, best first. The tier is stored beside the name so a later hook
 # can improve a fallback name without ever overwriting an explicit one.
@@ -115,6 +129,8 @@ class Registry:
 
     rows: dict[str, dict]
     unreadable: int
+    #: Sessions whose latest end came in a burst: see :func:`crashed_ids`.
+    crashed: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -264,6 +280,7 @@ def refresh_name(row: dict, read_transcript: TranscriptReader) -> dict:
 def fold_rows(lines: Iterable[str]) -> Registry:
     """Fold the append-only log into one row per session id; last line wins."""
     rows: dict[str, dict] = {}
+    ends: list[tuple[datetime, str]] = []
     unreadable = 0
     for line in lines:
         text = line.strip()
@@ -277,9 +294,42 @@ def fold_rows(lines: Iterable[str]) -> Registry:
         session_id = row.get("session_id") if isinstance(row, dict) else None
         if session_id:
             rows[str(session_id)] = row
+            ended = _unchosen_end(row)
+            if ended is not None:
+                ends.append((ended, str(session_id)))
         else:
             unreadable += 1
-    return Registry(rows=rows, unreadable=unreadable)
+    return Registry(rows=rows, unreadable=unreadable, crashed=crashed_ids(rows, ends))
+
+
+def _unchosen_end(row: dict) -> datetime | None:
+    """When this row's session ended with nobody choosing it; None when it did not."""
+    if not row.get("ended_at") or row.get("end_reason") not in UNCHOSEN_ENDS:
+        return None
+    stamp = parse_stamp(row["ended_at"])
+    return stamp if stamp is not None and stamp.tzinfo is not None else None
+
+
+def crashed_ids(rows: dict[str, dict], ends: Iterable[tuple[datetime, str]]) -> frozenset[str]:
+    """The sessions whose latest row is an end in a burst, or a straggler of one.
+
+    ``ends`` holds every unchosen end in the log, superseded ones included.
+    """
+    ordered = sorted(ends)
+    stamps = [stamp for stamp, _ in ordered]
+    width = timedelta(seconds=BURST_SECONDS)
+    in_burst: set[tuple[datetime, str]] = set()
+    for first, stamp in enumerate(stamps):
+        together = ordered[first : bisect_right(stamps, stamp + width)]
+        if len({session_id for _, session_id in together}) >= BURST_SIZE:
+            in_burst.update(together)
+    reach = timedelta(seconds=STRAGGLER_SECONDS)
+    for burst_stamp in {stamp for stamp, _ in in_burst}:
+        first = bisect_left(stamps, burst_stamp - reach)
+        in_burst.update(ordered[first : bisect_right(stamps, burst_stamp + reach)])
+    return frozenset(
+        session_id for session_id, row in rows.items() if (_unchosen_end(row), session_id) in in_burst
+    )
 
 
 def load_registry(path: Path) -> Registry | None:
@@ -313,14 +363,14 @@ def live_rows(
 ) -> list[dict]:
     """Rows still considered live, oldest first.
 
-    Live means no clean ``SessionEnd`` was recorded — a crash leaves exactly
-    that. ``max_age_hours`` drops rows last seen too long ago to be part of
+    Live means no ``SessionEnd`` was recorded, or one in a burst that reads as a
+    crash. ``max_age_hours`` drops rows last seen too long ago to be part of
     "what was running"; a row whose ``last_seen`` cannot be parsed is kept
     rather than silently dropped.
     """
     selected = []
     for row in registry.rows.values():
-        if row.get("ended_at") and not include_ended:
+        if _state(row, registry) == ENDED and not include_ended:
             continue
         seen = parse_stamp(row.get("last_seen"))
         if max_age_hours is not None and seen is not None:
@@ -328,6 +378,19 @@ def live_rows(
                 continue
         selected.append(row)
     return sorted(selected, key=lambda row: str(row.get("last_seen") or ""))
+
+
+def _state(row: dict, registry: Registry) -> str:
+    if not row.get("ended_at"):
+        return LIVE
+    return CRASHED if str(row.get("session_id")) in registry.crashed else ENDED
+
+
+def _crashed_note(rows: Sequence[dict], registry: Registry) -> str:
+    count = sum(_state(row, registry) == CRASHED for row in rows)
+    if not count:
+        return ""
+    return f", {count} of them crashed (ended together)"
 
 
 def format_age(row: dict, now: datetime) -> str:
@@ -342,13 +405,13 @@ def format_age(row: dict, now: datetime) -> str:
     return f"{seconds // 86400}d{(seconds % 86400) // 3600:02d}h"
 
 
-def format_table(rows: Sequence[dict], now: datetime) -> list[str]:
-    """One line per row: id, name, cwd, age."""
-    lines = [f"{'SESSION':36}  {'NAME':28}  {'AGE':>7}  CWD"]
+def format_table(rows: Sequence[dict], registry: Registry, now: datetime) -> list[str]:
+    """One line per row: id, name, state, age, cwd."""
+    lines = [f"{'SESSION':36}  {'NAME':28}  {'STATE':7}  {'AGE':>7}  CWD"]
     for row in rows:
         lines.append(
             f"{str(row.get('session_id') or ''):36}  {str(row.get('name') or ''):28}  "
-            f"{format_age(row, now):>7}  {row.get('cwd') or ''}"
+            f"{_state(row, registry):7}  {format_age(row, now):>7}  {row.get('cwd') or ''}"
         )
     return lines
 
@@ -448,9 +511,12 @@ def cmd_list(args: argparse.Namespace, now: datetime) -> int:
         refresh_name(row, reader)
         for row in live_rows(registry, now, args.max_age_hours, args.include_ended)
     ]
-    for line in format_table(rows, now):
+    for line in format_table(rows, registry, now):
         print(line)
-    print(f"[session-registry] {len(rows)} live of {len(registry.rows)} recorded session(s).")
+    print(
+        f"[session-registry] {len(rows)} live of {len(registry.rows)} recorded session(s)"
+        f"{_crashed_note(rows, registry)}."
+    )
     return EXIT_OK
 
 
@@ -483,10 +549,13 @@ def cmd_resume(args: argparse.Namespace, now: datetime) -> int:
     if args.dry_run:
         for command in commands:
             print(shlex.join(command))
-        print(f"[session-registry] would open {len(commands)} window(s) in '{args.tmux_session}'.")
+        print(
+            f"[session-registry] would open {len(commands)} window(s) in '{args.tmux_session}'"
+            f"{_crashed_note(rows, registry)}."
+        )
         return EXIT_OK
 
-    return _run_tmux(commands, args.tmux_session)
+    return _run_tmux(commands, args.tmux_session, note=_crashed_note(rows, registry))
 
 
 def _tmux_session_exists(tmux_bin: str, tmux_session: str) -> bool:
@@ -500,7 +569,7 @@ def _tmux_session_exists(tmux_bin: str, tmux_session: str) -> bool:
     )
 
 
-def _run_tmux(commands: Sequence[Sequence[str]], tmux_session: str) -> int:
+def _run_tmux(commands: Sequence[Sequence[str]], tmux_session: str, note: str = "") -> int:
     for command in commands:
         result = subprocess.run(list(command), capture_output=True, text=True, check=False)
         if result.returncode != 0:
@@ -509,7 +578,7 @@ def _run_tmux(commands: Sequence[Sequence[str]], tmux_session: str) -> int:
                 file=sys.stderr,
             )
             return EXIT_FAILED
-    print(f"[session-registry] opened {len(commands)} window(s) in '{tmux_session}'.")
+    print(f"[session-registry] opened {len(commands)} window(s) in '{tmux_session}'{note}.")
     return EXIT_OK
 
 
@@ -523,7 +592,7 @@ def _add_read_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--include-ended",
         action="store_true",
-        help="Include rows that recorded a clean SessionEnd.",
+        help="Include every row that recorded a SessionEnd, not only the crashed ones.",
     )
 
 

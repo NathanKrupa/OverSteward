@@ -154,6 +154,10 @@ class PromotionCandidate:
     target: str
     section: str
     prs: list[str] = field(default_factory=list)
+    #: ``(note, ISO date)`` for each member. A note is its repo and pull request, or its
+    #: repo and day when it names none, as most do (OS#696): the report carries nothing
+    #: else to tell two notes apart, so several from one repo in one day count once.
+    sightings: list[tuple[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -333,6 +337,11 @@ def build_worklist(
                     target=target,
                     section=section,
                     prs=[i.get("pr", "") for i in (cluster.get("items") or []) if i.get("pr")],
+                    sightings=[
+                        (f"{i.get('repo')} {i.get('pr') or i['date']}", str(i["date"]))
+                        for i in (cluster.get("items") or [])
+                        if i.get("date")
+                    ],
                 )
             )
 
