@@ -10,7 +10,7 @@ is the **backstop**, not the primary:
 0. **Sentry's own email alerts.** They tell you something happened.
 1. **Session-start sweep (primary).** Each session opens with `/sentry-triage`
    (CLAUDE.md § "Session start — the Sentry triage sweep"), which sweeps every
-   unresolved issue with no recorded verdict.
+   unresolved issue with no recorded verdict, or whose verdict has lapsed.
 2. **Cron backstop (this unit).** A weekly headless `claude -p` run over
    whatever no session swept — catches quiet stretches, weeks the laptop stays
    closed, and the resident Telegraph operator (which rarely opens a fresh

@@ -90,6 +90,12 @@ def test_a_verdict_recorded_with_no_ref_says_so(store):
     assert _swept(store, AFTER).lapsed[AG_1].startswith("ruled fixed with no ref at ")
 
 
+def test_an_open_filed_issue_holds_however_recently_the_error_was_seen(store):
+    _rule(store, "filed", "AG#14")
+    queue = FakeSentry({AG: [issue(AG_1, last_seen=AFTER)]})
+    assert sweep(queue, store, FakeIssueStates({"aigranthelper#14": "open"})).is_current
+
+
 def test_a_fresh_verdict_takes_the_error_out_again(store):
     _rule(store)
     store.save_pending(_swept(store, AFTER).new_issues)

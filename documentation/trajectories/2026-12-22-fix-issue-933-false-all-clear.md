@@ -8,7 +8,7 @@ issues:
   - oversteward#452
   - oversteward#743
 session_kind: in-session-pickup
-reviewer: pending
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness: 113001 cache-write, 543126 cache-read, 9929 output)
 ---
 
 # Trajectory — Four checks that read as clean when they had lost the finding
@@ -45,6 +45,12 @@ fence never closed. No existing note has either.
 
 **The shelve ledger (OS#743)** splits on `\n` alone.
 
+**Review.** One round. No test held an open `filed` verdict against an error seen
+since, so applying the new rule to `filed` as well would have passed the suite; the
+fixture is added. The backstop's README still described the sweep the old way. Its
+systemd unit carries the same old wording in `Description=` and is left alone here,
+since this pickup was told to change no unit.
+
 ## What worked
 
 - [process] Running the new note rule over every existing note before choosing the exit code — it showed one note changes, so there was no legacy question to settle
@@ -53,6 +59,7 @@ fence never closed. No existing note has either.
 ## What didn't  (cost: trivial)
 
 - [tooling][trivial] A pytest base directory outside `/tmp` turned four shelve CLI tests red, since they confine the ledger to the temp directory → remedy: run that file with the default base directory
+- [process][trivial] The mutant I wrote for "filed uses the clock too" also broke the time it compared, so it died for the wrong reason and hid a missing fixture → remedy: write a mutant as the plausible wrong edit, not as a variant sure to fail
 
 ## What was learned
 
@@ -64,4 +71,5 @@ fence never closed. No existing note has either.
 
 ## Open threads
 
+- `sentry-triage.service` still says "no recorded verdict" in its `Description=`.
 - `list_unresolved_issues` asks Sentry for one page of 100 and does not say when there are more.
