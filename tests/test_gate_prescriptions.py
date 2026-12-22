@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -15,17 +16,43 @@ from oversteward.gaudi_binary import gaudi_binary
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: Every directory whose markdown tells an agent which command to run. A card
-#: and its deployed byte-copy are both scanned: a prohibition that only reaches
-#: the canonical source leaves the consumed copy still prescribing the shape.
-INSTRUCTION_DIRS = (
-    REPO_ROOT / "shared" / "agents",
-    REPO_ROOT / "shared" / "skills",
-    REPO_ROOT / ".claude" / "agents",
-    REPO_ROOT / ".claude" / "skills",
+#: Every place whose markdown can tell an agent which command to run. A card and
+#: its deployed path are both scanned: a prohibition that only reaches the
+#: canonical source leaves the consumed copy still prescribing the shape.
+SCANNED = (
+    ".claude/agents",
+    ".claude/skills",
+    ".claude/workflows",
+    ".github",
+    "CLAUDE.md",
+    "OVERSTEWARD.md",
+    "contexts",
+    "documentation/DETERMINISTIC_AGENTS.md",
+    "documentation/data-contract-grantspider-aigranthelper.md",
+    "documentation/multi-agent-dev-orchestration.md",
+    "documentation/prompts",
+    "documentation/registry-schema.md",
+    "documentation/runbooks",
+    "documentation/secrets-registry.md",
+    "documentation/sow-safety-gates.md",
+    "ops",
+    "shared",
 )
 
-MARKDOWN_GLOB = "*.md"
+#: Every other tracked document, and why it tells no agent what to run.
+NOT_INSTRUCTIONS = {
+    "IDEA_STORE.md": "ideas not yet work",
+    "TODO_BACKLOG.md": "a backlog",
+    "TODO_COMPLETED.md": "a record of finished work",
+    "data": "generated catalogs",
+    "documentation/ROADMAP.md": "a dated history, which quotes what was run then",
+    "documentation/captures": "notes on outside material",
+    "documentation/designs": "designs as they were proposed",
+    "documentation/gbrain-learnings.md": "notes on an outside project",
+    "documentation/trajectories": "records of past pickups, which name the gate that was run then",
+    "reports": "dated findings",
+    "tests": "fixtures, some of them wrong on purpose",
+}
 
 # The estate gates on the error tier and nothing softer. Under gaudi 0.3.0
 # `--exit-code` gates at whatever `--severity` selects, so a warn-tier gate does
@@ -98,15 +125,57 @@ PERMITTED_PROSE = [
 ]
 
 
+@cache
+def _tracked_markdown() -> tuple[str, ...]:
+    """Every tracked ``.md`` file. A git that cannot answer raises rather than list none."""
+    listed = subprocess.run(  # nosec B603 B607
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", "*.md"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return tuple(sorted(name for name in listed.split("\0") if name))
+
+
+def _is_under(document: str, surface: str) -> bool:
+    return document == surface or document.startswith(f"{surface}/")
+
+
+def _is_scanned(document: str) -> bool:
+    return any(_is_under(document, surface) for surface in SCANNED)
+
+
+def _set_aside(document: str) -> bool:
+    return any(_is_under(document, surface) for surface in NOT_INSTRUCTIONS)
+
+
 def _instruction_files() -> list[Path]:
-    return sorted(
-        path for directory in INSTRUCTION_DIRS for path in directory.rglob(MARKDOWN_GLOB)
-    )
+    return [REPO_ROOT / document for document in _tracked_markdown() if _is_scanned(document)]
 
 
-def test_there_are_instruction_files_to_scan() -> None:
-    """A parametrized guard over an empty glob passes vacuously."""
-    assert _instruction_files(), f"no markdown found under {INSTRUCTION_DIRS}"
+def _scanned_documents() -> list[str]:
+    """What the guards below are run on, read from the list they are run on."""
+    return [str(path.relative_to(REPO_ROOT)) for path in _instruction_files()]
+
+
+@pytest.mark.parametrize("surface", SCANNED)
+def test_every_scanned_surface_holds_something_to_scan(surface: str) -> None:
+    """A surface that names nothing costs its coverage without failing any other test."""
+    assert [p for p in _scanned_documents() if _is_under(p, surface)], f"nothing scanned at {surface}"
+
+
+def test_every_tracked_document_is_scanned_or_set_aside_with_a_reason() -> None:
+    """Dropping a surface, or adding documents nobody placed, is a decision this makes explicit."""
+    scanned = _scanned_documents()
+    unplaced = [p for p in _tracked_markdown() if p not in scanned and not _set_aside(p)]
+    assert not unplaced, f"add each to SCANNED, or to NOT_INSTRUCTIONS with its reason: {unplaced}"
+
+
+def test_no_document_is_both_scanned_and_set_aside() -> None:
+    assert not [p for p in _scanned_documents() if _set_aside(p)]
+
+
+@pytest.mark.parametrize("surface", NOT_INSTRUCTIONS)
+def test_nothing_is_set_aside_that_does_not_exist(surface: str) -> None:
+    assert [p for p in _tracked_markdown() if _is_under(p, surface)], f"no markdown at {surface}"
 
 
 @pytest.mark.parametrize("text", FORBIDDEN_EXEMPLARS)
@@ -157,14 +226,31 @@ THRESHOLD_GATING_SINCE = (0, 3, 0)
 #: Claims that gaudi's own behaviour has falsified. Deliberately narrow — this
 #: forbids asserting the warn tier *cannot* gate, never the policy that it
 #: *must not*.
+#:
+#: Written with plain spaces for reading; each one matches a space or a single
+#: line break, because a card is hard-wrapped and a claim falls across the wrap
+#: wherever the next edit happens to put it.
 FALSIFIED_WARN_TIER_CLAIM = re.compile(
-    r"(?:acts|gates|fires|counts|acted|gated)\s+on\s+(?:the\s+)?errors?(?:\s+tier)?\s+alone"
-    r"|error\s+tier\s+alone"
-    r"|exits?\s+0\s+with\s+(?:the\s+)?(?:warnings|findings)",
+    (
+        r"(?:acts|gates|fires|counts|acted|gated) on (?:the )?errors?(?: tier)? alone"
+        r"|error tier alone"
+        r"|exits? 0 with (?:the )?(?:warnings|findings)"
+    ).replace(" ", r"(?:[ \t]+|[ \t]*\n[ \t]*)"),
     re.IGNORECASE,
 )
 
+#: What opens a line inside a quote or a comment, and stands between two halves
+#: of a wrapped sentence.
+_LINE_MARKER = re.compile(r"^[ \t]*[>#]+", re.MULTILINE)
+
 FALSIFIED_EXEMPLARS = [
+    # The same sentence re-wrapped, as a card, a quote and a commented command
+    # would carry it. Each line alone is innocent (OS#463).
+    "`--exit-code` acts on\nerrors alone, so pairing it with a warn minimum severity exits\n"
+    "0 with the warnings merely reported",
+    "- the gate counts\n  the error tier\n  alone",
+    "> `--exit-code` gates on the error\n> tier alone.",
+    "# `gaudi check` exits 0\n# with findings reported",
     # Verbatim from the card this guard was written against.
     "`--exit-code` acts on errors alone, so pairing it with a warn minimum "
     "severity exits 0 with the warnings merely reported",
@@ -173,6 +259,8 @@ FALSIFIED_EXEMPLARS = [
 ]
 
 PERMITTED_RATIONALE = [
+    # Two paragraphs, each innocent: only a wrap is closed, never a blank line.
+    "The estate gates on the error tier\n\nAlone among the gates, gaudi reads the whole tree.",
     # The policy, stated without the falsified mechanism.
     "The estate gates on the error tier by policy: the warn tier is too noisy to enforce.",
     "`--severity warn --exit-code` does fail on a warning under 0.3.0, and is still forbidden.",
@@ -188,10 +276,11 @@ def _locked_gaudi_version() -> tuple[int, ...]:
 
 
 def _falsified_claims(text: str) -> list[str]:
+    """Each forbidden claim, wherever its line breaks fall, with the line it starts on."""
+    prose = _LINE_MARKER.sub("", text)
     return [
-        f"line {number}: {line.strip()}"
-        for number, line in enumerate(text.splitlines(), start=1)
-        if FALSIFIED_WARN_TIER_CLAIM.search(line)
+        f"line {prose.count(chr(10), 0, claim.start()) + 1}: {' '.join(claim.group().split())}"
+        for claim in FALSIFIED_WARN_TIER_CLAIM.finditer(prose)
     ]
 
 

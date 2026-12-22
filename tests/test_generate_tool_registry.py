@@ -1,22 +1,29 @@
 # ABOUTME: Tests for shared/scripts/tools/generate_tool_registry.py.
-# ABOUTME: Covers Click/argparse --help parsing, sidecar config loading, fail-soft discovery.
+# ABOUTME: Covers --help parsing, config, tracked-file discovery, and that the committed registry is current.
 
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from tests.git_fixtures import _git, _init_repo
 
-def _load_module():
-    """Load the shared canonical script as a module under a unique name.
 
-    Importing by file path keeps the test independent of where the script
-    has been sown into the repo (``shared/...`` vs ``scripts/tools/...``).
-    """
-    script_path = Path(__file__).resolve().parent.parent / "shared" / "scripts" / "tools" / "generate_tool_registry.py"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CANONICAL = REPO_ROOT / "shared" / "scripts" / "tools" / "generate_tool_registry.py"
+#: The generator takes the project it describes from its own place in the tree.
+DEPLOYED = Path("scripts") / "tools" / "generate_tool_registry.py"
+REGISTRY = Path("data") / "tool_registry.md"
+
+
+def _load_module(script_path: Path = CANONICAL):
+    """Load a copy of the generator, the canonical one by default, under a unique name."""
     spec = importlib.util.spec_from_file_location("oversteward_tool_registry_shared", script_path)
     assert spec and spec.loader, "spec_from_file_location returned no loader"
     module = importlib.util.module_from_spec(spec)
@@ -221,3 +228,117 @@ def test_render_subcommands_section_returns_empty_when_none(gen):
         tool_type=gen.ToolType.CONSOLE_SCRIPT,
     )
     assert gen._render_subcommands_section([entry]) == []
+
+
+# ---------------------------------------------------------------------------
+# Tracked-file discovery, run as a user runs it: the script, in a repo of its own
+# ---------------------------------------------------------------------------
+
+TOOL = '# ABOUTME: {0}.\n\nif __name__ == "__main__":\n    pass\n'
+
+
+def _project(root: Path, **tools: str) -> Path:
+    """A repo holding the generator and one tracked tool per keyword."""
+    files = {f"scripts/{name}.py": TOOL.format(text) for name, text in tools.items()}
+    return _init_repo(root, {str(DEPLOYED): CANONICAL.read_text(encoding="utf-8"), **files})
+
+
+def _generate(root: Path) -> str:
+    done = subprocess.run(
+        [sys.executable, str(root / DEPLOYED)], capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    return (root / REGISTRY).read_text(encoding="utf-8")
+
+
+def test_an_untracked_file_is_left_out_until_it_is_added(tmp_path):
+    root = _project(tmp_path / "project", kept="A tracked tool")
+    places = ["scripts/scratch.py", "scratch_root.py", "pkg/__main__.py", "pkg/scratch_app.py"]
+    for place in places:
+        (root / place).parent.mkdir(exist_ok=True)
+        (root / place).write_text(TOOL.format("Scratch") + "import streamlit\n", encoding="utf-8")
+
+    before = _generate(root)
+    assert "scripts/kept.py" in before
+    assert [place for place in places if place in before] == []
+
+    _git(root, "add", *places)
+    after = _generate(root)
+    assert [place for place in places if place not in after] == []
+
+
+def test_a_tracked_file_deleted_from_the_tree_is_left_out(tmp_path):
+    root = _project(tmp_path / "project", kept="A tracked tool", gone="Another")
+    (root / "pkg").mkdir()
+    (root / "pkg/__main__.py").write_text(TOOL.format("A module"), encoding="utf-8")
+    _git(root, "add", "pkg/__main__.py")
+    (root / "scripts/gone.py").unlink()
+    (root / "pkg/__main__.py").unlink()
+
+    body = _generate(root)
+    assert "scripts/kept.py" in body
+    assert "scripts/gone.py" not in body
+    assert "pkg/__main__.py" not in body
+
+
+def test_a_project_git_cannot_list_is_an_error_and_not_an_empty_registry(tmp_path):
+    root = _project(tmp_path / "project", kept="A tracked tool")
+    shutil.move(root / ".git", tmp_path / "elsewhere")
+
+    done = subprocess.run(
+        [sys.executable, str(root / DEPLOYED)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path)},
+    )
+
+    assert done.returncode != 0
+    assert "git could not list the tracked files" in done.stderr
+    assert not (root / REGISTRY).exists()
+
+
+# ---------------------------------------------------------------------------
+# The committed registry is current (OS#274)
+# ---------------------------------------------------------------------------
+
+
+def _merge_conflicts(root: Path, ours: str, theirs: str) -> bool:
+    merged = subprocess.run(
+        ["git", "-C", str(root), "merge-tree", "--write-tree", ours, theirs],
+        capture_output=True, text=True,
+    )
+    assert merged.returncode in (0, 1), merged.stderr
+    return merged.returncode == 1
+
+
+def test_two_branches_that_each_add_a_tool_merge_to_the_registry_both_need(tmp_path):
+    """No line is rewritten by every run, and none counts what the other branch also changed."""
+    root = _project(tmp_path / "project", alpha="First", mike="Middle", november="Middle too", zulu="Last")
+    _generate(root)
+    _git(root, "add", str(REGISTRY))
+    _git(root, "commit", "-qm", "registry")
+    _git(root, "branch", "trunk")
+    for name in ("bravo", "yankee"):
+        _git(root, "switch", "-qc", name, "trunk")
+        (root / f"scripts/{name}.py").write_text(TOOL.format(name), encoding="utf-8")
+        _git(root, "add", f"scripts/{name}.py")
+        _generate(root)
+        _git(root, "add", str(REGISTRY))
+        _git(root, "commit", "-qm", name)
+
+    assert not _merge_conflicts(root, "bravo", "yankee")
+    _git(root, "merge", "-q", "--no-edit", "bravo")
+    merged = (root / REGISTRY).read_text(encoding="utf-8")
+    assert merged == _generate(root)
+
+
+def test_the_committed_registry_is_what_the_generator_writes_now():
+    """A tool, or a changed description, cannot ship without its line in the registry."""
+    here = _load_module(REPO_ROOT / DEPLOYED)
+    fresh = here.render_markdown(here.build_entries())
+
+    assert (REPO_ROOT / REGISTRY).read_text(encoding="utf-8") == fresh, (
+        "data/tool_registry.md is not current. `git add` any new tool, then run "
+        "`.venv/bin/python scripts/tools/generate_tool_registry.py` and commit the result."
+    )

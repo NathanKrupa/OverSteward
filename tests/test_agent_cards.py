@@ -74,6 +74,12 @@ VOLATILE_EXEMPLARS = {
         # left the suite green. Here "shells" is the only countable within
         # reach of the count, so the alternation is load-bearing.
         "the two commit-time shells run on every commit",
+        # A claim inside angle brackets that a line break falls in. A template
+        # slot never wraps, so this is prose, and reading it as a slot would
+        # delete the claim before any shape ran (OS#453).
+        "Run the gate <as described\nin the two sanctioned shells> before pushing.",
+        # A line holding nothing but a slot is not a blank line: the sentence goes on.
+        "Every push runs the two\n<repo>\ngate shells in turn.",
     ],
     "asserted-approximate-timing": ["the sweep takes ~30s end to end"],
     "restated-playbook-cap": ["keep the diff under the 12/400 cap"],
@@ -131,7 +137,11 @@ class Paragraph:
 
 
 def _assertions_only(line: str) -> str:
-    """The line with template placeholders removed, since a slot claims nothing."""
+    """One physical line with its template slots removed, since a slot claims nothing.
+
+    Always before lines are joined: a slot never wraps, so angle brackets that
+    open on one line and close on the next hold prose.
+    """
     return _PLACEHOLDER.sub(" ", line)
 
 
@@ -168,11 +178,11 @@ def _paragraphs(card: str) -> list[Paragraph]:
         if not line:
             continue
         if fenced:
-            units.append(Paragraph(start_line=number, text=line))
+            units.append(Paragraph(start_line=number, text=_assertions_only(line)))
             continue
         if not current:
             start = number
-        current.append(line)
+        current.append(_assertions_only(line))
     if current:
         units.append(Paragraph(start_line=start, text=" ".join(current)))
     return units
@@ -180,8 +190,7 @@ def _paragraphs(card: str) -> list[Paragraph]:
 
 def _volatile_findings(paragraph: str) -> list[str]:
     """Every shape that fires on one logical unit of card prose."""
-    cleaned = _assertions_only(paragraph)
-    return [shape for shape, pattern in VOLATILE_SHAPES.items() if pattern.search(cleaned)]
+    return [shape for shape, pattern in VOLATILE_SHAPES.items() if pattern.search(paragraph)]
 
 
 def _volatile_findings_in(card: str) -> list[str]:
