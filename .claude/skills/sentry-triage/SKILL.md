@@ -1,6 +1,6 @@
 ---
 name: sentry-triage
-description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, or whose filed issue has closed, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
+description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, or whose verdict has lapsed, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
 ---
 
 # /sentry-triage — every Sentry issue read, none left unread
@@ -31,8 +31,11 @@ $TRIAGE sweep
 It enumerates the org's projects at runtime (no hardcoded slugs — GS#2187
 renames `python` to `grantspider`), lists every unresolved issue, and subtracts
 everything already ruled on. A `filed` verdict counts only while its repo issue is
-open: once that closes, a Sentry issue still unresolved is listed again, with
-`back in the queue: …` under it saying why (OS#856).
+open (OS#856). A `fixed` or `noise-resolved` verdict counts only while the error
+has not been seen since: an event at or after the time the verdict was recorded
+ends it, and so does a time that cannot be read (OS#933). An issue whose verdict
+ended is listed again, with `back in the queue: …` under it saying why. Every
+entry prints its last-seen time, which tells a dead error from a live one.
 
 **Exit codes carry meaning — do not collapse them.**
 
@@ -46,7 +49,8 @@ exit here is a finding to report, never a quiet morning.
 ## Step 2 — give every swept issue a verdict
 
 One of three. There is no "later" — "later" is how an inbox stops being zero.
-`fixed` and `noise-resolved` are final; `filed` lasts as long as its issue is open.
+`fixed` and `noise-resolved` last until the error happens again; `filed` lasts as
+long as its issue is open.
 
 | verdict | when | what else to do |
 |---|---|---|
@@ -68,8 +72,13 @@ $TRIAGE record AIGRANTHELPER-1W noise-resolved --ref "retired B2 cron, endpoint 
 **When a filed issue comes back**, its repo issue has closed. If the fix shipped,
 record `fixed` with `--resolve`; if the error still happens, file it again.
 
+**When a `fixed` or `noise-resolved` issue comes back**, the error happened after
+that verdict. Compare its last-seen time with the deploy that carried the fix: an
+event from before the deploy takes `fixed` again, and one from after it means the
+fix did not hold.
+
 **Resolved, never ignored.** Ignoring silences a regression; resolving means the
-issue reopens loudly if it happens again. `--resolve` posts the `--ref` text as a
+issue reopens in Sentry if it happens again, and the sweep lists it. `--resolve` posts the `--ref` text as a
 Sentry comment first, then sets the status — so a Sentry failure can never leave
 a ledger claiming a resolution that never happened.
 

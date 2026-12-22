@@ -22,6 +22,7 @@ empty, clean-looking store.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
@@ -165,8 +166,8 @@ def measure(
     ``added_on`` maps a note's filename to the date it was first committed; a note
     missing from it has age 0. ``dangling_before`` is the set of targets that
     dangled before this run ruled on them; ``ruled`` counts those that no longer
-    do. Raises :class:`StoreUnreadable` when the root is not a directory or a note
-    cannot be read or parsed.
+    do. Raises :class:`StoreUnreadable` when the root is not a directory, the root cannot
+    be listed, or a note cannot be read or parsed.
     """
     memories = _fact_notes(store)
     resolvable = _resolvable(memories)
@@ -211,8 +212,8 @@ def assess(
 def resolvable_names(store: MemoryStore) -> frozenset[str]:
     """Every name a reference to a note in ``store`` resolves by: each filename stem and each ``name:``.
 
-    Raises :class:`StoreUnreadable` when the root is not a directory or a note
-    cannot be read or parsed.
+    Raises :class:`StoreUnreadable` when the root is not a directory, the root cannot
+    be listed, or a note cannot be read or parsed.
     """
     return _resolvable(_fact_notes(store))
 
@@ -224,10 +225,20 @@ def _resolvable(memories: list[MemoryFile]) -> frozenset[str]:
 def _fact_notes(store: MemoryStore) -> list[MemoryFile]:
     if not store.root.is_dir():
         raise StoreUnreadable(f"store root is not a directory: {store.root}")
+    _require_listable(store.root)
     try:
         return store.memories()
     except (MemoryParseError, UnicodeDecodeError, OSError) as exc:
         raise StoreUnreadable(f"a note could not be read: {exc}") from exc
+
+
+def _require_listable(root: Path) -> None:
+    """Raise when ``root`` may not be listed: ``Path.glob`` reads such a directory as empty."""
+    try:
+        with os.scandir(root):
+            pass
+    except OSError as exc:
+        raise StoreUnreadable(f"store root cannot be listed: {exc}") from exc
 
 
 def _oldest_first(links: Iterable[DanglingLink]) -> list[DanglingLink]:

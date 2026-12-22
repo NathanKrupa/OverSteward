@@ -103,7 +103,7 @@ def test_the_newest_verdict_is_the_one_that_can_lapse(store):
 
 
 @pytest.mark.parametrize("verdict", ["fixed", "noise-resolved"])
-def test_the_other_verdicts_do_not_lapse(store, verdict):
+def test_a_closed_ref_does_not_lapse_the_other_verdicts(store, verdict):
     _filed(store)
     record(store, AG_1, verdict, "AG#10", WHEN)
     states = FakeIssueStates({"aigranthelper#10": "closed"})

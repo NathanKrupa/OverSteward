@@ -16,9 +16,10 @@ Exit codes are three-valued on purpose (pr-workflow.md § Inert controls):
 * ``1`` — violations found: an untagged bullet, or a `pr:` placeholder for a
   PR number nobody knows yet. Each names the file, the line, the offending
   text, and what is allowed.
-* ``2`` — could not look: a path that does not exist, or a note carrying none
-  of the three capture sections. Reporting that as ``0`` is the false green the
-  gate exists to remove.
+* ``2`` — could not look: a path that does not exist, a note carrying none of
+  the three capture sections, one with a capture section hidden in a code fence
+  or a fence never closed, or one whose sections hold no lesson bullet (OS#452).
+  Reporting any of these as ``0`` is the false green the gate exists to remove.
 """
 
 from __future__ import annotations

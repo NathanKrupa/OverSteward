@@ -23,7 +23,9 @@ already tolerates untagged legacy bullets by design.
 **A note whose capture sections cannot be found is reported unreadable, not
 clean.** Returning "0 violations" for a file the parser could not understand is
 the false green this whole surface exists to remove: "found nothing" and "could
-not look" must never render the same (pr-workflow.md § Inert controls).
+not look" must never render the same (pr-workflow.md § Inert controls). The same
+holds for a note a stray code fence hides from the scan, and for one whose
+sections hold no bullet at all (OS#452): no bullet was judged, so none was clean.
 
 The ``promote:`` check reuses :func:`oversteward.dream.promotion.parse_promote_target`
 rather than re-implementing it. That is the point — the gate must accept exactly
@@ -102,7 +104,7 @@ _CATEGORY_HINTS: dict[str, tuple[str, ...]] = {
 
 
 class UnreadableNoteError(RuntimeError):
-    """The file could not be read, or carries none of the three capture sections.
+    """The file, its capture sections or any lesson bullet in them could not be read.
 
     Raised rather than returning an empty violation list, so a note the parser
     does not understand can never be reported as a clean one.
@@ -333,11 +335,49 @@ def _judge_pr_lines(path: Path, text: str) -> Iterator[Violation]:
         )
 
 
+@dataclass(frozen=True)
+class _Outline:
+    """Which capture headings the scan could and could not see, and any fence left open."""
+
+    seen: tuple[str, ...]
+    fenced_only: tuple[str, ...]
+    unclosed_fence: int | None
+
+
+def _outline(text: str) -> _Outline:
+    """Scan ``text`` as :func:`iter_bullets` does, keeping each heading a code fence hid."""
+    state = _ScanState()
+    seen: set[str | None] = set()
+    fenced: set[str | None] = set()
+    fence_line = 0
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        was_fenced = state.in_fence
+        _, state = _scan_line(state, lineno, raw)
+        if state.in_fence and not was_fenced:
+            fence_line = lineno
+        (fenced if was_fenced else seen).add(_heading_section(raw))
+    return _Outline(
+        seen=tuple(s for s in CAPTURE_SECTIONS if s in seen),
+        fenced_only=tuple(s for s in CAPTURE_SECTIONS if s in fenced - seen),
+        unclosed_fence=fence_line if state.in_fence else None,
+    )
+
+
 def _require_capture_sections(path: Path, text: str) -> tuple[str, ...]:
-    """The capture sections the note carries; raises when it carries none."""
-    sections = tuple(s for s in CAPTURE_SECTIONS if _has_section(text, s))
-    if sections:
-        return sections
+    """The capture sections the scan can see; raises when it sees none or a fence hides any."""
+    outline = _outline(text)
+    if outline.fenced_only:
+        raise UnreadableNoteError(
+            f"{path}: {', '.join(outline.fenced_only)}: heading found only inside a code "
+            "fence — a line beginning with ``` opens one, so look for a stray delimiter."
+        )
+    if outline.unclosed_fence is not None:
+        raise UnreadableNoteError(
+            f"{path}: the code fence opened on line {outline.unclosed_fence} is never "
+            "closed, so nothing below it was checked."
+        )
+    if outline.seen:
+        return outline.seen
     raise UnreadableNoteError(
         f"{path}: none of the capture sections "
         f"({', '.join(CAPTURE_SECTIONS)}) were found — the note does not "
@@ -350,10 +390,16 @@ def validate_text(path: Path, text: str) -> NoteReport:
     """Validate one note's already-read body.
 
     Raises :class:`UnreadableNoteError` when none of the three capture sections
-    is present — an unparseable note is a finding, not a pass.
+    is present, a code fence hides one, or none holds a bullet — an unparseable
+    note is a finding, not a pass.
     """
     sections = _require_capture_sections(path, text)
     bullets = list(iter_bullets(text))
+    if not bullets:
+        raise UnreadableNoteError(
+            f"{path}: no lesson bullets found in {', '.join(sections)} — a lesson is a "
+            "line beginning `- ` in one of these sections."
+        )
     violations = tuple(_judge_pr_lines(path, text)) + tuple(
         Violation(
             path=path,
@@ -373,10 +419,6 @@ def validate_text(path: Path, text: str) -> NoteReport:
         bullets_checked=len(bullets),
         violations=violations,
     )
-
-
-def _has_section(text: str, section: str) -> bool:
-    return any(_heading_section(line) == section for line in text.splitlines())
 
 
 def validate_note(path: Path) -> NoteReport:

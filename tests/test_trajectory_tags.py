@@ -22,6 +22,7 @@ from oversteward.trajectory_tags import (
 FIXTURES = Path(__file__).parent / "fixtures"
 TAGGED = FIXTURES / "trajectory-tagged-note.md"
 UNTAGGED = FIXTURES / "trajectory-untagged-note.md"
+SWALLOWED = FIXTURES / "trajectory-swallowed-sections-note.md"
 
 NOTE = Path("note.md")
 DIDNT = "What didn't"
@@ -365,3 +366,42 @@ class TestGateExitCodes:
 
     def test_a_mixed_run_fails_on_the_untagged_note(self, cli) -> None:
         assert cli.main([str(TAGGED), str(UNTAGGED)]) == 1
+
+    def test_a_note_whose_sections_a_stray_fence_swallowed_exits_two(self, cli, capsys) -> None:
+        assert cli.main([str(SWALLOWED)]) == 2
+        out = capsys.readouterr()
+        assert "COULD NOT LOOK" in out.err
+        assert "What worked, What didn't, What was learned" in out.err
+        assert "inside a code fence" in out.err
+        assert "all tagged" not in out.out
+
+    def test_a_note_with_empty_sections_exits_two(self, cli, capsys, tmp_path) -> None:
+        note = tmp_path / "2026-12-22-fix-x.md"
+        note.write_text("## What worked\n\nNothing.\n\n## What was learned\n", encoding="utf-8")
+        assert cli.main([str(note)]) == 2
+        assert "no lesson bullets found in What worked, What was learned" in capsys.readouterr().err
+
+
+# --- what a code fence can hide (OS#452) ------------------------------------
+
+_WORKED = "## What worked\n\n- [tooling] It ran.\n\n"
+_LEARNED = "## What was learned\n\n- [design] No target here.\n"
+
+
+class TestFencedSections:
+    def test_one_section_hidden_beside_a_tagged_one_is_unreadable(self) -> None:
+        text = f"{_WORKED}``` a wrapped line\n\n{_LEARNED}\n```\n"
+        with pytest.raises(UnreadableNoteError, match="What was learned: heading found only inside"):
+            validate_text(NOTE, text)
+
+    def test_a_fence_left_open_below_the_last_heading_is_unreadable(self) -> None:
+        text = f"{_WORKED}## What was learned\n\n``` a wrapped line\n- [design] Hidden.\n"
+        with pytest.raises(UnreadableNoteError, match="opened on line 7 is never closed"):
+            validate_text(NOTE, text)
+
+    def test_a_closed_fence_that_quotes_a_heading_the_note_also_has_is_read(self) -> None:
+        text = f"```\n## What worked\n```\n\n{_WORKED}"
+        report = validate_text(NOTE, text)
+        assert report.ok
+        assert report.bullets_checked == 1
+        assert report.sections_found == ("What worked",)

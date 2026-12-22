@@ -70,9 +70,13 @@ def to_lines(entries: Sequence[LedgerEntry]) -> str:
 
 
 def parse(text: str) -> tuple[LedgerEntry, ...]:
-    """Every entry in ledger ``text``. A line that does not parse is an error, never skipped."""
+    """Every entry in ledger ``text``. A line that does not parse is an error, never skipped.
+
+    Lines end at ``\\n`` alone: ``to_json`` writes U+2028, U+2029 and U+0085 raw, and
+    ``str.splitlines`` would break an entry at each of them.
+    """
     entries = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         try:

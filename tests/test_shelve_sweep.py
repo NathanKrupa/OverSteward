@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +29,7 @@ from oversteward.shelve.client import (
     read_snapshot,
 )
 from oversteward.board.client import GhError
-from oversteward.shelve.ledger import LedgerEntry, confine, parse
+from oversteward.shelve.ledger import LedgerEntry, confine, parse, to_lines
 from oversteward.shelve.sweep import (
     MARKER,
     MissingLabelError,
@@ -552,6 +553,14 @@ def test_the_ledger_appends_one_json_line_per_entry(tmp_path):
 def test_a_ledger_line_that_does_not_parse_is_an_error_not_a_skip():
     with pytest.raises(ValueError, match="line 2"):
         parse('{"x": 1}\n'.replace('{"x": 1}', run_entry("dry", NOW, 0).to_json()) + "{torn\n")
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085"])
+def test_a_ledger_line_holding_a_unicode_line_break_is_one_line(separator):
+    entry = replace(run_entry("dry", NOW, 0), reason=f"idle{separator}since then")
+    text = to_lines([entry, run_entry("dry", NOW, 1)])
+    assert separator in text
+    assert parse(text) == (entry, run_entry("dry", NOW, 1))
 
 
 def test_confine_refuses_a_path_outside_the_state_directory(tmp_path):

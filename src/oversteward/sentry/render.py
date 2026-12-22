@@ -32,7 +32,10 @@ def render_sweep(result: SweepResult) -> str:
 
 def _render_issue(index: int, issue, lapsed: str) -> str:
     head = f"{index:>3}. {issue.short_id}  [{issue.project}]  {issue.title}"
-    detail = f"     first seen {issue.first_seen or 'unknown'} · {issue.count} event(s)"
+    detail = (
+        f"     first seen {issue.first_seen or 'unknown'}"
+        f" · last seen {issue.last_seen or 'unknown'} · {issue.count} event(s)"
+    )
     if issue.permalink:
         detail += f" · {issue.permalink}"
     if lapsed:

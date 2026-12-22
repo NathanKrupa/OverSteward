@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -244,6 +245,27 @@ def test_the_planned_ceilings_and_queue_limit() -> None:
 def test_a_missing_root_is_unreadable_not_empty(tmp_path: Path) -> None:
     with pytest.raises(StoreUnreadable, match="not a directory"):
         _measure(tmp_path / "absent")
+
+
+@pytest.fixture(params=[0o000, 0o111], ids=["closed", "search-only"])
+def unlistable(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[MemoryStore]:
+    """A store holding one note, in a directory this process may not list."""
+    root = tmp_path / "memory"
+    _note(root, "fact.md")
+    root.chmod(request.param)
+    assert not os.access(root, os.R_OK), "running as root: no mode hides a directory"
+    yield MemoryStore(root)
+    root.chmod(0o700)
+
+
+def test_a_root_that_cannot_be_listed_is_unreadable_not_empty(unlistable: MemoryStore) -> None:
+    with pytest.raises(StoreUnreadable, match="cannot be listed"):
+        _measure(unlistable.root)
+
+
+def test_the_resolvable_names_of_an_unlistable_root_are_unreadable(unlistable: MemoryStore) -> None:
+    with pytest.raises(StoreUnreadable, match="cannot be listed"):
+        store_health.resolvable_names(unlistable)
 
 
 def test_a_malformed_note_is_unreadable(tmp_path: Path) -> None:

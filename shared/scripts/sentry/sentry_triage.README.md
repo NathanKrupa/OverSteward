@@ -10,7 +10,7 @@ is the **backstop**, not the primary:
 0. **Sentry's own email alerts.** They tell you something happened.
 1. **Session-start sweep (primary).** Each session opens with `/sentry-triage`
    (CLAUDE.md § "Session start — the Sentry triage sweep"), which sweeps every
-   unresolved issue with no recorded verdict.
+   unresolved issue with no recorded verdict, or whose verdict has lapsed.
 2. **Cron backstop (this unit).** A weekly headless `claude -p` run over
    whatever no session swept — catches quiet stretches, weeks the laptop stays
    closed, and the resident Telegraph operator (which rarely opens a fresh
@@ -25,7 +25,8 @@ tool itself makes zero LLM calls.
 
 `sweep` lists every unresolved Sentry issue and subtracts everything already
 ruled on in `data/sentry/ledger.jsonl`. A `filed` ruling counts only while the repo
-issue it names is open, which the sweep reads through `gh`. When the session-start pass already
+issue it names is open, which the sweep reads through `gh`, and any other ruling
+only until the error is seen again. When the session-start pass already
 drained the queue, the backstop finds nothing, prints `Sentry ledger current —
 nothing to triage.`, and exits **0** — so a weekly tick on top of an already-clean
 queue costs one short headless session and writes nothing.
