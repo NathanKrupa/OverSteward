@@ -73,10 +73,12 @@ _CANCELLED = "CANCELLED"
 # (github.com/Doist/typist, src/serializers/html/html.ts), and its help centre names
 # code formatting as the way to stop text being reformatted
 # (todoist.com/help/articles/format-text-in-a-todoist-task-e5dHw9).
-# A fence line holds its delimiter and at most a language name; ``` before prose is text.
-_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*[\w+#.-]*\s*$")
-_INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
-_LIST_ITEM = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s")
+_FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")
+_LANGUAGE = re.compile(r"[\w+#.-]*\s*")
+_QUOTE = re.compile(r"(?: {0,3}> ?)+")
+# A lone `*` before another is a cron field or a separator, not a bullet.
+_LIST_ITEM = re.compile(r" *(?:(?:[-+]|\*(?! +\*(?: |$))|\d{1,9}[.)])(?: {1,4}(?=\S)|\s*$))+")
+_HEADING = re.compile(r"#{1,6}(?: |$)")
 _CODE_SPAN = r"(?<![\\`])(?P<tick>`+)(?!`).+?(?<!`)(?P=tick)(?!`)"
 _MD_LINK = r"\[[^\]]*\]\([^()\s]*\)"
 _WORD = re.compile(rf"(?:{_MD_LINK}|{_CODE_SPAN}|\S)+")
@@ -236,28 +238,67 @@ def _protect_word(match: re.Match) -> str:
     return _as_code(core) + word[len(core) :]
 
 
+def _fence_length(lines: list[str], body: str, column: int) -> int:
+    """How many of ``lines`` the code fence ``body`` opens takes up; 0 when it opens none.
+
+    ``body`` is the first line without its indent, quote and list markers, and ``column``
+    is where its list item's text starts: a closing delimiter four columns past that is
+    code. A fence never closed runs to the end, unless prose follows its delimiter: that
+    is a stray delimiter. One left open when its list or quote ends is not told apart: the
+    lines up to the next delimiter are kept as typed.
+    """
+    opener = _FENCE.match(body)
+    if not opener:
+        return 0
+    mark, info = opener.groups()
+    for count, line in enumerate(lines[1:], start=2):
+        inner = _QUOTE.sub("", line, count=1).expandtabs(4).rstrip()
+        closer = inner.lstrip()
+        if closer.startswith(mark) and not closer.strip(mark[0]):
+            if len(inner) - len(closer) < column + 4:
+                return count
+    return len(lines) if _LANGUAGE.fullmatch(info) else 0
+
+
 def _protect(text: str) -> str:
     """``text`` as Markdown that shows its ``*``, ``_`` and backticks as typed.
 
-    Lines Markdown already reads as a code block, fenced or indented, are left alone.
+    Lines Markdown already reads as a code block are left alone: a fence, or a line
+    indented four columns past its list item's text where no paragraph is open.
     """
-    lines: list[str] = []
-    fence, in_list, after_blank, indented = "", False, True, False
-    for line in text.split("\n"):
-        opener = _FENCE.match(line)
-        if fence:
-            if opener and opener.group(1).startswith(fence) and opener.group(1) == line.strip():
-                fence = ""
-            lines.append(line)
+    lines, out = text.split("\n"), []
+    columns: list[int] = []  # where the text of each open list item starts
+    quoted, in_paragraph = 0, False
+    while len(out) < len(lines):
+        raw = lines[len(out)]
+        quote = _QUOTE.match(raw)
+        rest = raw[quote.end() :] if quote else raw
+        depth = quote.group().count(">") if quote else 0
+        if depth != quoted:
+            columns, in_paragraph, quoted = [], in_paragraph and depth < quoted, depth
+        body = rest.lstrip()
+        indent = len(rest[: len(rest) - len(body)].expandtabs(4))
+        column = columns[-1] if columns else 0
+        if not body or (indent < column + 4 and _HEADING.match(body)):
+            in_paragraph = False
+        while columns and body and indent < columns[-1] and not in_paragraph:
+            columns.pop()
+        column = columns[-1] if columns else 0
+        deep = indent >= column + 4
+        if not body or (deep and not in_paragraph):
+            out.append(raw)
             continue
-        if line.strip():
-            in_list = bool(_LIST_ITEM.match(line)) or (in_list and line[0].isspace())
-            deep = bool(_INDENTED.match(line)) and not in_list
-            indented = deep and (after_blank or indented)
-            fence = opener.group(1) if opener and not deep else ""
-        lines.append(line if fence or indented else _WORD.sub(_protect_word, line))
-        after_blank = not line.strip()
-    return "\n".join(lines)
+        if not deep and (item := _LIST_ITEM.match(" " * indent + body)):
+            body = body[item.end() - indent :]
+            column = item.end() if body else len(item.group().rstrip()) + 1
+            columns = [outer for outer in columns if outer <= indent] + [column]
+        length = 0 if deep else _fence_length(lines[len(out) :], body, column)
+        if length:
+            out.extend(lines[len(out) : len(out) + length])
+        else:
+            out.append(raw[: len(raw) - len(body)] + _WORD.sub(_protect_word, body))
+        in_paragraph = bool(body) and not length and not _HEADING.match(body)
+    return "\n".join(out)
 
 
 def _open_step(ref: str) -> tuple[int, dict]:
@@ -365,8 +406,12 @@ def cmd_edit(args: argparse.Namespace) -> None:
     number, task = _open_step(args.ref)
     body = {}
     if "content" in given:
-        text = given["content"].strip()
-        body["content"] = text if _td_number(text) == number else f"TD{number}: {text}"
+        title = given["content"].strip()
+        if _td_number(title) == number:
+            title = _strip_prefix(title)
+        if not title:
+            sys.exit(f"edit refuses a --content that is only TD{number}'s own number")
+        body["content"] = f"TD{number}: {title}"
     if "description" in given:
         body["description"] = _protect(given["description"])
     for field in body:

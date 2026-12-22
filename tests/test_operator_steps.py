@@ -428,6 +428,15 @@ def test_a_number_file_that_cannot_be_read_stops_the_add(ops, fake, numbers):
     assert api.writes == []
 
 
+@pytest.mark.parametrize("verb", [["done", "TD5"], ["cancel", "TD5", "--reason", "obsolete"]])
+def test_a_step_is_not_closed_until_its_number_is_on_file(ops, fake, numbers, verb):
+    numbers.mkdir(parents=True)  # a directory where the file belongs: it cannot be opened
+    api = fake([_task("a", "TD5: five")])
+    with pytest.raises(SystemExit, match="cannot keep TD numbers"):
+        run(ops, *verb)
+    assert api.writes == []
+
+
 # --- cancel (OS#381) --------------------------------------------------------------------
 
 
@@ -504,7 +513,7 @@ def test_edit_changes_only_the_field_it_is_given(ops, fake, capsys):
 
 @pytest.mark.parametrize(
     ("title", "stored"),
-    [("TD5: six", "TD5: six"), ("TD6 follow-up", "TD5: TD6 follow-up")],
+    [("TD5: six", "TD5: six"), ("six", "TD5: six"), ("TD6 follow-up", "TD5: TD6 follow-up")],
 )
 def test_an_edited_title_keeps_the_steps_own_number(ops, fake, title, stored):
     api = fake([_task("a", "TD5: five")])
@@ -523,9 +532,16 @@ def test_edit_prints_the_text_it_replaces_before_it_writes(ops, fake, capsys):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["--description", ""], ["--content", " "], ["--content", "x", "--description", "\n"]],
+    [
+        [],
+        ["--description", ""],
+        ["--content", " "],
+        ["--content", "TD5:"],
+        ["--content", "td5"],
+        ["--content", "x", "--description", "\n"],
+    ],
 )
-def test_edit_refuses_to_erase_a_steps_text(ops, fake, argv):
+def test_edit_refuses_to_blank_a_field(ops, fake, argv):
     api = fake([_described("a", "TD5: five", "old text")])
     with pytest.raises(SystemExit, match="edit (needs|refuses)"):
         run(ops, "edit", "TD5", *argv)
@@ -578,7 +594,21 @@ def test_text_markdown_would_eat_is_shown_byte_for_byte(ops, fake, text):
         "```\ncp *.py _x_\n```\ndone",
         "~~~sh\ncp *.py _x_\n~~~",
         "Run:\n\n    cp *.py _x_\n    ls `x`",
-        "- first\n- second\n\n1. third",
+        "Run:\n\n    cp a\n    cp *.py",
+        "# Run\n    cp *.py",
+        "1. Run this:\n\n       cp *.py /srv",
+        "- Run:\n\n      rm build_dir/*.o",
+        "- one\n  - two\n\n        cp *.py",
+        "-\n      cp *.py",
+        "1. ```bash\n   railway up\n   ```",
+        "```bash title=run.sh\ncp *.py\n```\nSee [the page](https://example.com).",
+        "> ```\n> cp *.py\n> ```",
+        ">     cp *.py",
+        "````\n```\na_b\n````",
+        "```\n```sh\na_b\n```",
+        "```\n    ```\na_b\n```",
+        "```\na_b",
+        "* first\n* second\n\n1. third",
         "plain text, no marks",
     ],
 )
@@ -593,6 +623,16 @@ def test_links_lists_and_code_already_marked_are_stored_as_given(ops, text):
         ("*/5 * * * * run", "`*/5` `*` `*` `*` `*` run"),
         ("- item\n\n    more *.py", "- item\n\n    more `*.py`"),
         ("text\n    cp *.py", "text\n    cp `*.py`"),
+        ("- item\n\nout\n\n    a_b\n\nb*", "- item\n\nout\n\n    a_b\n\n`b*`"),
+        ("- item\n# head\n\n    a_b\nb*", "- item\n# head\n\n    a_b\n`b*`"),
+        ("> quote\n    a_b", "> quote\n    `a_b`"),
+        ("text\n>     a_b\n> b*", "text\n>     a_b\n> `b*`"),
+        ("x\n\n    ```\n\ny a_b", "x\n\n    ```\n\ny `a_b`"),
+        ("* *.py", "* `*.py`"),
+        ("* * * * * run", "`*` `*` `*` `*` `*` run"),
+        ("> ```\n> a_b\n> ```\n> b*", "> ```\n> a_b\n> ```\n> `b*`"),
+        ("text\n    ```\na_b", "text\n    ```` ``` ````\n`a_b`"),
+        ("- 1\n  - 2\n\n  x\n\n     a_b", "- 1\n  - 2\n\n  x\n\n     `a_b`"),
         ("```\na*\n```\nb*", "```\na*\n```\n`b*`"),
         ("`a`_b", "`` `a`_b ``"),
     ],
