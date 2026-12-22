@@ -25,7 +25,7 @@ reads both, finds the merged PR whose head was that branch, and repeats from the
 
 The whole stack is found before anything is removed, so a timeline that cannot be
 read leaves every worktree standing. After that each ancestor gets the unchanged
-sequence, nearest first, up to the first that does not exit 0; the ones not
+sequence, latest base first, up to the first that does not exit 0; the ones not
 reached are named on the last line.
 
 The same edit replaces the "verified by hand" sentence about
@@ -38,6 +38,8 @@ The same edit replaces the "verified by hand" sentence about
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
+- [design][minutes] The rule "a trunk is nobody's parent" knew three ways to be a trunk, and a repo with a second trunk needs a fourth; the reviewer showed the walk taking `staging` for a parent and deleting it → remedy: GitHub's protected branches count as trunks, in the walk and in the plain command.
+- [design][minutes] An ancestor that merged into its parent's branch could never be cleaned, because its base was gone → remedy: prove it on the trunk the stack landed on.
 - [tooling][minutes] A mutation run under `timeout` was killed with a mutant still applied, and `git status` could not show it among uncommitted edits → remedy: check every mutant's original text is present after a killed run, and give the run no deadline shorter than its work.
 
 ## What was learned

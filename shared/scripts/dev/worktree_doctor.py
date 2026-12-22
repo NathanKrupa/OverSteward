@@ -99,7 +99,7 @@ something behind after a step nothing can undo, and its remedy (``sweep``,
 once docker answers) is the one the operator must not miss.
 
 ``--with-ancestors`` cleans a stack from its last PR (OS#573): after the PR, the
-same sequence for the merged PR behind each branch it was once based on, nearest
+same sequence for the merged PR behind each branch it was once based on, latest
 first, stopping at the first that does not exit 0 and naming those not reached.
 """
 
@@ -113,7 +113,7 @@ import re
 import subprocess  # list-form argv, no shell
 import sys
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -1516,9 +1516,15 @@ def _said(result: subprocess.CompletedProcess[str]) -> str:
 
 
 def _trunks(primary: Path, slug: str, base: str) -> set[str]:
-    """The branches no cleanup may delete: the base, the default, the checkout's own."""
+    """The branches no cleanup may delete: the base, the default, the checkout's own, the protected.
+
+    A repo can have a trunk that is none of the first three: ``staging``, seen from a
+    checkout on ``main`` cleaning a PR that merged to ``main``. GitHub's protection
+    is what still names it.
+    """
     default = ["repo", "view", slug, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]
-    trunks = {base, _gh(default, primary).strip()}
+    protected = ["api", "--paginate", f"repos/{slug}/branches?protected=true", "--jq", ".[].name"]
+    trunks = {base, _gh(default, primary).strip(), *_gh(protected, primary).split()}
     current = _git(primary, "symbolic-ref", "--quiet", "--short", "HEAD")
     if current.returncode == 0:
         trunks.add(current.stdout.strip())
@@ -1619,10 +1625,11 @@ def _merged_from(primary: Path, slug: str, branch: str) -> int | None:
 
 
 def merged_ancestors(primary: Path, pr: MergedPr) -> list[int]:
-    """The merged PRs ``pr`` was stacked on, nearest first.
+    """The merged PRs ``pr`` was stacked on, the latest base first.
 
     A trunk is nobody's parent: a PR moved from one trunk to another was never
-    stacked, and the merged PRs whose head is a trunk are promotes.
+    stacked, and the merged PRs whose head is a trunk are promotes. ``_trunks``
+    says what a trunk is, so an unprotected second trunk is not recognised.
     """
     trunks = _trunks(primary, pr.slug, pr.base)
     ancestors: list[int] = []
@@ -1758,16 +1765,20 @@ def merged_tips(primary: Path, pr: MergedPr) -> Tips:
     ``git branch -d`` passes it, because it checks the branch's own upstream,
     which holds that work too. Proven before any teardown, so a refusal leaves
     the worktree standing as resumable state. A tip ``merge-base`` cannot place
-    on the trunk — an object never fetched included — is refused.
+    on the trunk — an object never fetched included — is refused. With no copy
+    left there is nothing to prove, and the base may be gone with it.
     """
     subject = "merged content"
     ref = f"refs/heads/{pr.head}"
     remote = _remote_tip(primary, ref)
+    local = _git(primary, "show-ref", "--verify", "--quiet", ref).returncode == 0
+    if remote is None and not local:
+        _step(subject, ABSENT, f"no copy of {pr.head} remains")
+        return Tips(local, remote)
     fetched = _git(primary, "fetch", "--quiet", "origin", pr.base, timeout=120)
     if fetched.returncode != 0:
         raise CouldNotLook(f"git fetch origin {pr.base} failed: {_said(fetched)}")
     trunk = f"origin/{pr.base}"
-    local = _git(primary, "show-ref", "--verify", "--quiet", ref).returncode == 0
     for name, tip in ((f"local {pr.head}", ref if local else None), (f"origin's {pr.head}", remote)):
         if tip is None:
             continue
@@ -1825,10 +1836,22 @@ def cleanup_remote(primary: Path, pr: MergedPr, tips: Tips) -> None:
     _step(subject, DONE, f"deleted {ref} on {pr.slug}")
 
 
-def _clean_ancestors(repo: Path, ancestors: list[int], docker: DockerRunner) -> int:
+def _landed(primary: Path, pr: MergedPr, trunk: str | None) -> MergedPr:
+    """``pr`` with ``trunk`` for its base, when its own base is gone from ``origin``.
+
+    An ancestor may have merged into its parent's branch, which GitHub then
+    deleted. Its commits reached the trunk the stack merged into, and that is
+    where the later steps can still prove them.
+    """
+    if trunk is None or _remote_tip(primary, f"refs/heads/{pr.base}") is not None:
+        return pr
+    return replace(pr, base=trunk)
+
+
+def _clean_ancestors(repo: Path, ancestors: list[int], docker: DockerRunner, trunk: str) -> int:
     """Each ancestor's own cleanup, up to the first that is not clean; returns its code."""
     for reached, number in enumerate(ancestors, start=1):
-        findings = cleanup_merged(repo, number, docker)
+        findings = cleanup_merged(repo, number, docker, trunk=trunk)
         if findings:
             _name_unreached(number, ancestors[reached:])
             return findings
@@ -1848,6 +1871,7 @@ def cleanup_merged(
     worktree: Path | None = None,
     *,
     with_ancestors: bool = False,
+    trunk: str | None = None,
 ) -> int:
     """§5 in order: merged, childless, on the trunk, worktrees, sweep, branch, remote.
 
@@ -1858,7 +1882,8 @@ def cleanup_merged(
 
     ``with_ancestors`` finds the stack beneath the PR before anything is removed,
     so a stack that could not be read leaves everything standing, and cleans it
-    after the PR. Any exit but 0 stops it there.
+    after the PR. Any exit but 0 stops it there. ``trunk`` is where that stack
+    landed, for an ancestor whose own base is gone.
     """
     findings = 0
     ancestors: list[int] = []
@@ -1866,7 +1891,7 @@ def cleanup_merged(
         primary = primary_checkout(repo)
         if primary is None:
             raise CouldNotLook(f"{repo} is not inside a git checkout")
-        pr = merged_pr(primary, number)
+        pr = _landed(primary, merged_pr(primary, number), trunk)
         if with_ancestors:
             ancestors = merged_ancestors(primary, pr)
         no_open_children(primary, pr)
@@ -1884,7 +1909,7 @@ def cleanup_merged(
     if findings:
         _name_unreached(number, ancestors)
         return findings
-    return _clean_ancestors(repo, ancestors, docker)
+    return _clean_ancestors(repo, ancestors, docker, pr.base)
 
 
 # ---------------------------------------------------------------------------
