@@ -2378,6 +2378,7 @@ capabilities:
     - src/oversteward/review_verdict.py
     - src/oversteward/review_capture.py
     - src/oversteward/review_run.py
+    - src/oversteward/review_trace.py
     - src/oversteward/reviewer_eval.py
     - src/oversteward/gaudi_binary.py
     - scripts/review/
@@ -2390,8 +2391,9 @@ capabilities:
   - scripts/review/check_verdict_capture.py
   - scripts/lint/require_review_verdict.py
   liabilities: [L-REV-1]
-  current_shape: 7 modules, 2,170 lines; the assembler keeps a `.review-rounds` ledger, each launch keeps a
-    run record in the reviewed worktree that its wait and the capture check both read, a captured result
+  current_shape: 8 modules, 2,337 lines; the assembler keeps a `.review-rounds` ledger, each launch keeps a
+    run record in the reviewed worktree that its wait and the capture check both read and that names what
+    the reviewer left in that worktree, a captured result
     with no verdict fence is a blind round whose scratch copy is cleared, and CI's reviewer-verdict
     job reads the PR body. Which commits a verdict covers is doctrine, not tooling (OS#534, open).
   target_shape: Tooling that checks the commits after the reviewed SHA, so a commit no verdict covers

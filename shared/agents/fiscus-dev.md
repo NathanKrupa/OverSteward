@@ -49,7 +49,7 @@ BASE="$(gh pr view --json baseRefName -q .baseRefName 2>/dev/null || echo main)"
 uv run python scripts/boy_scout_check.py --base "origin/$BASE"
 
 # Promotion-lesson (only fires when prompts/, subjects/, or shared/decisions/ touched)
-uv run python scripts/promotion_lesson_check.py
+uv run python scripts/promotion_lesson_check.py --base "origin/$BASE"
 ```
 
 `make test`, `make lint`, `make typecheck`, `make gaudi`, `make boy-scout-check` are the documented entry points and all route through `uv run`.
@@ -98,6 +98,9 @@ gh pr list --repo NathanKrupa/Fiscus --state merged --limit 10 \
 ## Repo-Specific Gotchas
 
 - **`make test` is the documented entry point.** If it ever errors `ModuleNotFoundError: No module named 'fiscus'`, the env wasn't synced — run `uv sync --extra dev` and retry.
+- **Run pyright in a worktree with `--pythonpath`:** `.venv/bin/python -m pyright --pythonpath .venv/bin/python`. Without it pyright takes its interpreter from `PATH`, not from the `.venv` link, and reports a phantom `reportMissingImports` for each third-party import. The pre-push hook goes through `uv run`, so it does not need the flag.
+- **Never `git add` a `.venv` link.** `.gitignore` says `.venv/`, which matches a directory only, so the link playbook step 6a creates shows as untracked in a worktree.
+- **`promotion_lesson_check.py` requires `--base`**: without it the script exits 2 with a usage error, having checked nothing.
 - **Boy-scout rule is enforced**, not aspirational. Touching `src/fiscus/foo.py` requires its gaudi violation count to be ≤ the PR's base branch. CI baselines against `origin/${{ github.base_ref }}`, so a `staging`-targeted PR is compared to `staging`, not `main` — run the local check against the same base (see § Dev-loop runbook). The CI job fails loudly with a per-file diff.
 - **Promotion-lesson check fires only on specific paths.** Touching `src/fiscus/`, `tests/`, `documentation/`, `Makefile`, `.github/`, `pyproject.toml`, `shared/postmortems/`, `shared/experiments/`, or `shared/andon.jsonl` does NOT trigger it. Only `prompts/`, `subjects/`, or `shared/decisions/` do.
 - **Fiscus observes Fiscus** — `subjects/fiscus-meta/` is a real subject with quarterly cadence. CI runs, lesson-corpus growth, andon usage, and subject coverage all feed back into Fiscus's own meta-loop. Don't treat fiscus-meta as a placeholder.
@@ -196,7 +199,7 @@ Closes #<issue>
 - `uv run pyright` → <result>
 - `uv run gaudi check .` → <result>
 - `uv run python scripts/boy_scout_check.py --base origin/<base-branch>` → <result>
-- (if applicable) `uv run python scripts/promotion_lesson_check.py` → <result>
+- (if applicable) `uv run python scripts/promotion_lesson_check.py --base origin/<base-branch>` → <result>
 
 ## Scope
 N files, ±M lines (see the dispatch playbook §12 for the current caps)

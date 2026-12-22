@@ -144,7 +144,7 @@ gh pr list --repo NathanKrupa/aigranthelper --state merged --limit 10 \
 
 ## Repo-Specific Gotchas
 
-- **`docs/PROJECT_STATUS.md` is often modified uncommitted on main.** Agent workflow step 4 should stash it before work. Document the stash in the final report so Nathan can restore.
+- **`docs/PROJECT_STATUS.md` may be modified and uncommitted in the primary checkout.** Leave it there. Your worktree is branched from `origin/staging` and has its own copy, so nothing needs setting aside before you start.
 - **Two DB schemas** — `default` (Django-owned, safe to migrate) and `research` (read-only, GrantSpider-owned, migrations forbidden). Never write migrations that target `research`.
 - **Stripe tests are fully mocked.** A wrong price ID passes unit tests. Adding real Stripe tests needs secrets in CI (not your job unless explicitly asked).
 - **Email provider is Resend via django-anymail.** `RESEND_API_KEY` env var is correct — don't invent variations.

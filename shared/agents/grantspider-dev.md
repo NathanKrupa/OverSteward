@@ -75,13 +75,16 @@ gh pr list --repo NathanKrupa/grantspider --state merged --limit 10 \
 - **Never** modify the quality gate logic in `src/grantspider/...` that rejects bad records — it's working as intended
 - **Never** disable robots.txt compliance (if/when added) without justification
 - **Never** commit `.env` or `NEON_DATABASE_URL` values
-- **Never** modify tests marked `@pytest.mark.integration` without running them locally with Neon access first
+- **Never** modify a test marked `@pytest.mark.integration` without running it on the compose bench first, never on Neon. The full gate runs that marker there.
 
 ## Repo-Specific Gotchas
 
 - **Default branch is `staging`, not `master`.** GS has `main` + `staging` only (no `master`): `staging` is the integration branch you open PRs against; `main` is prod-equivalent (`main ⊆ staging`). Every git command referencing the default branch uses `staging`.
 - **Ruff check has baseline drift** if you scope to the whole repo. ALWAYS scope to `src/ tests/` (matches CI).
-- **Neon integration tests are skipped in CI** (no `NEON_DATABASE_URL` secret). Don't assume they'll run — if your change depends on schema, flag it in the PR body.
+- **CI's `ci` job deselects `integration`, `live` and `slow`.** A test with one of those markers does not run on your PR in CI. The full gate runs `integration` as a job of its own, on the compose bench, whenever it runs the unit suite; a test marked only `live` or `slow` runs in neither. If your change depends on schema, flag it in the PR body.
+- **A new service-level test that uses the bench carries no `integration` marker** (OS#504). Unmarked, it gates your PR in both the full gate and `ci`, as `tests/services/test_website_verification.py` does. Marked, it leaves `ci` green without running.
+- **A migration test follows its file's convention**, which is to mark the tests that use the bench `integration`. `ci` never runs those, so report their bench run and its count in the PR body.
+- **After the full gate, find your new tests in the count of the job that should have run them:** `test` for unmarked, `integration` for marked. A green marker with your tests deselected says nothing about your change. A mutant is the same: run it under the marker expression of the job that gates the test, or it survives because nothing ran.
 - **LLM provider tests are mock-only.** If you change `DEFAULT_MODEL` anywhere, add a real-API check or flag it explicitly. Canary for this class of bug is aigranthelper issue #141.
 - **Coverage gate:** a `--cov-fail-under` threshold is configured — read the current value out of `pyproject.toml` (`grep cov-fail-under pyproject.toml`) rather than a number written here. Don't lower it. Raise only if the issue specifically asks.
 - **Fixture coverage is thin.** Check what is actually there (`ls tests/connectors/fixtures/`) instead of assuming rich fixture coverage.
