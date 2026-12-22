@@ -151,20 +151,26 @@ def _instruction_files() -> list[Path]:
     return [REPO_ROOT / document for document in _tracked_markdown() if _is_scanned(document)]
 
 
+def _scanned_documents() -> list[str]:
+    """What the guards below are run on, read from the list they are run on."""
+    return [str(path.relative_to(REPO_ROOT)) for path in _instruction_files()]
+
+
 @pytest.mark.parametrize("surface", SCANNED)
 def test_every_scanned_surface_holds_something_to_scan(surface: str) -> None:
     """A surface that names nothing costs its coverage without failing any other test."""
-    assert [p for p in _tracked_markdown() if _is_under(p, surface)], f"no markdown at {surface}"
+    assert [p for p in _scanned_documents() if _is_under(p, surface)], f"nothing scanned at {surface}"
 
 
 def test_every_tracked_document_is_scanned_or_set_aside_with_a_reason() -> None:
     """Dropping a surface, or adding documents nobody placed, is a decision this makes explicit."""
-    unplaced = [p for p in _tracked_markdown() if not _is_scanned(p) and not _set_aside(p)]
+    scanned = _scanned_documents()
+    unplaced = [p for p in _tracked_markdown() if p not in scanned and not _set_aside(p)]
     assert not unplaced, f"add each to SCANNED, or to NOT_INSTRUCTIONS with its reason: {unplaced}"
 
 
 def test_no_document_is_both_scanned_and_set_aside() -> None:
-    assert not [p for p in _tracked_markdown() if _is_scanned(p) and _set_aside(p)]
+    assert not [p for p in _scanned_documents() if _set_aside(p)]
 
 
 @pytest.mark.parametrize("surface", NOT_INSTRUCTIONS)

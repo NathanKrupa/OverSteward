@@ -8,7 +8,7 @@ issues:
   - oversteward#453
   - oversteward#274
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness: 134456 cache-write, 585804 cache-read, 12125 output)
 ---
 
 # Trajectory — Four guards that could lose what they guard without going red
@@ -42,6 +42,12 @@ worse: two branches write the same new number, merge cleanly, and leave it wrong
 would have turned master red after a green PR. Both lines are gone, so the comparison
 is exact, and none of the same six pairs conflicts.
 
+**Review.** One round. The new coverage tests read git's list, while the guards run on
+another function's list, so emptying that function passed: the very fault OS#448
+reports, moved one step along. They read the same list now. The generator's docstring
+also promised every repo an exact comparison, which one with console scripts cannot
+have, since those rows depend on what is installed.
+
 ## What worked
 
 - [process] Measuring conflicts between branches before choosing the format — it showed that excluding the timestamp, as the issue asked, was not enough
@@ -49,6 +55,7 @@ is exact, and none of the same six pairs conflicts.
 ## What didn't  (cost: minutes)
 
 - [tooling][minutes] I put the mutation script under `timeout`, which killed it before it restored a file, and a mutant stayed in the canonical generator → remedy: never put a kill timer on a mutation run; check the tree against the mutant list after any interrupted one
+- [functional][minutes] I tested the constants that say what is scanned and not the function the guards are run on → remedy: pin coverage on the exact list a parametrized test receives
 
 ## What was learned
 

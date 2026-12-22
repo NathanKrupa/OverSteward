@@ -17,10 +17,14 @@ Discovery sources:
 Files are found through ``git ls-files``, so an untracked scratch script is never
 listed, and a new tool is listed once it has been ``git add``-ed.
 
-The output depends on the tracked files alone: no timestamp and no totals. A line
-that every regeneration rewrites makes any two branches that each add a tool
-conflict, and a total goes wrong when both merge. So a repo can hold the committed
-file to an exact comparison with a fresh render.
+The output carries no timestamp and no totals. A line that every regeneration
+rewrites makes any two branches that each add a tool conflict, and a total goes
+wrong when both merge.
+
+A repo that declares no console scripts can therefore hold the committed file to an
+exact comparison with a fresh render. One that does cannot: those rows are found
+through ``pyproject.toml``, not git, and their subcommands depend on what is
+installed where the generator runs.
 
 Console scripts are augmented with **subcommand discovery**: each console script
 is invoked with ``--help`` (subprocess, timeout) and the resulting ``Commands:``
