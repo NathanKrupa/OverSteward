@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — copy one value from a .env file into a GitHub Actions repository secret.
 # ABOUTME: The value travels on gh's stdin, never a command line, never stdout, never the whole file.
 

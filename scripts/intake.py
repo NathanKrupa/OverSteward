@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for issue intake (OS#613): queue, line, preflight notices, backfill, labels.
 # ABOUTME: Thin: parse args, read GitHub through the connector, call the intake services, print.
 

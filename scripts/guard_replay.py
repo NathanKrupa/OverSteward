@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — replay the destructive-command gate over recorded session Bash commands.
 # ABOUTME: Thin: parse args, call oversteward.guard_replay, print counts. Read-only; exit codes below.
 """Replay check_destructive_command.py over the Bash commands sessions recorded (OS#192).

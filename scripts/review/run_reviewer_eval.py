@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: Validates the reviewer eval fixtures (CI) or grades captured reviewer verdicts (manual).
 # ABOUTME: Thin shell over oversteward.reviewer_eval — parse argv, print, pick an exit code.
 

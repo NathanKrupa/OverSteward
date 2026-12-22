@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — install or refresh the Cloudflare skip rule that honours the steward probe.
 # ABOUTME: Thin: read both tokens, call the WAF connector, print the outcome, map failures to exit codes.
 

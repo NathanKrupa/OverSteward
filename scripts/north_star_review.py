@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the weekly north-star review — the tenth session-start sweep (OS#891).
 # ABOUTME: Thin: parse args, call the north-star review service, print; exit 0 measured, 1 unreadable, 2 none.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — provision a Railway cron service, cloned from a sibling or built from a repo, plus vars.
 # ABOUTME: Thin: parse flags into a CronSpec, call the provisioning service, print the redacted plan, map exit codes.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the estate capability map — validate, locations, coverage, render, check, status.
 # ABOUTME: Thin: parse arguments, call oversteward.estate_map, print, map the outcome to an exit code.
 

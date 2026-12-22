@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: Checks a captured reviewer result holds a verdict; recovers the scratch copy of a blind round.
 # ABOUTME: Thin shell over oversteward.review_capture — parse argv, print, pick an exit code.
 

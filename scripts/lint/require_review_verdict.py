@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: CI gate — a PR body must carry a well-formed, non-BLOCK adversarial-review verdict.
 # ABOUTME: Thin shell over oversteward.review_verdict — read a body, print, pick an exit code.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — list a Cloudflare zone's custom-firewall and rate-limit rules with secrets redacted.
 # ABOUTME: The only sanctioned way to read a ruleset: a raw API dump prints every skip rule's token.
 

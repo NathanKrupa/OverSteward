@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the abandoned-work sweep — dry-run by default, --apply to write to GitHub.
 # ABOUTME: Thin: load registry, read through the shelve service, ledger every action, map failures to exits.
 

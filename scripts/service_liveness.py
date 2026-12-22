@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the service-liveness sweep — what is not running right now.
 # ABOUTME: Thin: load registry, call the sweep service, print, map failures to distinct exit codes.
 

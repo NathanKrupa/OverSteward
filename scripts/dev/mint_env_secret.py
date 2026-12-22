@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — mint a fresh URL-safe token straight into a .env file, replacing any existing line.
 # ABOUTME: The value is never printed; the only output is which line changed and the token's length.
 
