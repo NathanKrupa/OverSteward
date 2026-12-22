@@ -18,19 +18,15 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
-from oversteward.gaudi_binary import gaudi_binary
+from oversteward.reviewed_gaudi import ReviewedGaudi, assemblers_gaudi, reviewed_gaudi
 
 _GIT = "git"
 _GH = "gh"
 _HEAD = "HEAD"
 _DIFF = "diff"
-
-#: Distinguishes "work out where gaudi is" from "there is no gaudi" — the
-#: second must be expressible, or the could-not-look branch cannot be tested.
-_AUTODETECT = object()
-
 
 #: `git merge-tree` exits 0 on a clean merge and 1 on a conflicted one; both
 #: name a tree. Any other code is git failing to answer.
@@ -41,21 +37,6 @@ _CONFLICT_NOTE = (
     "starts from git's own unresolved merge, so removed `<<<<<<<`/`=======`/`>>>>>>>` lines "
     "are where the author resolved a conflict: judge each resolution. git reported:\n\n"
 )
-
-
-def repo_gaudi(root: Path) -> Path | None:
-    """The gaudi the reviewed checkout pins in its own `.venv`, else the one beside us (OS#552).
-
-    The assembler runs under OverSteward's interpreter, but the files it lints
-    belong to the reviewed repo. AG runs Python 3.14; the gaudi beside a 3.12
-    interpreter cannot parse PEP 758 `except A, B:` and skips such files, while
-    AG's own gaudi reads them. The checkout's pin comes first. A repo that pins
-    no gaudi gets the interpreter's: a file that gaudi cannot parse is still
-    caught by the skip check in `review_input` and turns the section
-    unmeasured, but a difference in gaudi *version* (its rule set) between
-    that fallback and anything the repo would run is not detected.
-    """
-    return gaudi_binary(str(root / ".venv" / "bin" / "python")) or gaudi_binary()
 
 
 def _run(args: list[str], cwd: Path) -> str | None:
@@ -72,12 +53,17 @@ def _run(args: list[str], cwd: Path) -> str | None:
 class ShellCollector:
     """Answers the assembler's questions from one checkout, via git / gh / gaudi."""
 
-    def __init__(self, root: Path, *, gaudi: Path | None | object = _AUTODETECT) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        gaudi: ReviewedGaudi | str | None = None,
+        python: str = sys.executable,
+    ) -> None:
         self._root = root
-        # `gaudi=None` means "there is none" — a caller must be able to say
-        # that, or the absent-gaudi branch is unreachable from a test and the
-        # COULD-NOT-LOOK path ships unproven.
-        self._gaudi = repo_gaudi(root) if gaudi is _AUTODETECT else gaudi
+        self._python = python
+        # A string is the reason no gaudi can answer, which a test must be able to state.
+        self._gaudi = reviewed_gaudi(root, python) if gaudi is None else gaudi
 
     def _git(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         """Git's whole answer, for the callers that must read its exit code."""
@@ -234,34 +220,11 @@ class ShellCollector:
             return None
 
     def gaudi_json(self, relpaths: list[str]) -> str | None:
-        """One `gaudi check --severity warn --format json` per file, merged.
+        """The reviewed checkout's own gaudi report for each file, or None when it cannot run."""
+        return None if isinstance(self._gaudi, str) else self._gaudi.report(relpaths)
 
-        Per file because `gaudi check` takes a single positional path and exits
-        0 while rejecting a second one on stderr — a multi-path invocation would
-        return success having read nothing (`pr-workflow.md`: rc=0 is not a pass
-        on its own).
-        """
-        if self._gaudi is None:
-            return None
-        reports: dict[str, object] = {}
-        for relpath in relpaths:
-            out = _run(
-                [
-                    str(self._gaudi),
-                    "check",
-                    "--severity",
-                    "warn",
-                    "--format",
-                    "json",
-                    "--no-exit-code",
-                    relpath,
-                ],
-                self._root,
-            )
-            if out is None:
-                return None
-            try:
-                reports[relpath] = json.loads(out)
-            except json.JSONDecodeError:
-                return None
-        return json.dumps(reports, indent=2, sort_keys=True)
+    def gaudi_used(self) -> str:
+        """Which gaudi answered :meth:`gaudi_json`, or why none did."""
+        if isinstance(self._gaudi, str):
+            return self._gaudi
+        return self._gaudi.described(assemblers_gaudi(self._root, self._python))

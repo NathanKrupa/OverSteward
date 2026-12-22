@@ -165,6 +165,9 @@ class _Collector:
             return _gaudi_report({path: [] for path in relpaths})
         return self._gaudi
 
+    def gaudi_used(self) -> str:
+        return "gaudi 0.3.0 at `/venv/bin/gaudi`: the reviewed checkout's own."
+
     def repo_visibility(self, repo: str) -> str | None:
         self.visibility_calls.append(repo)
         return self._visibility

@@ -226,6 +226,8 @@ class Collector(Protocol):
 
     def gaudi_json(self, relpaths: list[str]) -> str | None: ...
 
+    def gaudi_used(self) -> str: ...
+
     def repo_visibility(self, repo: str) -> str | None: ...
 
 
@@ -567,8 +569,9 @@ def _gaudi_scope(
     )
 
 
-def _gaudi_body(report: str, note: str) -> str:
+def _gaudi_body(report: str, note: str, used: str) -> str:
     return (
+        used + "\n\n"
         "gaudi check --severity warn --format json, per changed Python file that "
         "still exists.\n"
         "A warn finding is a QUESTION, not a defect — report one only where it "
@@ -655,13 +658,20 @@ def _gaudi_section(
         )
     report = collector.gaudi_json(present)
     if report is None:
-        return Section(name=GAUDI_SECTION, body=COULD_NOT_LOOK, measured=False)
-    return _gaudi_report_section(report, present, note)
+        return Section(
+            name=GAUDI_SECTION,
+            body=COULD_NOT_LOOK,
+            measured=False,
+            reason=f"gaudi gave no report for these files. {collector.gaudi_used()}",
+        )
+    return _gaudi_report_section(report, present, note, collector.gaudi_used())
 
 
-def _gaudi_report_section(report: str, present: Sequence[str], note: str) -> Section:
+def _gaudi_report_section(
+    report: str, present: Sequence[str], note: str, used: str
+) -> Section:
     """Measured only when gaudi says it parsed every file it was handed."""
-    body = _gaudi_body(report, note)
+    body = _gaudi_body(report, note, used)
     unread = _unread_files(report, present)
     if unread is None:
         return Section(

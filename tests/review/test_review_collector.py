@@ -9,8 +9,10 @@ import sys
 
 import pytest
 
-from oversteward.review_collector import ShellCollector, gaudi_binary
+from oversteward.gaudi_binary import gaudi_binary
+from oversteward.review_collector import ShellCollector
 from oversteward.review_input import GAUDI_SECTION, assemble
+from oversteward.reviewed_gaudi import ReviewedGaudi, assemblers_gaudi
 
 #: Python 3.14's parenthesis-free multi-except (PEP 758) — the AG PR #2335 shape.
 PEP758_SOURCE = (
@@ -92,27 +94,14 @@ class TestGaudiResolution:
         assert gaudi_binary(str(bindir / "python")) is None
 
 
-def _stub_gaudi(path, marker):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _stand_in(repo, path, script):
+    """A gaudi that states its version, then does whatever ``script`` says."""
     path.write_text(
-        f"#!/bin/sh\necho '{{\"marker\": \"{marker}\", \"skipped\": []}}'\n",
+        f'#!/bin/sh\n[ "$1" = "--version" ] && {{ echo "gaudi, version 1"; exit 0; }}\n{script}\n',
         encoding="utf-8",
     )
     path.chmod(0o755)
-
-
-class TestTheReviewedRepoPinsItsOwnGaudi:
-    """The gaudi that reads a repo's files is the one that repo pins (OS#552).
-
-    The assembler runs under OverSteward's interpreter (Python 3.12), so the
-    gaudi beside it cannot parse AG's Python 3.14 sources; AG's own venv gaudi
-    can. The reviewed checkout's `.venv` comes first.
-    """
-
-    def test_the_checkouts_own_venv_gaudi_is_the_one_that_runs(self, repo):
-        _stub_gaudi(repo / ".venv" / "bin" / "gaudi", "repo-pinned")
-        report = json.loads(ShellCollector(repo).gaudi_json(["keep.py"]))
-        assert report["keep.py"]["marker"] == "repo-pinned"
+    return ReviewedGaudi(repo, (str(path),), str(path), "a stand-in")
 
 
 @pytest.mark.skipif(gaudi_binary() is None, reason="no gaudi beside this interpreter")
@@ -126,7 +115,7 @@ class TestAnOldGaudiThatCannotParseAFileIsUnmeasured:
         subprocess.run(
             ["git", "-C", str(repo), "commit", "-qm", "pep758"], check=True, capture_output=True
         )
-        collector = ShellCollector(repo, gaudi=gaudi_binary())
+        collector = ShellCollector(repo, gaudi=assemblers_gaudi(repo))
         result = assemble(collector, repo="o/r", base="master", no_issue=True)
         section = next(s for s in result.sections if s.name == GAUDI_SECTION)
         assert not section.measured
@@ -171,13 +160,11 @@ class TestFileProbes:
 
 class TestGaudiProbe:
     def test_absent_gaudi_answers_none_so_the_section_cannot_read_as_clean(self, repo):
-        collector = ShellCollector(repo, gaudi=None)
+        collector = ShellCollector(repo, gaudi="there is none")
         assert collector.gaudi_json(["keep.py"]) is None
 
     def test_a_gaudi_that_fails_answers_none_rather_than_a_partial_report(self, repo, tmp_path):
-        broken = tmp_path / "broken-gaudi"
-        broken.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
-        broken.chmod(0o755)
+        broken = _stand_in(repo, tmp_path / "broken-gaudi", "exit 3")
         assert ShellCollector(repo, gaudi=broken).gaudi_json(["keep.py"]) is None
 
     def test_a_gaudi_that_prints_a_clean_report_and_still_fails_answers_none(self, repo, tmp_path):
@@ -185,24 +172,18 @@ class TestGaudiProbe:
         # returncode were ignored entirely — the empty stdout is doing the
         # work. Only a stub that emits a *valid, clean-looking* report and
         # then exits nonzero proves the filter is the exit status.
-        lying = tmp_path / "lying-gaudi"
-        lying.write_text('#!/bin/sh\necho \'{"findings": []}\'\nexit 3\n', encoding="utf-8")
-        lying.chmod(0o755)
+        lying = _stand_in(repo, tmp_path / "lying-gaudi", 'echo \'{"findings": []}\'\nexit 3')
         assert ShellCollector(repo, gaudi=lying).gaudi_json(["keep.py"]) is None
 
     def test_a_report_is_keyed_by_file_and_ordered_deterministically(self, repo, tmp_path):
-        stub = tmp_path / "stub-gaudi"
-        stub.write_text('#!/bin/sh\necho \'{"findings": []}\'\n', encoding="utf-8")
-        stub.chmod(0o755)
+        stub = _stand_in(repo, tmp_path / "stub-gaudi", 'echo \'{"findings": []}\'')
         collector = ShellCollector(repo, gaudi=stub)
         report = collector.gaudi_json(["b.py", "a.py"])
         assert list(json.loads(report)) == ["a.py", "b.py"]
         assert report == collector.gaudi_json(["a.py", "b.py"])
 
     def test_non_json_output_answers_none_rather_than_being_passed_through(self, repo, tmp_path):
-        noisy = tmp_path / "noisy-gaudi"
-        noisy.write_text("#!/bin/sh\necho 'usage: gaudi check [OPTIONS]'\n", encoding="utf-8")
-        noisy.chmod(0o755)
+        noisy = _stand_in(repo, tmp_path / "noisy-gaudi", "echo 'usage: gaudi check [OPTIONS]'")
         assert ShellCollector(repo, gaudi=noisy).gaudi_json(["keep.py"]) is None
 
 
