@@ -137,7 +137,8 @@ class CandidateFact:
         """Build + validate a fact from a decoded JSON object.
 
         Raises :class:`CandidateValidationError` on a non-object, a missing or
-        unknown field, a wrong-typed field, or an out-of-enum value. Validation
+        unknown field, a wrong-typed field, or an out-of-enum value. An optional
+        field set to None reads as absent, as a converter writes it. Validation
         is strict: the in-session extractor is trusted to *produce* JSON, not to
         be correct, so malformed candidates are rejected rather than coerced.
         """
@@ -145,6 +146,7 @@ class CandidateFact:
             raise CandidateValidationError(
                 f"candidate must be a JSON object, got {type(data).__name__}"
             )
+        data = {k: v for k, v in data.items() if v is not None or k not in _OPTIONAL_FIELDS}
         _validate_keys(data)
         _validate_types(data)
         _validate_enums(data)
