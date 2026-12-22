@@ -501,21 +501,42 @@ class TestADetachedCheckoutIsCountedUnderItsRealBranch:
         assert second.returncode == 0, second.stderr
         assert "round: 2 of 3" in (tmp_path / "r2.md").read_text(encoding="utf-8")
 
-    def test_a_commit_the_branch_has_moved_past_still_names_it(
-        self, repo_deleting_a_test, tmp_path
-    ):
-        root = repo_deleting_a_test
-        reviewed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True)
+    def _push_a_stacked_child(self, root: Path) -> None:
+        _git(root, "checkout", "-q", "-b", "child")
         (root / "later.py").write_text("L = 1\n", encoding="utf-8")
         _git(root, "add", "later.py")
         _git(root, "commit", "-qm", "later")
-        self._pushed(root)
-        _git(root, "checkout", "-q", "--detach", reviewed.strip())
+        _git(root, "push", "-q", "origin", "child")
+        _git(root, "checkout", "-q", "--detach", "feature")
 
-        assert _assemble_with(root, tmp_path / "r1.md").returncode == 0
-        assert (root / ".review-rounds").read_text(encoding="utf-8").startswith(
-            "round=1 branch=feature "
-        )
+    def test_a_branch_stacked_on_this_one_is_not_a_second_candidate(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        root = repo_deleting_a_test
+        self._pushed(root)
+        self._push_a_stacked_child(root)
+
+        result = _assemble_with(root, tmp_path / "r1.md")
+
+        assert result.returncode == 0, result.stderr
+        ledger = (root / ".review-rounds").read_text(encoding="utf-8")
+        assert ledger.startswith("round=1 branch=feature ")
+
+    def test_an_unpushed_fix_is_never_counted_under_the_child_that_carries_it(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        root = repo_deleting_a_test
+        self._pushed(root)
+        (root / "fix.py").write_text("F = 1\n", encoding="utf-8")
+        _git(root, "add", "fix.py")
+        _git(root, "commit", "-qm", "unpushed fix")
+        self._push_a_stacked_child(root)
+
+        result = _assemble_with(root, tmp_path / "r1.md")
+
+        assert result.returncode == EXIT_COULD_NOT_LOOK
+        assert "the checkout is detached" in result.stderr
+        assert not (root / ".review-rounds").exists()
 
     def test_an_unpushed_detached_commit_is_refused_and_not_counted(
         self, repo_deleting_a_test, tmp_path
@@ -539,31 +560,57 @@ class TestAFailedRunLeavesNoInputThatLooksCurrent:
         assert out.exists()
         return out
 
-    def test_a_refused_run_removes_the_earlier_document(self, repo_deleting_a_test, tmp_path):
+    def test_a_refused_run_marks_the_earlier_document_and_keeps_its_text(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        """Kept, because a blind round's document is counted and still has to be reviewed."""
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        before = out.read_text(encoding="utf-8")
+
+        for _ in range(2):
+            assert _assemble_with(repo_deleting_a_test, out).returncode == 1
+
+        marker, _, kept = out.read_text(encoding="utf-8").partition("\n\n")
+        assert marker.startswith("# STALE") and "\n" not in marker
+        assert kept == before, "marked once, however many runs fail"
+
+    @pytest.mark.parametrize("flag", ["--out", "--ou"])
+    def test_a_mistyped_flag_marks_it_too(self, repo_deleting_a_test, tmp_path, flag):
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), flag, str(out), "--isue", "4"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 2 and "unrecognized arguments" in result.stderr
+        assert out.read_text(encoding="utf-8").startswith("# STALE")
+
+    def test_a_run_that_succeeds_replaces_the_marked_document(self, repo_deleting_a_test, tmp_path):
         out = self._stale(repo_deleting_a_test, tmp_path)
         assert _assemble_with(repo_deleting_a_test, out).returncode == 1
-        assert not out.exists()
+        verdict = _verdict_file(repo_deleting_a_test)
+        assert _re_review(repo_deleting_a_test, out, verdict).returncode == 0
+        document = out.read_text(encoding="utf-8")
+        assert "STALE" not in document and "round: 2 of 3" in document
 
-    def test_a_mistyped_flag_removes_it_too(self, repo_deleting_a_test, tmp_path):
-        out = self._stale(repo_deleting_a_test, tmp_path)
-        result = _assemble_with(repo_deleting_a_test, out, "--isue", "4")
-        assert result.returncode == 2 and "unrecognized arguments" in result.stderr
-        assert not out.exists()
+    def test_out_without_a_path_is_a_usage_error_not_a_traceback(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--out"], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 2 and "expected one argument" in result.stderr
+        assert "Traceback" not in result.stderr
+
 
     @pytest.mark.parametrize("extra", [(), ("--isue", "4")])
-    def test_a_document_that_cannot_be_removed_is_named_not_a_traceback(
+    def test_a_document_that_cannot_be_marked_is_named_not_a_traceback(
         self, repo_deleting_a_test, tmp_path, extra
     ):
-        shut = tmp_path / "shut"
-        shut.mkdir()
-        out = self._stale(repo_deleting_a_test, shut)
-        shut.chmod(0o555)
-        try:
-            result = _assemble_with(repo_deleting_a_test, out, *extra)
-        finally:
-            shut.chmod(0o755)
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        out.chmod(0o444)
+        result = _assemble_with(repo_deleting_a_test, out, *extra)
         assert result.returncode in (1, 2)
-        assert f"could not clear {out}" in result.stderr and "Traceback" not in result.stderr
+        assert f"could not mark {out}" in result.stderr and "Traceback" not in result.stderr
 
     def test_an_out_that_is_not_a_regular_file_is_never_read(self, repo_deleting_a_test, tmp_path):
         """Reading a pipe or a terminal to see what it holds would wait forever."""
@@ -579,10 +626,11 @@ class TestAFailedRunLeavesNoInputThatLooksCurrent:
         )
         assert result.returncode == 1 and "merge base" in result.stderr
 
-    def test_asking_for_help_removes_nothing(self, repo_deleting_a_test, tmp_path):
+    def test_asking_for_help_marks_nothing(self, repo_deleting_a_test, tmp_path):
         out = self._stale(repo_deleting_a_test, tmp_path)
+        before = out.read_text(encoding="utf-8")
         assert _assemble_with(repo_deleting_a_test, out, "--help").returncode == 0
-        assert out.exists()
+        assert out.read_text(encoding="utf-8") == before
 
     def test_a_file_that_is_not_a_review_input_is_left_alone(self, repo_deleting_a_test, tmp_path):
         self._stale(repo_deleting_a_test, tmp_path)
@@ -612,13 +660,19 @@ class TestTheScriptRunsByItsOwnPath:
         assert result.returncode == 0, result.stderr
         assert "--previous-verdict" in result.stdout
 
-    def test_a_python_that_cannot_import_the_package_says_so_without_a_traceback(self, tmp_path):
+    @pytest.mark.parametrize("broken", [None, "def f(:\n"])
+    def test_a_python_that_cannot_import_the_package_says_so_without_a_traceback(
+        self, tmp_path, broken
+    ):
+        """A module that is missing, and one this Python cannot parse."""
         alone = tmp_path / "scripts" / "review" / SCRIPT.name
         alone.parent.mkdir(parents=True)
         shutil.copy(SCRIPT, alone)
         package = tmp_path / "src" / "oversteward"
         package.mkdir(parents=True)
         (package / "__init__.py").write_text("", encoding="utf-8")
+        if broken:
+            (package / "review_collector.py").write_text(broken, encoding="utf-8")
 
         result = self._direct(alone, f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")
 

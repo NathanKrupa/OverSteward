@@ -11,9 +11,12 @@ writes the reviewer's prompt: a captured or hurried author who summarised the
 diff, dropped a test file, or skipped the gaudi run would degrade the
 fresh-context guarantee without leaving a trace.
 
-Any non-zero exit means the gate did not run. A review input an earlier run left
-at ``--out`` is removed before anything is gathered, so a failed run leaves no
-file that reads as this run's (OS#529).
+A run that prints ``wrote <file>`` made a document. Any other run did not, and
+the gate did not run. A review input an earlier run left at ``--out`` is marked
+``# STALE`` before anything is gathered, so a failed run leaves no file that
+reads as its own (OS#529). It is marked and not deleted because a blind round's
+document is counted and still has to be reviewed. The one run that cannot mark
+it is a Python that cannot import the package, which says so on stderr.
 
 Exit codes are three-valued (`pr-workflow.md` § Inert controls):
 
@@ -44,6 +47,11 @@ sys.path.insert(  # noqa: STRUCT-010
 )
 
 GATE = "review-input:"
+
+STALE_MARK = (
+    "# STALE — a later run of the assembler has not replaced this document. "
+    "It is the input of the round it names, not of that run."
+)
 
 try:
     from oversteward.review_collector import ShellCollector
@@ -140,7 +148,7 @@ def _read_optional(path: str | None, root: Path) -> str | None:
 
 def _out_path(argv: list[str]) -> str | None:
     """``--out`` alone, for a command line whose other arguments may not parse."""
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
     parser.add_argument("--out")
     try:
         return parser.parse_known_args(argv)[0].out
@@ -148,19 +156,18 @@ def _out_path(argv: list[str]) -> str | None:
         return None
 
 
-def _discard_stale(out: str | None) -> None:
-    """Remove the review input an earlier run left at ``out``; any other file is left alone."""
+def _mark_stale(out: str | None) -> None:
+    """Head the review input an earlier run left at ``out``; any other file is left alone."""
     if out is None or not Path(out).is_file():
         return
     path = Path(out)
     try:
-        with path.open(encoding="utf-8", errors="replace") as existing:
-            stale = existing.readline().rstrip("\n") == DOCUMENT_TITLE
-        if stale:
-            path.unlink()
+        earlier = path.read_bytes()
+        if earlier.startswith(DOCUMENT_TITLE.encode()):
+            path.write_bytes(f"{STALE_MARK}\n\n".encode() + earlier)
     except OSError as exc:
         raise CouldNotLookError(
-            f"could not clear {out} before assembling: {exc}. Whatever is there is not this run's."
+            f"could not mark {out} as stale: {exc}. Whatever is there is not this run's."
         ) from exc
 
 
@@ -178,7 +185,7 @@ def main(argv: list[str]) -> int:
     except SystemExit as stop:
         if stop.code:
             try:
-                _discard_stale(_out_path(argv))
+                _mark_stale(_out_path(argv))
             except CouldNotLookError as exc:
                 sys.stderr.write(f"{GATE} {exc}\n")
         raise
@@ -186,7 +193,7 @@ def main(argv: list[str]) -> int:
     ledger_path = root / ROUND_LEDGER
     collector = ShellCollector(root)
     try:
-        _discard_stale(args.out)
+        _mark_stale(args.out)
         previous_verdict = _read_optional(args.previous_verdict, root)
         ledger = ledger_path.read_text(encoding="utf-8") if ledger_path.exists() else None
         base_sha = collector.merge_base(args.base)

@@ -51,6 +51,10 @@ If you were handed anything other than that script's output, say so and return
 `BLOCK` — the fresh-context guarantee is the instrument, and an author-curated
 input has already broken it.
 
+A file that opens with `# STALE` was left by an earlier run of the script and not
+replaced by the last one. Say so in your findings, and check that its diff is the
+branch's current one before you rely on it.
+
 If the header says `UNMEASURED INPUTS`, an input could not be gathered. Say so
 in your findings. Do **not** review as though it were clean: "gaudi found
 nothing" and "gaudi never ran" are different facts.

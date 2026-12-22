@@ -206,7 +206,7 @@ class Collector(Protocol):
 
     def remote_branches_at_head(self) -> list[str] | None: ...
 
-    def remote_branches_containing_head(self) -> list[str] | None: ...
+    def local_branches_at_head(self) -> list[str] | None: ...
 
     def diff(self, base: str) -> str | None: ...
 
@@ -249,24 +249,28 @@ def is_test_path(relpath: str) -> bool:
 def reviewed_branch(collector: Collector) -> str:
     """The branch the round count belongs to, never the literal ``HEAD`` (OS#483).
 
-    A detached checkout has no branch of its own, so its commit is looked up
-    among the remote's: the one branch whose tip it is, else the one branch
-    that carries it. The tip is asked first because a branch stacked on this
-    one carries the commit too. Anything but one answer is a refusal: a guessed
-    name would start the count again on the real branch.
+    A detached checkout has no branch of its own, so it takes the one remote
+    branch whose tip is its commit. A branch that only carries the commit is no
+    answer: one stacked on this branch carries it too. A local branch of another
+    name at the same commit makes the answer two, since the remote may hold the
+    child and not yet the branch itself. Anything but one is a refusal: a
+    guessed name would start the count again on the real branch.
     """
     branch = collector.branch()
     if branch is not None:
         return branch
-    candidates = (
-        collector.remote_branches_at_head() or collector.remote_branches_containing_head() or []
-    )
-    if len(candidates) == 1:
-        return candidates[0]
-    found = f"{len(candidates)} ({', '.join(candidates)})" if candidates else "none"
+    remote, local = collector.remote_branches_at_head(), collector.local_branches_at_head()
+    if remote is None or local is None:
+        found = "could not be read"
+    else:
+        if len(remote) == 1 and set(local) <= set(remote):
+            return remote[0]
+        found = ", ".join(remote) or "none"
+        if remote and local:
+            found += f" (local: {', '.join(local)})"
     raise UnusableInputError(
         "the checkout is detached, and the round count belongs to a branch. Remote branches "
-        f"holding this commit: {found}; exactly one is needed. Push the branch and fetch, or "
+        f"whose tip is this commit: {found}; exactly one is needed. Push the branch and fetch, or "
         "assemble from a worktree that has it checked out."
     )
 

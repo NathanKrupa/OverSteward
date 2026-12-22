@@ -108,6 +108,14 @@ def test_a_conflict_resolved_in_the_merge_commit_is_shown(repo):
     assert "payload.py" not in delta
 
 
+def test_the_reviewers_git_config_does_not_change_the_document(repo):
+    repo.git("config", "merge.conflictStyle", "diff3")
+    repo.on_master("rival edit", {"shared.py": "VALUE = 3\n"})
+    repo.back_merge(resolution={"shared.py": "VALUE = 99\n"})
+
+    assert "-<<<<<<<" in repo.delta() and "|||||||" not in repo.delta()
+
+
 def test_a_conflict_resolved_to_the_reviewed_side_is_still_named(repo):
     """The author kept a file master deleted: no bytes changed, and a decision was made."""
     repo.git("checkout", "-q", "master")

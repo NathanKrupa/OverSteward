@@ -8,6 +8,7 @@ issues:
   - oversteward#483
   - oversteward#529
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown
 ---
 
 # Trajectory — the review assembler gathers what the change is, and only that
@@ -38,6 +39,11 @@ A conflict can also be settled without changing a byte, by keeping a file the
 base deleted. No diff shows that, so git's own conflict list is printed above
 the diff.
 
+The review found two wrong turns. A failed run deleted the earlier document,
+which could be a blind round's only copy, counted and not yet reviewed; it is now
+marked `# STALE` in place. And a detached commit was given to the one branch that
+carried it, which can be a stacked child; only a branch whose tip it is counts now.
+
 ## What worked
 
 - [design] Letting git build the merged tree and diffing from it — one rule covers clean, conflicted, repeated and partly dropped merges, with no walk over commits.
@@ -46,6 +52,8 @@ the diff.
 ## What didn't  (cost: trivial)
 
 - [tooling][trivial] The mutant that skips `merge-tree`'s exit code survived, because the diff after it fails on an empty tree name → remedy: a stub git that prints a tree and then fails now pins it
+
+- [design][minutes] The fallback from "tip" to "carries" guessed a name in a function whose docstring forbade guessing → remedy: when a rule says refuse, look for the branch that does not
 
 ## What was learned
 

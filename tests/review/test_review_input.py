@@ -125,7 +125,7 @@ class _Collector:
     def remote_branches_at_head(self) -> list[str] | None:
         raise AssertionError("assemble() never asks for the branch")
 
-    remote_branches_containing_head = remote_branches_at_head
+    local_branches_at_head = remote_branches_at_head
 
     def branch(self) -> str | None:
         return "feat/x"
@@ -532,10 +532,10 @@ class TestAChangeClosingSeveralIssues:
 
 
 class _Refs:
-    """What git answers about HEAD's branch: its own, the remote's tips, the remote's carriers."""
+    """What git answers about HEAD's branch: its own, the remote's tips, the local tips."""
 
-    def __init__(self, own=None, tips=(), carriers=()):
-        self._own, self._tips, self._carriers = own, tips, carriers
+    def __init__(self, own=None, tips=(), local=()):
+        self._own, self._tips, self._local = own, tips, local
 
     def branch(self):
         return self._own
@@ -543,8 +543,8 @@ class _Refs:
     def remote_branches_at_head(self):
         return None if self._tips is None else list(self._tips)
 
-    def remote_branches_containing_head(self):
-        return None if self._carriers is None else list(self._carriers)
+    def local_branches_at_head(self):
+        return None if self._local is None else list(self._local)
 
 
 class TestTheRoundCountBelongsToANamedBranch:
@@ -554,8 +554,8 @@ class TestTheRoundCountBelongsToANamedBranch:
         ("refs", "branch"),
         [
             (_Refs(own="feat/x", tips=("feat/y",)), "feat/x"),
-            (_Refs(tips=("feat/x",), carriers=("feat/stacked", "feat/x")), "feat/x"),
-            (_Refs(carriers=("feat/moved-on",)), "feat/moved-on"),
+            (_Refs(tips=("feat/x",)), "feat/x"),
+            (_Refs(tips=("feat/x",), local=("feat/x",)), "feat/x"),
         ],
     )
     def test_the_one_branch_that_fits_is_named(self, refs, branch):
@@ -565,13 +565,15 @@ class TestTheRoundCountBelongsToANamedBranch:
         ("refs", "found"),
         [
             (_Refs(), "none"),
-            (_Refs(tips=None, carriers=None), "none"),
-            (_Refs(tips=("a", "b"), carriers=("a", "b")), r"2 \(a, b\)"),
-            (_Refs(carriers=("a", "b")), r"2 \(a, b\)"),
+            (_Refs(local=("a",)), "none"),
+            (_Refs(tips=None), "could not be read"),
+            (_Refs(tips=("a",), local=None), "could not be read"),
+            (_Refs(tips=("a", "b")), "a, b"),
+            (_Refs(tips=("child",), local=("a",)), r"child \(local: a\)"),
         ],
     )
     def test_none_or_several_is_a_refusal_that_names_them(self, refs, found):
-        with pytest.raises(UnusableInputError, match=f"detached.*holding this commit: {found};"):
+        with pytest.raises(UnusableInputError, match=f"detached.*tip is this commit: {found};"):
             reviewed_branch(refs)
 
 

@@ -101,26 +101,21 @@ class ShellCollector:
         out = _run([_GIT, "symbolic-ref", "--quiet", "--short", _HEAD], self._root)
         return out.strip() if out else None
 
-    def _remote_branches(self, selector: str) -> list[str] | None:
+    def _tips_at_head(self, namespace: str, depth: int) -> list[str] | None:
+        name = f"%(if)%(symref)%(then)%(else)%(refname:lstrip={depth})%(end)"
         out = _run(
-            [
-                _GIT,
-                "for-each-ref",
-                f"{selector}={_HEAD}",
-                "--format=%(if)%(symref)%(then)%(else)%(refname:lstrip=3)%(end)",
-                "refs/remotes",
-            ],
+            [_GIT, "for-each-ref", f"--points-at={_HEAD}", f"--format={name}", namespace],
             self._root,
         )
         return None if out is None else sorted({line for line in out.splitlines() if line})
 
     def remote_branches_at_head(self) -> list[str] | None:
         """The remote's branches whose tip is HEAD, `origin/HEAD` itself excluded."""
-        return self._remote_branches("--points-at")
+        return self._tips_at_head("refs/remotes", 3)
 
-    def remote_branches_containing_head(self) -> list[str] | None:
-        """The remote's branches that carry HEAD anywhere in their history."""
-        return self._remote_branches("--contains")
+    def local_branches_at_head(self) -> list[str] | None:
+        """This clone's own branches whose tip is HEAD."""
+        return self._tips_at_head("refs/heads", 2)
 
     def diff(self, base: str) -> str | None:
         """The branch's own changes — merge-base, so base-branch commits are excluded."""
