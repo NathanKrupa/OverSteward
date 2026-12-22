@@ -196,7 +196,7 @@ def test_exported_override_allows(monkeypatch):
 
 def test_quoted_override_does_not_wave_through():
     """A mention inside a string is not an assignment."""
-    assert _blocked("echo \"CLAUDE_ALLOW_METERED_API=1\" && grantspider enrich")
+    assert _blocked('echo "CLAUDE_ALLOW_METERED_API=1" && grantspider enrich')
 
 
 def test_a_sibling_guards_override_does_not_wave_this_one_through(monkeypatch):
@@ -240,15 +240,9 @@ def test_subcommand_path_is_none_for_a_non_grantspider_command():
 
 # --- the deployment IS the control ---------------------------------------
 #
-# A merged hook is not a live hook. The canonical source, the deployed
-# byte-copy and the settings registration are three separate deliveries, and
-# any one of them missing leaves a guard that reports nothing forever.
-
-
-def test_the_deployed_copy_is_byte_identical_to_canonical():
-    canonical = REPO_ROOT / "shared" / "scripts" / "dev" / "guard_metered_api.py"
-    deployed = REPO_ROOT / ".claude" / "hooks" / "guard_metered_api.py"
-    assert deployed.read_bytes() == canonical.read_bytes()
+# A merged hook is not a live hook: with no settings registration the guard
+# reports nothing forever. The deployed path is a link into shared/, pinned by
+# tests/test_deployed_links.py.
 
 
 def test_the_hook_is_registered_as_a_pretooluse_bash_hook():

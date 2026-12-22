@@ -657,10 +657,6 @@ class TestHookProtocol:
 
 
 class TestDeployment:
-    def test_canonical_and_deployed_are_byte_identical(self):
-        canonical = REPO_ROOT / "shared" / "scripts" / "dev" / "guard_gate_pipe.py"
-        assert canonical.read_bytes() == HOOK.read_bytes()
-
     def test_the_hook_is_registered_in_settings(self):
         settings = json.loads(
             (REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")

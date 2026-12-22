@@ -28,7 +28,6 @@ from tests.dev.conftest import CANONICAL_DEV, load_dev_script
 
 SCRIPT = "session_registry.py"
 SCRIPT_PATH = CANONICAL_DEV / SCRIPT
-DEPLOYED_PATH = CANONICAL_DEV.parents[2] / "scripts" / "dev" / SCRIPT
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -739,11 +738,3 @@ class TestABurstOfRetirementsIsACrash:
         rows = [self._row(name, ended=100) for name in ("one", "two", "three")]
         rows[2]["ended_at"] = stamp
         assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
-
-
-def test_canonical_and_deployed_copies_are_byte_identical():
-    """A one-sided edit to a canonical byte-copy is the drift bug this family keeps hitting."""
-    assert SCRIPT_PATH.read_bytes() == DEPLOYED_PATH.read_bytes(), (
-        f"{SCRIPT} drifted between shared/scripts/dev/ and scripts/dev/. "
-        "Edit the canonical copy and byte-copy it across; never dual-edit."
-    )

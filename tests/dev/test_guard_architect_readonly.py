@@ -654,9 +654,6 @@ class TestHookProtocol:
 
 
 class TestWiring:
-    def test_canonical_and_deployed_are_byte_identical(self):
-        assert CANONICAL.read_bytes() == DEPLOYED.read_bytes()
-
     def test_the_architect_card_names_the_hook_for_pretooluse_bash(self):
         """A hook script that exists but is not named in the card's frontmatter enforces nothing.
 

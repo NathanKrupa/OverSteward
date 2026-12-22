@@ -250,17 +250,3 @@ def test_unparseable_stdin_does_not_block():
     proc = _run_stdin("not json")
     assert proc.returncode == 0
     assert proc.stdout.strip() == ""
-
-
-# ---------------------------------------------------------------------------
-# Canonical byte-copy treaty — shared/ source and .claude/ deploy must match.
-# ---------------------------------------------------------------------------
-
-
-def test_canonical_and_deployed_copies_are_byte_identical():
-    deployed = _hook_path()
-    repo_root = next(
-        p for p in deployed.resolve().parents if (p / "shared" / "scripts" / "dev").is_dir()
-    )
-    canonical = repo_root / "shared" / "scripts" / "dev" / "guard_neon.py"
-    assert canonical.read_bytes() == deployed.read_bytes()
