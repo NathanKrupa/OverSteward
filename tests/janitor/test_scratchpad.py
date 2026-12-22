@@ -14,8 +14,11 @@ from __future__ import annotations
 import errno
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,6 +28,7 @@ from oversteward.janitor.scratchpad import (
     EXIT_FAILED,
     EXIT_NOT_CONFIGURED,
     EXIT_OK,
+    REREADS,
     DiskStats,
     JanitorConfig,
     compact_advised,
@@ -99,7 +103,15 @@ def _no_disk() -> DiskStats:
     return DiskStats(c_free=None, vhdx_bytes=None, root_used=None)
 
 
-def _run(root: Path, proc: Path, *, apply: bool = False, days: int = 7, uid: int | None = None):
+def _run(
+    root: Path,
+    proc: Path,
+    *,
+    apply: bool = False,
+    days: int = 7,
+    uid: int | None = None,
+    pause: Callable[[float], None] = lambda seconds: None,
+):
     config = JanitorConfig(root=root, proc=proc, days=days, apply=apply)
     return run_janitor(
         config,
@@ -107,7 +119,21 @@ def _run(root: Path, proc: Path, *, apply: bool = False, days: int = 7, uid: int
         self_pid=SELF_PID,
         uid=os.getuid() if uid is None else uid,
         disk=_no_disk,
+        pause=pause,
     )
+
+
+class _Pauses:
+    """Counts the pauses between re-reads, and fires ``event`` on the ``at``-th."""
+
+    def __init__(self, at: int = 0, event: Callable[[], None] = lambda: None) -> None:
+        self.taken: list[float] = []
+        self._at, self._event = at, event
+
+    def __call__(self, seconds: float) -> None:
+        self.taken.append(seconds)
+        if len(self.taken) == self._at:
+            self._event()
 
 
 def _render(outcome) -> str:
@@ -491,6 +517,185 @@ class TestLiveness:
 
 
 # --- candidates and age -----------------------------------------------------------
+
+
+class TestAProcessWithheldForAMoment:
+    """A process mid-exec hides its files, even from its own user (OS#602)."""
+
+    @pytest.fixture(autouse=True)
+    def _readable_again_afterwards(self, tmp_path):
+        """A failing test must not leave a tree pytest cannot remove."""
+        yield
+        for path in (tmp_path / "proc").glob("*/*"):
+            if path.name in ("fd", "maps"):
+                path.chmod(0o755)
+
+    @pytest.mark.parametrize("hidden", ["fd", "maps"])
+    @pytest.mark.parametrize("at", [1, REREADS])
+    def test_one_readable_again_before_the_last_reread_is_not_blind(self, tmp_path, hidden, at):
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        held, free = _cand(root, U1), _cand(root, U2)
+        entry = _pid(proc, 130, comm="python3", fds=(held / "tasks",))
+        (entry / "maps").write_text("")
+        (entry / hidden).chmod(0o000)
+        pauses = _Pauses(at, lambda: (entry / hidden).chmod(0o755))
+        outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert len(pauses.taken) == at and all(seconds > 0 for seconds in pauses.taken)
+        assert not free.exists()
+        assert "LIVE" in _row(_render(outcome), U1), "what it holds counts once it can be read"
+
+    @pytest.mark.parametrize("hidden", ["fd", "maps"])
+    def test_one_withheld_on_every_read_is_still_blind(self, tmp_path, hidden):
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        entry = _pid(proc, 131, comm="python3")
+        (entry / "maps").write_text("")
+        (entry / hidden).chmod(0o000)
+        pauses = _Pauses()
+        outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_FAILED
+        assert cand.is_dir() and "pid 131" in _render(outcome)
+        assert len(pauses.taken) == REREADS
+
+    def test_links_refused_and_then_readable_are_not_blind(self, tmp_path, monkeypatch):
+        """The shape the first live run met: ``fd`` lists, and every link refuses."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        entry = _pid(proc, 132, comm="sh")
+        refused = [True]
+        readlink = os.readlink
+
+        def _readlink(path, *args, **kwargs):
+            if refused and Path(path).is_relative_to(entry):
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return readlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "readlink", _readlink)
+        outcome = _run(root, proc, apply=True, pause=_Pauses(1, refused.clear))
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert not cand.exists()
+
+    def test_one_that_exits_between_reads_is_treated_as_exited(self, tmp_path):
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        entry = _pid(proc, 133, comm="gaudi")
+        (entry / "fd").chmod(0o000)
+
+        def _exit() -> None:
+            (entry / "fd").chmod(0o755)
+            shutil.rmtree(entry)
+
+        pauses = _Pauses(1, _exit)
+        outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert len(pauses.taken) == 1, "a process that is gone is not waited for"
+        assert not cand.exists()
+
+    @pytest.mark.skipif(
+        not sys.platform.startswith("linux") or os.getuid() == 0,
+        reason="needs Linux /proc and a non-root uid for the kernel to withhold fd",
+    )
+    def test_a_real_process_whose_fd_root_owns_for_a_moment_is_not_blind(self, tmp_path):
+        """The shape the kernel mostly gives: this uid's process, root's ``fd``."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        code = (
+            "import ctypes; libc = ctypes.CDLL(None)\n"
+            "for dumpable in (0, 1):\n"
+            "    libc.prctl(4, dumpable, 0, 0, 0); print('ready', flush=True); input()\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as child:
+
+            def _dumpable_again() -> None:
+                child.stdin.write("\n")
+                child.stdin.flush()
+                assert child.stdout.readline() == "ready\n"
+
+            assert child.stdout.readline() == "ready\n"
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            assert (proc / str(child.pid) / "fd").stat().st_uid == 0
+            pauses = _Pauses(1, _dumpable_again)
+            outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert len(pauses.taken) == 1 and not cand.exists()
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux /proc")
+    def test_a_real_process_that_exited_and_was_not_reaped_holds_nothing(self, tmp_path):
+        """The kernel refuses its ``fd`` for as long as its parent leaves it unreaped."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        pauses = _Pauses()
+        with subprocess.Popen([sys.executable, "-c", ""]) as child:
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert pauses.taken == [] and not cand.exists()
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux /proc")
+    def test_a_real_process_whose_first_thread_left_is_not_taken_for_exited(self, tmp_path):
+        """It reads as a zombie, and its other thread still holds the files."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        code = (
+            "import ctypes, sys, threading\n"
+            "def stay():\n    print('ready', flush=True); sys.stdin.read()\n"
+            "threading.Thread(target=stay).start()\n"
+            "ctypes.CDLL(None).pthread_exit(None)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as child:
+            assert child.stdout.readline() == "ready\n"
+            stat = Path(f"/proc/{child.pid}/stat")
+            deadline = time.monotonic() + 10
+            while stat.read_text().rpartition(")")[2].split()[0] != "Z":
+                assert time.monotonic() < deadline, "the first thread never left"
+                time.sleep(0.01)
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            outcome = _run(root, proc, apply=True)
+        assert outcome.exit_code == EXIT_FAILED
+        assert cand.is_dir() and f"pid {child.pid}" in _render(outcome)
+
+    @pytest.mark.parametrize("who", ["a session manager", "another uid"])
+    def test_one_tolerated_anyway_is_never_waited_for(self, tmp_path, who):
+        """systemd is withheld on every read of every run, so waiting buys nothing."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        _cand(root)
+        entry = _pid(proc, 134, comm="systemd" if who == "a session manager" else "sshd")
+        (entry / "maps").write_text("")
+        (entry / "maps").chmod(0o000)
+        pauses = _Pauses()
+        uid = os.getuid() + (who == "another uid")
+        outcome = _run(root, proc, apply=True, uid=uid, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert pauses.taken == []
+
+    def test_the_recheck_before_a_delete_rereads_too(self, tmp_path):
+        """Every refusal of the first live run came from this second scan."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        entry = proc / "135"
+
+        def _start_mid_exec() -> DiskStats:
+            _pid(proc, 135, comm="pre-commit")
+            (entry / "fd").chmod(0o000)
+            return _no_disk()
+
+        pauses = _Pauses(1, lambda: (entry / "fd").chmod(0o755))
+        outcome = run_janitor(
+            JanitorConfig(root=root, proc=proc, apply=True),
+            now=NOW,
+            self_pid=SELF_PID,
+            uid=os.getuid(),
+            disk=_start_mid_exec,
+            pause=pauses,
+        )
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert len(pauses.taken) == 1 and not cand.exists()
 
 
 class TestCandidates:

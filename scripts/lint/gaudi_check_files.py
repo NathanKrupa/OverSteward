@@ -80,20 +80,24 @@ def _gaudi_binary() -> str:
 
 
 def _partition(argv: list[str]) -> tuple[list[Path], list[str]]:
-    """The arguments that can be checked, and the ones that cannot.
+    """The arguments that can be checked, and each one that cannot with its reason.
 
-    ``types: [python]`` already narrows pre-commit's list, so an argument
-    reaching the second bucket means the caller and this gate disagree about
-    what was going to be checked — which is worth a refusal, not a filter.
+    Two kinds of argument cannot. A path that is no file means the caller and this
+    gate disagree about what is there. A file not named ``*.py`` may be good
+    Python: pre-commit's ``types: [python]`` also passes a script it knows by its
+    shebang, but gaudi examines no Python without that suffix. Dropping either one
+    would report it clean, so both are refused.
     """
     checkable: list[Path] = []
     unexaminable: list[str] = []
     for arg in argv:
         path = Path(arg)
-        if arg.endswith(".py") and path.is_file():
-            checkable.append(path)
+        if not path.is_file():
+            unexaminable.append(f"{arg} — no such file")
+        elif not arg.endswith(".py"):
+            unexaminable.append(f"{arg} — not named *.py, the only Python gaudi reads")
         else:
-            unexaminable.append(arg)
+            checkable.append(path)
     return checkable, unexaminable
 
 
@@ -102,8 +106,8 @@ def main(argv: list[str]) -> int:
     worst = 0
     if unexaminable:
         sys.stderr.write(
-            "gaudi-check: COULD NOT LOOK — not an existing Python file:\n"
-            + "".join(f"  {arg}\n" for arg in unexaminable)
+            "gaudi-check: COULD NOT LOOK:\n"
+            + "".join(f"  {refusal}\n" for refusal in unexaminable)
             + "  Nothing was checked for these. They are not clean; they are unread.\n"
         )
         worst = 2

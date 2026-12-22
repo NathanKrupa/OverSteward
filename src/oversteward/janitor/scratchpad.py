@@ -21,7 +21,11 @@ A candidate is pruned only when all of these hold:
   (its ``cwd``, ``exe`` and ``fd`` links list but refuse ``readlink``; its
   ``maps`` can be refused too). Only the session managers ``systemd`` and
   ``(sd-pam)`` are tolerated, named as not inspected, and what they hold is
-  unseen; any other withheld process makes the scan blind.
+  unseen; any other withheld process makes the scan blind. The first live run
+  met processes withheld only for a moment, most likely mid-exec (OS#602; the
+  cause is inferred, not measured), so such a process is read again up to
+  ``REREADS`` times, a short pause apart, before it counts as withheld. One
+  that has exited holds nothing, reaped by its parent or not.
   It cannot see processes of other uids (root daemons,
   ``sudo``), processes in other WSL distros (Docker Desktop's containers), or
   Windows-side access over 9p.
@@ -83,6 +87,10 @@ _CLAUDE_COMM = "claude"
 #: The user's systemd manager and its PAM helper: processes of this uid the kernel
 #: withholds (extra capabilities, non-dumpable) that are not sessions.
 _SESSION_MANAGERS = frozenset({"systemd", "(sd-pam)"})
+#: How often a process of this uid that withholds its files is read again, and how
+#: far apart: half a second at most for one that stays withheld.
+REREADS = 5
+_REREAD_PAUSE_S = 0.1
 _DAY_SECONDS = 86_400
 _GB = 1_000_000_000
 
@@ -350,7 +358,72 @@ def _withheld(entry: Path, pid: int, what: str, blind: list[str], withheld: list
         )
 
 
-def _holders(proc: Path, root: str, self_pid: int, uid: int) -> _Holders:
+@dataclass(frozen=True, slots=True)
+class _Reading:
+    """One read of ``/proc/<pid>``. ``targets`` or ``mapped`` is None where the kernel refused."""
+
+    pid_owner: int
+    fd_owner: int
+    targets: list[str] | None
+    mapped: list[str] | None
+    #: Why ``fd`` could not even be listed; None when it was.
+    refusal: str | None = None
+
+    def hides_from(self, uid: int) -> bool:
+        """Whether a process of ``uid`` withheld something this read asked for."""
+        return uid in (self.pid_owner, self.fd_owner) and None in (self.targets, self.mapped)
+
+
+def _exited(entry: Path) -> bool:
+    """Whether ``entry`` is a process that has exited and is only waiting to be reaped.
+
+    The kernel refuses its files for as long as its parent leaves it there, and it
+    holds none. A process whose first thread left while another runs has the same
+    state and still holds them, so the thread count decides between the two.
+    """
+    try:
+        stat_line = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    # The command name is in parentheses and may hold spaces or a ")".
+    fields = stat_line.rpartition(")")[2].split()
+    return fields[0] in ("Z", "X") and int(fields[17]) <= 1
+
+
+def _read(entry: Path) -> _Reading | None:
+    """What ``entry`` holds, or None when the process has exited."""
+    if _exited(entry):
+        return None
+    try:
+        pid_owner, fd_owner = _owners(entry)
+    except FileNotFoundError:
+        return None
+    try:
+        targets = _targets(entry)
+    except FileNotFoundError:
+        return None
+    except PermissionError as exc:
+        return _Reading(pid_owner, fd_owner, None, [], exc.strerror)
+    return _Reading(pid_owner, fd_owner, targets, [] if targets is None else _mapped(entry))
+
+
+def _settled(entry: Path, uid: int, pause: Callable[[float], None]) -> _Reading | None:
+    """:func:`_read`, repeated while a process of ``uid`` withholds its files.
+
+    A session manager is withheld on every read and tolerated, so it is not waited for.
+    """
+    reading = _read(entry)
+    for _ in range(REREADS):
+        if reading is None or not reading.hides_from(uid) or _comm(entry) in _SESSION_MANAGERS:
+            break
+        pause(_REREAD_PAUSE_S)
+        reading = _read(entry)
+    return reading
+
+
+def _holders(
+    proc: Path, root: str, self_pid: int, uid: int, pause: Callable[[float], None]
+) -> _Holders:
     """Map each held candidate to the pids holding it; record every blind spot and withheld pid."""
     held: dict[tuple[str, str], list[int]] = {}
     blind: list[str] = []
@@ -359,31 +432,21 @@ def _holders(proc: Path, root: str, self_pid: int, uid: int) -> _Holders:
         pid = int(entry.name)
         if pid == self_pid:
             continue
-        try:
-            pid_owner, fd_owner = _owners(entry)
-        except FileNotFoundError:
+        reading = _settled(entry, uid, pause)
+        if reading is None:
             continue  # the process exited mid-scan
-        try:
-            targets = _targets(entry)
-        except FileNotFoundError:
-            continue  # the process exited mid-scan
-        except PermissionError as exc:
-            if fd_owner == uid:
-                blind.append(f"pid {pid}: cannot read its open files ({exc.strerror})")
-                continue
-            targets = None
-        if targets is None:
-            if pid_owner == uid:
+        if reading.refusal is not None and reading.fd_owner == uid:
+            blind.append(f"pid {pid}: cannot read its open files ({reading.refusal})")
+            continue
+        if reading.targets is None:
+            if reading.pid_owner == uid:
                 _withheld(entry, pid, "open files", blind, withheld)
             continue
-        mapped = _mapped(entry)
-        if mapped is None:
-            if pid_owner == uid:
-                _withheld(entry, pid, "maps", blind, withheld)
-            mapped = []
-        held_paths = map(_strip_deleted, targets + mapped)
+        if reading.mapped is None and reading.pid_owner == uid:
+            _withheld(entry, pid, "maps", blind, withheld)
+        held_paths = map(_strip_deleted, reading.targets + (reading.mapped or []))
         under_root = [t for t in held_paths if t.startswith(root + os.sep)]
-        if fd_owner == uid and _comm(entry) == _CLAUDE_COMM and not under_root:
+        if reading.fd_owner == uid and _comm(entry) == _CLAUDE_COMM and not under_root:
             blind.append(
                 f"pid {pid}: a running claude holds nothing under {root}, "
                 "so the scan cannot see sessions"
@@ -434,6 +497,7 @@ def run_janitor(
     self_pid: int | None = None,
     uid: int | None = None,
     disk: DiskProbe = measure_disk,
+    pause: Callable[[float], None] = time.sleep,
 ) -> JanitorOutcome:
     """Report every candidate's verdict and, under ``config.apply``, delete the prunable ones."""
     now = time.time() if now is None else now
@@ -448,7 +512,7 @@ def run_janitor(
         return JanitorOutcome(EXIT_NOT_CONFIGURED, f"NOT CONFIGURED - {problem}")
     root = os.path.realpath(config.root)
     try:
-        holders = _holders(config.proc, root, self_pid, uid)
+        holders = _holders(config.proc, root, self_pid, uid, pause)
     except OSError as exc:
         return JanitorOutcome(EXIT_FAILED, f"FAILED - cannot read {config.proc}: {exc}")
     if holders.blind:
@@ -457,15 +521,17 @@ def run_janitor(
             f"FAILED - the liveness scan is blind; nothing was deleted ({len(holders.blind)})",
             tuple(holders.blind),
         )
-    return _sweep(config, holders, now, disk(), _recheck(config.proc, root, self_pid, uid))
+    return _sweep(config, holders, now, disk(), _recheck(config.proc, root, self_pid, uid, pause))
 
 
-def _recheck(proc: Path, root: str, self_pid: int, uid: int) -> Recheck:
+def _recheck(
+    proc: Path, root: str, self_pid: int, uid: int, pause: Callable[[float], None]
+) -> Recheck:
     """A fresh liveness read for one candidate, so a session resumed mid-sweep is never deleted."""
 
     def recheck(candidate: Path) -> tuple[str, str] | None:
         try:
-            current = _holders(proc, root, self_pid, uid)
+            current = _holders(proc, root, self_pid, uid, pause)
         except OSError as exc:
             return UNREADABLE, f"liveness re-check could not read {proc}: {exc}"
         if current.blind:
@@ -565,6 +631,7 @@ __all__ = [
     "EXIT_FAILED",
     "EXIT_NOT_CONFIGURED",
     "EXIT_OK",
+    "REREADS",
     "VHDX_GLOB",
     "DiskStats",
     "JanitorConfig",

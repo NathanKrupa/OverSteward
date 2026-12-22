@@ -2476,7 +2476,7 @@ capabilities:
   claims:
     oversteward: [src/oversteward/janitor/, scripts/scratchpad_janitor.py]
   entry_points: [scripts/scratchpad_janitor.py]
-  current_shape: 2 modules, 578 lines; prunes dead sessions' ~/.claude/tmp directories.
+  current_shape: 2 modules, 645 lines; prunes dead sessions' ~/.claude/tmp directories.
   target_shape: hold
 - id: os.estate-map
   kind: code
