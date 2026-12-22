@@ -1,6 +1,6 @@
 ---
 name: sync-status
-description: "Show governance drift across every registry.yaml context: CLAUDE.md managed-block presence, soul references, the canonical shared/scripts/dev/ byte-copy family checked member-by-member against each repo's origin ref (present-identical / drifted / absent / absent-but-doctrine-referenced), hook registration on each origin ref (registered / registered-absent / present-unregistered), .gitleaksignore baseline presence, dual-target ~/.claude/shared deploy parity (WSL + Windows), .claude/settings.json variance, and tracking-doc freshness (SESSION_STATE vs last merge). Read-only — reports drift, never writes. Use when Nathan asks for \"sync status\", \"sync check\", \"governance drift\", \"are the repos in lockstep\", or runs /sync-status."
+description: "Show governance drift across every registry.yaml context: CLAUDE.md managed-block presence, soul references, the canonical shared/scripts/dev/ byte-copy family checked member-by-member against each repo's origin ref (present-identical / drifted / absent / absent-but-doctrine-referenced), hook registration on each origin ref (registered / registered-absent / present-unregistered), .gitleaksignore baseline presence, dual-target ~/.claude/shared deploy parity (WSL + Windows), each dispatch target's `delete_branch_on_merge` setting on GitHub, .claude/settings.json variance, and tracking-doc freshness (SESSION_STATE vs last merge). Read-only — reports drift, never writes. Use when Nathan asks for \"sync status\", \"sync check\", \"governance drift\", \"are the repos in lockstep\", or runs /sync-status."
 ---
 
 # /sync-status — governance drift report
@@ -29,7 +29,8 @@ uv run python scripts/diff.py
   `.venv/bin/python` there).
 - Read-only: file reads, one local `git log` for the freshness check, and one
   `git fetch origin <branch>` per managed repo (refs only, never a working tree)
-  unless `--no-fetch`, which reads the local origin refs as they stand. No writes.
+  unless `--no-fetch`, which reads the local origin refs as they stand; and one
+  `gh api repos/<owner>/<repo>` read per dispatch target, with either flag. No writes.
 - Every repo-side surface (CLAUDE.md, settings, `.gitleaksignore`, the dev family,
   hooks) is read from `origin/<branch>`, never the checkout's files, which lag it.
   A ref that is absent or whose fetch failed is COULD NOT READ, never a clean repo.
@@ -70,6 +71,11 @@ in, never a clean one. Then the DRIFT section grouped by surface, worst first:
   absent while the repo's CLAUDE.md tells agents to use them; read from
   `origin/<branch>`, so the finding is about what the repo actually ships.
   `--family` prints the full matrix.
+- **repo-settings** — a dispatch target whose `delete_branch_on_merge` is off. The
+  merge and cleanup doctrine (dispatch `SKILL.md` §5, playbook step 16) rests on
+  that setting, so turn it on before the next merge there:
+  `gh api -X PATCH repos/<owner>/<repo> -F delete_branch_on_merge=true`, with
+  Nathan's word. A repo whose settings GitHub did not return is COULD NOT READ.
 - **tracking** — SESSION_STATE.md older than the last merge to master.
 
 INFO findings (unreachable contexts, settings variance, target-only files, the

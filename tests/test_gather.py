@@ -19,6 +19,7 @@ from oversteward.gather import (
     gather_shared_tree,
     gather_state,
 )
+from oversteward.repo_settings import RepoSettings
 from tests.git_fixtures import _git, _init_repo
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -234,10 +235,17 @@ class TestScripts:
             main = script["main"]
             paths = {"repo_root": home, "canonical_shared": home / "shared", "deploy_targets": {}}
             monkeypatch.setitem(main.__globals__, "default_paths", lambda: paths)
+            if name == "diff":
+                monkeypatch.setitem(main.__globals__, "gather_repo_settings", self._settings_of)
             code = main(*argv)
             return code, json.loads(capsys.readouterr().out)
 
         return run
+
+    @staticmethod
+    def _settings_of(registry):
+        """One compliant row per context, so a registry that was not passed shows as no rows."""
+        return [RepoSettings(ctx["id"], True, False) for ctx in registry.get("contexts", [])]
 
     @staticmethod
     def _reachability(findings):
@@ -254,6 +262,11 @@ class TestScripts:
         (message,) = self._reachability(findings)
         assert "fetch of origin/main failed" in message
         assert code == 2
+
+    def test_diff_reports_the_settings_it_read(self, run, tmp_path):
+        _, findings = run("diff", _clone_behind_its_origin(tmp_path), ["--json"])
+        (settings,) = [f["message"] for f in findings if f["surface"] == "repo-settings"]
+        assert settings.startswith("read 1 of 1 dispatch targets")
 
     def test_gather_reads_a_fetched_repo(self, run, tmp_path):
         _, snapshot = run("gather", _clone_behind_its_origin(tmp_path))
