@@ -6,6 +6,7 @@ issues:
   - oversteward#430
   - oversteward#431
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=100000 (harness: 10,897 output, 133,142 cache-write)
 ---
 
 # Trajectory — A failed deploy reads as down, and a page comparison says why
@@ -43,6 +44,7 @@ a reason that says "the first page" means the order shown, not the pair's order.
 
 - [tooling][trivial] Giving the sweep a new reader with a live default made seven older tests call Railway → remedy: they inject one now
 - [tooling][trivial] Two mutants survived the first pass: the cut at the serving deployment, and a finished one-shot overridden by a deploy that came up → remedy: one assertion each
+- [functional][trivial] The review found three live lines no test measured: the per-project commit count, the number of deployments read, and `NEEDS_APPROVAL` → remedy: one assertion each, and each of its four mutants now fails a test
 - [process][trivial] Four issues were built as one change of about 1,300 lines → remedy: split before review, with OS#439 and OS#500 in the next pull request
 
 ## What was learned

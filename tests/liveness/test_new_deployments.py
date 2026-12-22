@@ -53,7 +53,9 @@ class TestWhatTheNewestDeploymentMeans:
         assert report.states[0].health is Health.DOWN
         assert [s.name for s in report.findings] == ["embedding"]
 
-    @pytest.mark.parametrize("status", ["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING"])
+    @pytest.mark.parametrize(
+        "status", ["BUILDING", "DEPLOYING", "INITIALIZING", "QUEUED", "WAITING", "NEEDS_APPROVAL"]
+    )
     def test_a_new_deployment_on_its_way_is_in_flight_and_no_finding(self, status):
         report = _swept(_deployment(status), OLDER)
         assert report.states[0].health is Health.IN_FLIGHT
@@ -162,6 +164,7 @@ class TestReadDeployments:
         assert seen[:4] == ["railway", "deployment", "list", "--json"]
         for flag, value in {
             "--project": "pid-1", "--environment": "staging", "--service": "svc-1",
+            "--limit": "20",
         }.items():  # fmt: skip
             assert seen[seen.index(flag) + 1] == value
 
@@ -202,6 +205,20 @@ class TestWhatIsPrinted:
     def test_a_deployment_in_flight_is_named_with_its_commit(self):
         text = render(_swept(_deployment("BUILDING"), OLDER))
         assert "In flight: grantspider/embedding (BUILDING new1111b)." in text
+
+    def test_a_first_deployment_still_coming_up_is_named_with_its_own_commit(self):
+        state = ServiceState("grantspider", "embedding", "DEPLOYING", False, "dep-old")
+        text = render(_swept(_deployment("DEPLOYING", id="dep-old", commit=OLD), state=state))
+        assert "In flight: grantspider/embedding (DEPLOYING old0000a)." in text
+
+    def test_each_project_is_shown_only_the_commits_its_own_services_serve(self):
+        commits = {"gs": OLD, "ag": NEW}
+        report = sweep(
+            [ProjectRef("gs", "pid-1"), ProjectRef("ag", "pid-2")],
+            reader=lambda name, *_: (ServiceState(name, "web", "SUCCESS", False, "dep"),),
+            deployments=lambda _p, _e, s: (_deployment("SUCCESS", id="dep", commit=commits[s.project]),),
+        )
+        assert "Serving: gs old0000a (1); ag new1111b (1)." in render(report)
 
     def test_the_finding_names_the_failed_commit_and_the_one_still_serving(self):
         text = render(_swept(_deployment("FAILED"), OLDER))
