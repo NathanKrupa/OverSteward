@@ -399,6 +399,51 @@ def test_the_dispatch_brief_carries_the_scratch_path_and_an_explicit_foreground_
     assert "- `run_in_background: false`, **written out**" in brief
 
 
+def test_the_playbook_leaves_hook_registration_to_the_operator() -> None:
+    """A dispatch agent's write to settings.json never returns (OS#364)."""
+    playbook = DISPATCH_DOCS[0].read_text(encoding="utf-8")
+    rules = playbook[playbook.index("## Non-negotiables") : playbook.index("## Workflow")]
+    (rule,) = [line for line in rules.splitlines() if "hook-registration surface" in line]
+    assert rule.startswith("- **Never** change a hook-registration surface: ")
+    assert "`.claude/settings.json` or `.claude/settings.local.json`" in rule
+    assert "Write, Edit, a shell redirect and a script alike" in rule
+    assert "`STOPPED_FOR_INPUT`, and put the file and the exact JSON to add in `question`" in rule
+
+
+def _hook_preflight() -> str:
+    skill = DISPATCH_DOCS[1].read_text(encoding="utf-8")
+    preflight = skill[skill.index("### 2. Preflight") : skill.index("### 3. Run the agent")]
+    section = preflight[preflight.index("**Hook registration") :]
+    return section[: section.index("\n\n")]
+
+
+def test_the_dispatch_preflight_carves_hook_registration_out_of_the_brief() -> None:
+    section = _hook_preflight()
+    assert "warn the operator: that step is theirs" in section
+    assert "Write the brief without the step" in section
+
+
+@pytest.mark.parametrize(
+    ("line", "flagged"),
+    [
+        ("- [ ] The guard is registered in `.claude/settings.json`", True),
+        ("- [ ] Add it to settings.local.json", True),
+        ("- [ ] A PreToolUse guard refuses the shape", True),
+        ("- [ ] Register the new hook in every repo", True),
+        ("- [ ] The hook is registered for Bash", True),
+        ("- [ ] The sweep prints one line per issue", False),
+        ("- [ ] `registry.yaml` names the repo", False),
+        ("- [ ] The pre-commit hook prints the count", False),
+    ],
+)
+def test_the_hook_preflight_command_finds_the_acceptance_lines_it_is_for(
+    line: str, flagged: bool
+) -> None:
+    (pattern,) = re.findall(r"grep -Ein '([^']+)'", _hook_preflight())
+    grep = subprocess.run(["grep", "-Ein", pattern], input=line, capture_output=True, text=True)
+    assert grep.returncode == (0 if flagged else 1), grep.stderr
+
+
 @pytest.mark.parametrize("doc", DISPATCH_DOCS, ids=lambda p: p.name)
 def test_no_dispatch_document_says_to_leave_the_background_flag_out(doc: Path) -> None:
     """Left out, the flag launches the agent in the background (OS#605)."""

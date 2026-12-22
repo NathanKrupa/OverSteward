@@ -20,9 +20,12 @@ dev = [
     "gaudi-linter>=0.3.0",
     "pre-commit>=3.0",
     "pytest>=8.0",
+    # uv sync is exact: without this, the documented `uv sync --extra dev` removes
+    # the driver /pipeline-status reads with (OS#275).
+    "oversteward[vintner]",
 ]
-# Live read for the Vintner /pipeline-status skill. Kept optional so the
-# pure-logic spine and its tests need no DB driver (and CI has no DB).
+# Live read for the Vintner /pipeline-status skill. A separate extra so a plain
+# install needs no DB driver; the pure-logic spine imports it lazily.
 vintner = [
     "psycopg[binary]>=3.1",
 ]
