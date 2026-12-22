@@ -374,6 +374,8 @@ def test_asking_for_help_prints_the_usage_and_creates_nothing(
         ("a:b", "git refuses"),
         ("trailing/", "git refuses"),
         ("x.lock", "git refuses"),
+        ("@", "directory called '@'"),
+        ("x/@", "directory called '@'"),
         ("", "usage:"),
     ],
 )
@@ -387,7 +389,7 @@ def test_a_name_that_is_no_branch_is_refused_and_creates_nothing(
     assert "usage: scripts/dev/new-session.sh <name>" in done.stderr
 
 
-@pytest.mark.parametrize("name", ["demo", "dream-roadmap-2026-01-02", "a-b_c.d"])
+@pytest.mark.parametrize("name", ["demo", "dream-roadmap-2026-01-02", "a-b_c.d", "@x", "x@", "@/x"])
 def test_an_ordinary_name_still_makes_its_worktree_and_branch(
     script: Path, tmp_path: Path, name: str
 ) -> None:
@@ -397,3 +399,65 @@ def test_an_ordinary_name_still_makes_its_worktree_and_branch(
     assert (done.returncode, created) == (0, True), done.stderr
     assert (repo / ".claude" / "worktrees" / name).is_dir()
     assert f"session/{name}" in _git(repo, "branch", "--list", "session/*")
+
+
+# --- the base when none is given (OS#955) -------------------------------------
+
+
+def _start_with_no_base(script: Path, repo: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(script), "demo"], cwd=repo, capture_output=True, text=True, check=False
+    )
+
+
+def _repo_without_a_remote_head(tmp_path: Path) -> Path:
+    """From git 2.48 a fetch creates a missing `origin/HEAD` unless told not to."""
+    repo = _make_repo(tmp_path, with_src=True)
+    _git(repo, "config", "remote.origin.followRemoteHEAD", "never")
+    return repo
+
+
+def test_with_neither_staging_nor_a_remote_head_the_base_is_origin_main(
+    script: Path, tmp_path: Path
+) -> None:
+    """A repo made with `git init` and `git remote add` has no `origin/HEAD`."""
+    repo = _repo_without_a_remote_head(tmp_path)
+    refs = _git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+    assert refs == ["refs/remotes/origin/main"]
+
+    done = _start_with_no_base(script, repo)
+
+    assert done.returncode == 0, done.stderr
+    assert "session/demo  (from origin/main)" in done.stdout
+
+
+def test_a_remote_head_names_the_base_before_origin_main(script: Path, tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, with_src=True)
+    _git(repo, "push", "origin", "main:trunk")
+    _git(repo, "remote", "set-head", "origin", "trunk")
+
+    assert "(from origin/trunk)" in _start_with_no_base(script, repo).stdout
+
+
+def test_staging_comes_before_the_remote_head(script: Path, tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, with_src=True)
+    _git(repo, "push", "origin", "main:staging")
+    _git(repo, "remote", "set-head", "origin", "main")
+
+    assert "(from origin/staging)" in _start_with_no_base(script, repo).stdout
+
+
+def test_a_base_that_does_not_exist_fails_with_gits_reason_and_leaves_no_branch(
+    script: Path, tmp_path: Path
+) -> None:
+    repo = _repo_without_a_remote_head(tmp_path)
+    remote = Path(_git(repo, "remote", "get-url", "origin").strip())
+    _git(repo, "push", "origin", "main:trunk")
+    _git(remote, "symbolic-ref", "HEAD", "refs/heads/trunk")
+    _git(repo, "push", "origin", ":main")
+
+    done = _start_with_no_base(script, repo)
+
+    assert done.returncode != 0
+    assert "origin/main" in done.stderr
+    assert _git(repo, "branch", "--list", "session/*") == ""
