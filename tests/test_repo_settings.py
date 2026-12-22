@@ -42,6 +42,7 @@ class TestRead:
             {"allow_auto_merge": True},
             {"delete_branch_on_merge": True},
             {"delete_branch_on_merge": None, "allow_auto_merge": None},
+            {"delete_branch_on_merge": "false", "allow_auto_merge": False},
         ],
     )
     def test_a_reply_without_the_settings_is_unreadable(self, reply):

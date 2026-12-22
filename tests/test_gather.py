@@ -235,15 +235,17 @@ class TestScripts:
             main = script["main"]
             paths = {"repo_root": home, "canonical_shared": home / "shared", "deploy_targets": {}}
             monkeypatch.setitem(main.__globals__, "default_paths", lambda: paths)
-            settings = [RepoSettings("demo", True, False)]
             if name == "diff":
-                monkeypatch.setitem(
-                    main.__globals__, "gather_repo_settings", lambda registry: settings
-                )
+                monkeypatch.setitem(main.__globals__, "gather_repo_settings", self._settings_of)
             code = main(*argv)
             return code, json.loads(capsys.readouterr().out)
 
         return run
+
+    @staticmethod
+    def _settings_of(registry):
+        """One compliant row per context, so a registry that was not passed shows as no rows."""
+        return [RepoSettings(ctx["id"], True, False) for ctx in registry.get("contexts", [])]
 
     @staticmethod
     def _reachability(findings):

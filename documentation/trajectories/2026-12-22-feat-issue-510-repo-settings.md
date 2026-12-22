@@ -5,6 +5,7 @@ branch: feat/issue-510-repo-settings
 issues:
   - oversteward#510
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 duration: "25min"
 ---
 
