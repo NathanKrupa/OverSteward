@@ -26,7 +26,9 @@ one implementation.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+import logging
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date, datetime
 from pathlib import Path
 
@@ -58,6 +60,8 @@ from .ledger import (
 from .store_health import DEFAULT_CEILINGS, Ceilings, StoreHealth, assess
 from .transcripts import default_projects_root, enumerate_transcripts
 
+log = logging.getLogger(__name__)
+
 __all__ = [
     "DEFAULT_QUEUE_PATH",
     "DEFAULT_LEDGER_PATH",
@@ -69,6 +73,8 @@ __all__ = [
     "FinalizeOptions",
     "FinalizeResult",
     "FlaggedStore",
+    "HoldUnreadable",
+    "OpenSetWouldShrink",
     "PendingTranscript",
     "RunResults",
     "Verdict",
@@ -89,6 +95,7 @@ __all__ = [
     "gate_candidates",
     "pending_queue_count",
     "queued_hashes",
+    "split_flagged",
 ]
 
 # The OverSteward repo root (this file is src/oversteward/dream/cycle.py).
@@ -114,6 +121,10 @@ _FLAGGED_KEY = "key"
 # Serialization keys shared across the JSON-shuttle (de)serializers.
 _CANDIDATE = "candidate"
 _SIMILARITY = "similarity"
+_NEAREST_FILENAME = "nearest_filename"
+
+# What a flat-schema hold takes for the ``confidence`` it never recorded.
+_FLAT_CONFIDENCE = "medium"
 
 
 # ---- step 1: enumerate unprocessed ------------------------------------------
@@ -329,19 +340,61 @@ def collect_written_paths(
 # ---- flagged (de)serialization for the skill's JSON shuttle -----------------
 
 
+class HoldUnreadable(ValueError):
+    """A held entry is not in a shape the review surface can render."""
+
+
+class OpenSetWouldShrink(RuntimeError):
+    """A rewrite of the open set would drop a hold that no drain cleared."""
+
+
 def flagged_to_dict(item: FlaggedItem) -> dict:
     """Serialize a flagged item to the minimum the review surface renders."""
     return {
         _CANDIDATE: item.candidate.to_dict(),
         "reason": item.reason,
         _SIMILARITY: item.similarity,
-        "nearest_filename": item.nearest.filename if item.nearest is not None else None,
+        _NEAREST_FILENAME: item.nearest.filename if item.nearest is not None else None,
     }
 
 
+def _flat_candidate(data: dict) -> dict:
+    """The candidate inside a flat-schema hold, whose fields sit at the top level.
+
+    That schema had no ``confidence`` or ``is_procedural``, so an absent or null one
+    takes a neutral default.
+    """
+    names = [f.name for f in fields(CandidateFact)]
+    present = {name: data[name] for name in names if data.get(name) is not None}
+    return {"confidence": _FLAT_CONFIDENCE, "is_procedural": False, **present}
+
+
 def flagged_from_dict(data: dict) -> FlaggedItem:
-    """Rebuild a flagged item from :func:`flagged_to_dict` (nearest as a stub file)."""
-    nearest_filename = data.get("nearest_filename")
+    """Rebuild a flagged item from either schema a hold has been written in.
+
+    The nested one is :func:`flagged_to_dict`'s; the flat one holds the candidate's
+    fields at the top level and names the matched note ``match_filename``. The nearest
+    note comes back as a stub file. Raises :class:`HoldUnreadable` on anything the
+    review surface could not render.
+    """
+    if not isinstance(data, dict):
+        raise HoldUnreadable(f"a hold must be a JSON object, got {type(data).__name__}")
+    nearest_filename = data.get(_NEAREST_FILENAME) or data.get("match_filename")
+    if nearest_filename is not None and not isinstance(nearest_filename, str):
+        raise HoldUnreadable("the nearest note's filename must be a string")
+    similarity = data.get(_SIMILARITY)
+    if isinstance(similarity, bool) or not isinstance(similarity, (int, float)):
+        raise HoldUnreadable("field 'similarity' must be a number")
+    if not isinstance(data.get("reason"), str):
+        raise HoldUnreadable("field 'reason' must be a string")
+    try:
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+        candidate = CandidateFact.from_dict(
+            data[_CANDIDATE] if _CANDIDATE in data else _flat_candidate(data)
+        )
+        similarity = float(similarity)
+    except (ValueError, OverflowError) as exc:
+        raise HoldUnreadable(str(exc)) from exc
     nearest: MemoryFile | None = None
     if nearest_filename:
         nearest = MemoryFile(
@@ -352,11 +405,20 @@ def flagged_from_dict(data: dict) -> FlaggedItem:
             filename=nearest_filename,
         )
     return FlaggedItem(
-        candidate=CandidateFact.from_dict(data[_CANDIDATE]),
-        reason=data["reason"],
-        similarity=data[_SIMILARITY],
-        nearest=nearest,
+        candidate=candidate, reason=data["reason"], similarity=similarity, nearest=nearest
     )
+
+
+def split_flagged(records: list) -> tuple[list[FlaggedItem], list[str]]:
+    """A results file's ``flagged`` list as the items that parse and the raw lines that do not."""
+    items: list[FlaggedItem] = []
+    unreadable: list[str] = []
+    for record in records:
+        try:
+            items.append(flagged_from_dict(record))
+        except HoldUnreadable:
+            unreadable.append(json.dumps(record, sort_keys=True))
+    return items, unreadable
 
 
 # ---- durable open set (OS#134 Bug 1) ----------------------------------------
@@ -367,6 +429,37 @@ def default_flagged_path(ledger: ProcessedLedger) -> Path:
     return ledger.path.parent / FLAGGED_FILENAME
 
 
+@dataclass(frozen=True)
+class _Hold:
+    """One line of the open set: its exact text, and the item in it when it parses."""
+
+    line: str
+    item: FlaggedItem | None
+    stored_key: str | None
+    problem: str = ""
+
+    @property
+    def identity(self) -> str:
+        """The computed key of a readable hold, else the line itself."""
+        return flagged_key(self.item) if self.item is not None else self.line
+
+    def answers_to(self, key: str) -> bool:
+        """True for the key the review surface prints and for one stored on the line."""
+        return key in (self.identity, self.stored_key)
+
+
+def _read_hold(line: str) -> _Hold:
+    """Parse one line, never raising: an unreadable one comes back with its problem named."""
+    key: str | None = None
+    try:
+        record = json.loads(line)
+        if isinstance(record, dict) and isinstance(record.get(_FLAGGED_KEY), str):
+            key = record[_FLAGGED_KEY]
+        return _Hold(line=line, item=flagged_from_dict(record), stored_key=key)
+    except (ValueError, RecursionError) as exc:
+        return _Hold(line=line, item=None, stored_key=key, problem=str(exc))
+
+
 class FlaggedStore:
     """The durable, keyed open set of held flagged items, persisted as JSONL.
 
@@ -374,8 +467,13 @@ class FlaggedStore:
     :meth:`merge` folds a run's new holds in, de-duped by :func:`flagged_key`, and
     :meth:`drain` is the explicit approve/clear operation. A barren run merges
     nothing and the prior open set survives — the consecutive-run clobber is gone.
-    Each line is ``{"key": <key>, ...flagged_to_dict(item)}``; the key makes both
-    de-dup and selective drain self-describing.
+    A new line is ``{"key": <key>, ...flagged_to_dict(item)}``.
+
+    A line already on disk is carried over byte for byte, whichever schema it is in
+    and whether or not it carries a key: the key is computed on read (OS#334). The one
+    exception is a hold this run raises again, whose new line replaces the old one,
+    body and stored key included. A line that does not parse is logged, left out of
+    the surface, and kept on disk (OS#345).
     """
 
     def __init__(self, path: Path) -> None:
@@ -385,66 +483,91 @@ class FlaggedStore:
     def path(self) -> Path:
         return self._path
 
-    def _records(self) -> list[dict]:
+    def _holds(self) -> list[_Hold]:
+        """Every non-blank line. Undecodable bytes survive as surrogates and fail to parse."""
         if not self._path.is_file():
             return []
-        records: list[dict] = []
-        for line in self._path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(record, dict):
-                records.append(record)
-        return records
+        text = self._path.read_bytes().decode("utf-8", errors="surrogateescape")
+        return [_read_hold(line) for line in text.split("\n") if line.strip()]
 
-    def _write(self, records: list[dict]) -> None:
+    def _write(self, holds: list[_Hold], *, draining: bool = False) -> None:
+        """Replace the file. Only a drain may drop a hold that is on disk now."""
+        if not draining:
+            kept = {hold.identity for hold in holds}
+            lost = [hold for hold in self._holds() if hold.identity not in kept]
+            if lost:
+                raise OpenSetWouldShrink(
+                    f"open set would lose {len(lost)} hold(s) without a drain; "
+                    f"{self._path} left as it was"
+                )
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        text = "".join(json.dumps(record, sort_keys=True) + "\n" for record in records)
-        self._path.write_text(text, encoding="utf-8")
+        text = "".join(hold.line + "\n" for hold in holds)
+        self._path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+
+    def _readable(self, holds: list[_Hold]) -> list[FlaggedItem]:
+        """The parsed items, warning about each line that has none."""
+        items: list[FlaggedItem] = []
+        for number, hold in enumerate(holds, start=1):
+            if hold.item is not None:
+                items.append(hold.item)
+                continue
+            log.warning(
+                "hold %d in %s is unreadable, kept on disk and not surfaced: %s",
+                number, self._path, hold.problem,
+            )
+        return items
 
     def open_items(self) -> list[FlaggedItem]:
-        """Every held item currently in the open set, in insertion order."""
-        return [flagged_from_dict(record) for record in self._records()]
+        """Every readable hold currently in the open set, in insertion order."""
+        return self._readable(self._holds())
 
-    def merge(self, items: list[FlaggedItem]) -> list[FlaggedItem]:
-        """Fold ``items`` into the open set (de-duped by key); return the full set.
+    def unreadable_count(self) -> int:
+        """How many lines on disk hold something the surface cannot show."""
+        return sum(hold.item is None for hold in self._holds())
 
-        Existing entries are preserved and re-surfaced holds collapse onto their
-        key rather than duplicating, so the set only ever grows by genuinely new
-        holds. The full open set is returned for the caller to render.
+    def merge(
+        self, items: list[FlaggedItem], unreadable: Sequence[str] = ()
+    ) -> list[FlaggedItem]:
+        """Fold ``items`` into the open set (de-duped by key); return every readable hold.
+
+        A re-surfaced hold replaces the entry with its key rather than duplicating
+        it, and every other entry is kept as it is, so the set only ever grows by
+        genuinely new holds. ``unreadable`` lines are appended as they are, once each. Raises
+        :class:`OpenSetWouldShrink`, writing nothing, if a hold on disk would be lost.
         """
-        by_key: dict[str, dict] = {}
-        for record in self._records():
-            key = record.get(_FLAGGED_KEY)
-            if isinstance(key, str):
-                by_key[key] = record
-        for item in items:
-            key = flagged_key(item)
-            by_key[key] = {_FLAGGED_KEY: key, **flagged_to_dict(item)}
-        ordered = list(by_key.values())
-        self._write(ordered)
-        return [flagged_from_dict(record) for record in ordered]
+        holds = self._holds()
+        additions = [_hold_of(item) for item in items] + [_read_hold(line) for line in unreadable]
+        for new in additions:
+            same = [i for i, hold in enumerate(holds) if hold.identity == new.identity]
+            if same:
+                holds[same[0]] = new
+            else:
+                holds.append(new)
+        self._write(holds)
+        return self._readable(holds)
 
     def drain(self, keys: list[str] | None = None) -> int:
-        """Clear approved holds — all of them, or only the named ``keys``.
+        """Clear approved holds — every readable one, or only the named ``keys``.
 
         Returns the number removed. This is the explicit approve/drain operation
         the open-set model needs: a hold leaves the set only here, never by a
-        later run silently overwriting the surface.
+        later run silently overwriting the surface. An unreadable line was never on
+        the surface to be approved, so it clears only when named, by its stored key or
+        by the line's exact text.
         """
-        records = self._records()
+        holds = self._holds()
         if keys is None:
-            kept: list[dict] = []
+            kept = [hold for hold in holds if hold.item is None]
         else:
-            wanted = set(keys)
-            kept = [record for record in records if record.get(_FLAGGED_KEY) not in wanted]
-        removed = len(records) - len(kept)
-        self._write(kept)
-        return removed
+            kept = [hold for hold in holds if not any(hold.answers_to(key) for key in keys)]
+        self._write(kept, draining=True)
+        return len(holds) - len(kept)
+
+
+def _hold_of(item: FlaggedItem) -> _Hold:
+    key = flagged_key(item)
+    line = json.dumps({_FLAGGED_KEY: key, **flagged_to_dict(item)}, sort_keys=True)
+    return _Hold(line=line, item=item, stored_key=key)
 
 
 @dataclass
@@ -491,10 +614,12 @@ class RunResults:
 
     Mirrors the JSON the skill assembles between ``apply`` and ``finalize`` (each
     transcript's flagged items + written paths, plus the processed-transcript list).
+    ``unreadable_flagged`` carries the raw JSON of flagged items that did not parse.
     """
 
     flagged: list[FlaggedItem] = field(default_factory=list)
     written_paths: list[Path] = field(default_factory=list)
+    unreadable_flagged: list[str] = field(default_factory=list)
     processed: list[PendingTranscript] = field(default_factory=list)
 
 
@@ -508,6 +633,7 @@ class FinalizeResult:
     recorded: list[str] = field(default_factory=list)
     queue_drained: int = 0
     open_flagged: int = 0
+    unreadable_flagged: int = 0
     store_health: StoreHealth | None = None
 
 
@@ -548,19 +674,22 @@ def _rebuild_surfaces(
     ledger: ProcessedLedger,
     results: RunResults,
     flagged_path: Path | None,
-) -> tuple[Path, Path, int]:
+) -> tuple[Path, Path, int, int]:
     """Regenerate the index and rebuild the review surface from the FULL open set.
 
     The run's holds are merged into the durable :class:`FlaggedStore` (de-duped by
     key) and the survivors render ``MEMORY_REVIEW.md``, so a barren run can no
     longer wipe prior unreviewed state (OS#134 Bug 1). Returns the index path, the
-    review path, and the open-set size.
+    review path, the number of holds surfaced, and the number of unreadable lines
+    kept on disk but not surfaced. Raises :class:`OpenSetWouldShrink` before the
+    review surface is touched if a hold on disk would be lost.
     """
     index_path = store.regenerate_index()
     path = flagged_path if flagged_path is not None else default_flagged_path(ledger)
-    open_set = FlaggedStore(path).merge(results.flagged)
+    flagged_store = FlaggedStore(path)
+    open_set = flagged_store.merge(results.flagged, results.unreadable_flagged)
     review_path = store.write_review_surface(open_set)
-    return index_path, review_path, len(open_set)
+    return index_path, review_path, len(open_set), flagged_store.unreadable_count()
 
 
 def _measure_store(store: MemoryStore, repo_root: Path, opts: FinalizeOptions) -> StoreHealth:
@@ -597,7 +726,7 @@ def finalize_run(
     """
     opts = options or FinalizeOptions()
     repo_root = opts.repo_root if opts.repo_root is not None else store.root.parent
-    index_path, review_path, open_flagged = _rebuild_surfaces(
+    index_path, review_path, open_flagged, unreadable = _rebuild_surfaces(
         store, ledger, results, opts.flagged_path
     )
     health = _measure_store(store, repo_root, opts)
@@ -613,6 +742,7 @@ def finalize_run(
         review_path=review_path,
         commit=commit,
         open_flagged=open_flagged,
+        unreadable_flagged=unreadable,
         recorded=_record_processed(ledger, results.processed, opts.now),
         queue_drained=drained,
         store_health=health,

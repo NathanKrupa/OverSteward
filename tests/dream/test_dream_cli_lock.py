@@ -392,6 +392,51 @@ def test_the_skill_carries_the_over_budget_procedure() -> None:
     assert "Standing Orders over budget" in retiring
 
 
+def test_finalize_keeps_an_unreadable_flag_and_records_the_run(paths, capsys) -> None:
+    _init_git_repo(paths["store_repo"])
+    cli = _dream_cli()
+    argv = _argv("finalize", paths)
+    transcript = paths["tmp"] / "t.jsonl"
+    transcript.write_text("bytes")
+    pending = {"session_id": "s1", "path": str(transcript), "repo": "oversteward", "content_hash": "h1"}
+    results = {"flagged": [{"reason": "half written"}], "transcripts": [pending]}
+    argv[argv.index("--results") + 1] = _write(paths["tmp"] / "bad.json", results)
+
+    assert cli.main([*argv, *_lock_args(paths)]) == 0
+
+    out = json.loads(capsys.readouterr().out)
+    assert (out["open_flagged"], out["unreadable_flagged"]) == (0, 1)
+    assert out["recorded"] == ["s1"]
+    assert paths["flagged"].read_text() == '{"reason": "half written"}\n'
+
+
+def test_a_finalize_that_would_shrink_the_open_set_exits_one_and_commits_nothing(
+    paths, capsys, monkeypatch
+) -> None:
+    _init_git_repo(paths["store_repo"])
+    cli = _dream_cli()
+    assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0
+    held = paths["lock"].read_bytes()
+    paths["flagged"].parent.mkdir(parents=True, exist_ok=True)
+    paths["flagged"].write_text("a hold\n")
+    commit = mock.MagicMock(name="commit_store")
+    monkeypatch.setattr(cycle, "commit_store", commit)
+    # The merge reads an empty set; the guard's own read then sees the hold on disk.
+    reads = [[], cycle.FlaggedStore(paths["flagged"])._holds()]
+    monkeypatch.setattr(cycle.FlaggedStore, "_holds", mock.MagicMock(side_effect=reads))
+    capsys.readouterr()
+
+    assert _finalize_with_one_transcript(cli, paths) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err.startswith("dream: open set would lose 1 hold(s) without a drain")
+    assert "Traceback" not in captured.err and captured.out == ""
+    commit.assert_not_called()
+    assert paths["flagged"].read_text() == "a hold\n"
+    assert paths["lock"].read_bytes() == held
+    assert not paths["ledger"].exists()
+
+
 def test_end_closes_the_run_with_its_reason(paths, capsys) -> None:
     cli = _dream_cli()
     assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0

@@ -154,8 +154,10 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
     results = _read_json(args.results)
     store = MemoryStore(Path(args.store))
     ledger = ProcessedLedger(Path(args.ledger))
+    flagged, unreadable = cycle.split_flagged(results.get("flagged", []))
     run_results = cycle.RunResults(
-        flagged=[cycle.flagged_from_dict(d) for d in results.get("flagged", [])],
+        flagged=flagged,
+        unreadable_flagged=unreadable,
         written_paths=[Path(p) for p in results.get("written_paths", [])],
         processed=[cycle.PendingTranscript.from_dict(d) for d in results.get("transcripts", [])],
     )
@@ -182,6 +184,7 @@ def _cmd_finalize(args: argparse.Namespace) -> int:
             "recorded": result.recorded,
             "queue_drained": result.queue_drained,
             "open_flagged": result.open_flagged,
+            "unreadable_flagged": result.unreadable_flagged,
             "store_health": result.store_health.to_dict() if result.store_health else None,
         }
     )
@@ -653,7 +656,7 @@ def main(argv: list[str], correction_sources: correction.Sources | None = None) 
     except runlock.LockUnreadable as exc:
         print(f"dream: {exc}", file=sys.stderr)
         return 2
-    except StandingOrdersOverBudget as exc:
+    except (StandingOrdersOverBudget, cycle.OpenSetWouldShrink) as exc:
         print(f"dream: {exc}", file=sys.stderr)
         return 1
     except StoreUnreadable as exc:
