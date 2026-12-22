@@ -16,6 +16,7 @@ from oversteward.dev_family import format_family_table, gather_family_status
 from oversteward.diff import diff_state, exit_code, format_report
 from oversteward.gather import default_paths, gather_state
 from oversteward.hook_registration import format_hook_table, gather_hook_registration
+from oversteward.repo_settings import gather_repo_settings
 
 SESSION_DATE_RE = re.compile(r"^session_date:\s*(\S+)", re.MULTILINE)
 
@@ -51,6 +52,7 @@ def main(argv: list[str]) -> int:
         freshness=_freshness(paths["repo_root"]),
         family_rows=family_rows,
         hook_rows=hook_rows,
+        settings_rows=gather_repo_settings(registry),
     )
     if "--family" in argv:
         header = "## CANONICAL FAMILY (shared/scripts/dev/ vs each repo's origin ref)"

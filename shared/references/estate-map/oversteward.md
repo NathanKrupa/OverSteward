@@ -13,7 +13,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `ag.help-centre` · live · The help centre: DB-backed articles written as PR-gated drafts by the docs-author agent, with captured screenshots and drift checks.
   - 33 modules, 5,112 lines; 30 feature PRs in 90 days. → hold
 - `os.registry` · live · The manifest of managed contexts, and the read-only gather and diff behind /sync-status.
-  - registry.yaml holds 16 contexts and drives every sweep and dispatch. gather.py (140 lines) and diff.py (189) back /sync-status. scripts/coordinator.py (18 lines) and scripts/sweep.py (12) are comment-only Phase 2 stubs that nothing calls, deferred until a concrete task re-triggers them (`TODO_BACKLOG.md`, H2-6). → hold
+  - registry.yaml holds 16 contexts and drives every sweep and dispatch. gather.py, diff.py and repo_settings.py back /sync-status. scripts/coordinator.py (18 lines) and scripts/sweep.py (12) are comment-only Phase 2 stubs that nothing calls, deferred until a concrete task re-triggers them (`TODO_BACKLOG.md`, H2-6). → hold
 - `os.dev-family-sow` · live · Canonical worktree/guard/env scripts and hooks, deployed to repos by sow; nightly `sync_repos` timer.
   - sow (7 modules, 1,592 lines) plus dev_family.py (263) deploy the shared/scripts/dev/ family as sync PRs. → Every repo's copies at canon: worktree_doctor.py deployed where it is absent or pre-#571 (OS#572) and new-session.sh redeployed, with /sync-status reporting zero drift.
 - `os.session-sweeps` · live · The session-start sweeps: Sentry triage, Railway liveness, AG ops triage, GS stage health, CI red, Grokbot's issues and CRM tasks, the weekly north-star review, and the operator-steps channel to Todoist.

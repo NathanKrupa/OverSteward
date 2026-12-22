@@ -18,10 +18,12 @@ from oversteward.hook_registration import (
     REGISTERED_ABSENT,
     RepoHooks,
 )
+from oversteward.repo_settings import RepoSettings
 
 Finding = dict[str, Any]
 
 HOOK_SURFACE = "hook-registration"
+SETTINGS_SURFACE = "repo-settings"
 
 #: Problem severities: they print under DRIFT and exit 1.
 PROBLEM_SEVERITIES = ("missing", "drift")
@@ -178,6 +180,45 @@ def _diff_hook_registration(rows: list[RepoHooks]) -> list[Finding]:
     return findings
 
 
+def _diff_repo_settings(rows: list[RepoSettings]) -> list[Finding]:
+    """Each dispatch target must delete a merged head branch itself.
+
+    With the setting on, GitHub retargets the open children of the branch it
+    deletes, and the merge doctrine leaves the deletion to GitHub (OS#510).
+    ``allow_auto_merge`` is reported and never judged.
+    """
+    read = [row for row in rows if row.unreadable is None]
+    findings = [
+        _finding(UNREADABLE, SETTINGS_SURFACE, row.unreadable, row.context_id)
+        for row in rows
+        if row.unreadable is not None
+    ]
+    findings.extend(
+        _finding(
+            "drift",
+            SETTINGS_SURFACE,
+            "delete_branch_on_merge is off: a merged head branch stays, and nothing retargets "
+            "the open PRs based on it",
+            row.context_id,
+        )
+        for row in read
+        if not row.delete_branch_on_merge
+    )
+    if not read:
+        findings.append(_finding(UNREADABLE, SETTINGS_SURFACE, "no dispatch target's settings were read"))
+    auto = sorted(row.context_id for row in read if row.allow_auto_merge)
+    findings.append(
+        _finding(
+            "info",
+            SETTINGS_SURFACE,
+            f"read {len(read)} of {len(rows)} dispatch targets: delete_branch_on_merge on in "
+            f"{sum(1 for row in read if row.delete_branch_on_merge)}; "
+            f"allow_auto_merge on: {', '.join(auto) or 'none'}",
+        )
+    )
+    return findings
+
+
 def _diff_deploy_target(
     name: str, target: dict[str, str] | None, canonical: dict[str, str]
 ) -> list[Finding]:
@@ -265,11 +306,12 @@ def diff_state(
     freshness: dict[str, str] | None = None,
     family_rows: list[RepoFamilyStatus] | None = None,
     hook_rows: list[RepoHooks] | None = None,
+    settings_rows: list[RepoSettings] | None = None,
 ) -> list[Finding]:
     """Compare a gather snapshot against expectations; return structured findings.
 
-    ``hook_rows`` of None means the hook audit did not run; an empty list means it
-    ran and read nothing, which is a could-not-read finding.
+    ``hook_rows`` or ``settings_rows`` of None means that audit did not run; an
+    empty list means it ran and read nothing, which is a could-not-read finding.
     """
     findings: list[Finding] = []
     for ctx in snapshot.get("contexts", []):
@@ -281,6 +323,8 @@ def diff_state(
     findings.extend(_diff_canonical_family(family_rows or []))
     if hook_rows is not None:
         findings.extend(_diff_hook_registration(hook_rows))
+    if settings_rows is not None:
+        findings.extend(_diff_repo_settings(settings_rows))
     canonical = snapshot.get("canonical_shared", {})
     for name, target in snapshot.get("deploy_targets", {}).items():
         findings.extend(_diff_deploy_target(name, target, canonical))
