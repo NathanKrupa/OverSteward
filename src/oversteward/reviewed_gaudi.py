@@ -34,6 +34,11 @@ from oversteward.gaudi_binary import gaudi_binary
 _VERSION = re.compile(r"^gaudi, version (\S+)$", re.MULTILINE)
 _PACKAGE_NAME = "gaudi-linter"
 _WHERE = "import gaudi; print(gaudi.__file__)"
+_PACKS = "gaudi.packs"
+_INSTALLED_PACKS = (
+    "from importlib.metadata import entry_points; "
+    f"print(*sorted({{f'{{e.name}}={{e.value}}' for e in entry_points(group='{_PACKS}')}}), sep='\\n')"
+)
 
 
 @dataclass(frozen=True)
@@ -101,13 +106,36 @@ class ReviewedGaudi:
         return text
 
 
-def _declared_version(root: Path) -> str | None:
-    """The version in ``root``'s `pyproject.toml`, or None when it states none."""
+def _project(root: Path) -> dict:
+    """The `[project]` table of ``root``'s `pyproject.toml`, empty when it cannot be read."""
     try:
-        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-        return str(project["version"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        text = (root / "pyproject.toml").read_text(encoding="utf-8")
+        project = tomllib.loads(text).get("project")
+    except (OSError, ValueError):
+        return {}
+    return project if isinstance(project, dict) else {}
+
+
+def _declared_version(root: Path) -> str | None:
+    """The version ``root`` gives itself, or None when it gives none."""
+    version = _project(root).get("version")
+    return version if isinstance(version, str) else None
+
+
+def _pack_mismatch(root: Path, python: str, source: Path) -> str:
+    """How the packs a gaudi tree declares differ from those it would load, or ``""``.
+
+    gaudi finds its rule packs through the *installed* package's entry points, so a
+    pack the tree adds or renames is never loaded, and its report does not say so.
+    """
+    packs = _project(root).get("entry-points", {}).get(_PACKS, {})
+    declared = sorted(f"{name}={value}" for name, value in packs.items())
+    installed = _output([python, "-c", _INSTALLED_PACKS], root, source)
+    if installed is None:
+        return "its installed rule packs could not be listed"
+    if installed.split() == declared:
+        return ""
+    return f"it declares the rule packs {declared}, but would load {installed.split()}"
 
 
 def _output(args: list[str], root: Path, source: Path | None) -> str | None:
@@ -139,6 +167,12 @@ def _source_tree_gaudi(root: Path, python: str) -> ReviewedGaudi | str:
         return (
             "This checkout is gaudi, and its own source tree could not be run: "
             f"`{python}` imports {imported or 'no gaudi'}. No other gaudi was used."
+        )
+    mismatch = _pack_mismatch(root, python, source)
+    if mismatch:
+        return (
+            f"This checkout is gaudi, and {mismatch}. Install it into a venv of its own "
+            "to read these files. No other gaudi was used."
         )
     return ReviewedGaudi(
         root=root,

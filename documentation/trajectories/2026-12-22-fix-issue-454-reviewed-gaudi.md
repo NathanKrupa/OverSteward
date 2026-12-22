@@ -29,6 +29,9 @@ All tests were green with stand-in gaudis. A run over the nine real checkouts th
 tree: run as a module it prints `python -m gaudi.cli, version …`, and the version is the installed
 package's, 0.3.0, while the tree is 0.4.1. A tree is now named by its `pyproject.toml`.
 
+The review found the same trap one step on: gaudi's rule packs also come from the installed package, so a
+pack the tree adds never loads and the report does not say so. Such a tree is now unmeasured.
+
 ## What worked
 
 - [tooling] A read-only run over every real checkout before review found the one case the stand-ins had wrong.
@@ -40,12 +43,12 @@ package's, 0.3.0, while the tree is 0.4.1. A tree is now named by its `pyproject
 
 ## What was learned
 
-- [tooling] `importlib.metadata` answers for the installed package, so a source tree put first on the path still reports the installed version → promote: memory
+- [tooling] `importlib.metadata` answers for the installed package, so a source tree put first on the path still reports the installed version and loads the installed plugins → promote: memory
 - [process] A stand-in for a real tool is copied from that tool's output, never from what it ought to say → promote: doctrine
 
 ## Tools
 
-- `pytest`, a mutation script (12 mutants), a read-only probe of nine checkouts
+- `pytest`, a mutation script (18 mutants), a read-only probe of nine checkouts
 
 ## Open threads
 

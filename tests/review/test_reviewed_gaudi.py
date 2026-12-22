@@ -120,6 +120,39 @@ class TestACheckoutOfGaudiIsReadByItsOwnTree:
         assert _marker(root, ours) is None
         assert "No other gaudi was used" in _used(root, ours)
 
+    def test_a_rule_pack_the_tree_adds_but_no_install_knows_is_refused(self, root, ours):
+        """gaudi loads the installed package's packs, and never mentions the new one."""
+        _source_tree(root)
+        with (root / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
+            pyproject.write('[project.entry-points."gaudi.packs"]\nnovel = "gaudi.novel:Pack"\n')
+        assert _marker(root, ours) is None
+        assert "novel=gaudi.novel:Pack" in _used(root, ours)
+
+    def test_a_tree_whose_installed_packs_cannot_be_listed_is_refused(self, root, ours):
+        _source_tree(root)
+        python = root / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text(
+            '#!/bin/sh\ncase "$2" in *entry_points*) exit 1;; esac\n'
+            f'exec {sys._base_executable} "$@"\n',
+            encoding="utf-8",
+        )
+        python.chmod(0o755)
+        assert _marker(root, ours) is None
+        assert "rule packs could not be listed" in _used(root, ours)
+
+    def test_a_tree_whose_declared_packs_are_the_installed_ones_answers(self, root, ours):
+        _source_tree(root)
+        with (root / "pyproject.toml").open("a", encoding="utf-8") as pyproject:
+            pyproject.write('[project.entry-points."gaudi.packs"]\nknown = "gaudi.known:Pack"\n')
+        info = root / "src" / "gaudi_linter-0.1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text("Name: gaudi-linter\nVersion: 0.1.0\n", encoding="utf-8")
+        (info / "entry_points.txt").write_text(
+            "[gaudi.packs]\nknown = gaudi.known:Pack\n", encoding="utf-8"
+        )
+        assert _marker(root, ours) == "the-tree"
+
     def test_a_gaudi_imported_from_elsewhere_is_refused(self, root, tmp_path, ours):
         """A python whose own path puts another gaudi first."""
         _source_tree(root)
@@ -146,6 +179,15 @@ class TestACheckoutThatPinsGaudi:
     def test_a_matching_version_is_not_reported_as_a_difference(self, root, ours):
         _script(root / ".venv" / "bin" / "gaudi", OURS, "theirs")
         assert "was not used" not in _used(root, ours)
+
+    def test_an_assembler_with_no_gaudi_of_its_own_is_not_compared(self, root, tmp_path):
+        _script(root / ".venv" / "bin" / "gaudi", THEIRS, "theirs")
+        assert "The assembler's own gaudi" not in _used(root, tmp_path / "nowhere" / "gaudi")
+
+    def test_an_assembler_whose_gaudi_cannot_run_is_not_compared(self, root, ours):
+        _script(root / ".venv" / "bin" / "gaudi", THEIRS, "theirs")
+        ours.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+        assert "The assembler's own gaudi" not in _used(root, ours)
 
     def test_one_that_cannot_run_is_not_replaced(self, root, ours):
         broken = _script(root / ".venv" / "bin" / "gaudi", THEIRS, "theirs")
@@ -192,6 +234,17 @@ def test_the_callers_pythonpath_does_not_reach_the_gaudi_that_runs(root, ours, m
         encoding="utf-8",
     )
     assert _marker(root, ours) == "path="
+
+
+def test_the_report_asked_for_is_the_warn_tier_in_json(root, ours):
+    """At `--severity error` a file of warnings comes back empty, and reads as clean."""
+    echoes = _script(root / ".venv" / "bin" / "gaudi", THEIRS, "theirs")
+    echoes.write_text(
+        '#!/bin/sh\n[ "$1" = "--version" ] && { echo "gaudi, version 1"; exit 0; }\n'
+        'echo "{\\"marker\\": \\"$*\\"}"\n',
+        encoding="utf-8",
+    )
+    assert _marker(root, ours) == "check --severity warn --format json --no-exit-code a.py"
 
 
 class _Answers:
