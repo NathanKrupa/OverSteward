@@ -6,6 +6,7 @@ issues:
   - oversteward#921
 session_kind: in-session-pickup
 duration: "30min"
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 ---
 
 # Trajectory: CI scans src/ on its own, so an import cycle there turns it red
