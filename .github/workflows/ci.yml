@@ -56,7 +56,9 @@ jobs:
       - name: gaudi (architectural errors)
         # Mirrors the pre-commit gate's severity. Scope differs on purpose —
         # the hook checks changed files for speed, CI checks the tree, so a
-        # file that regressed without being touched still surfaces here.
+        # file that regressed without being touched still surfaces here. This
+        # scan reads the whole tree, src/ included, but resolves no absolute
+        # import there, so it misses the cycles the next step is for.
         # gaudi.toml excludes .claude/worktrees/, which a CI checkout does not
         # have anyway; the exclude matters for local runs.
         #
@@ -75,6 +77,22 @@ jobs:
           test "$running" = "$locked" \
             || { echo "::error::gaudi $running ran, but uv.lock resolves $locked"; exit 1; }
           uv run gaudi check . --severity error --exit-code
+
+      - name: gaudi (import cycles under src/)
+        # gaudi names a module by its path from the directory it scans. From
+        # the repo root that is `src.oversteward.x`, which no import mentions,
+        # so DEP-001 finds no cycle of absolute imports; from src/ it is
+        # `oversteward.x`, and it does. Four cycles reached master under a
+        # green scan of `.` (OS#921). The commit hook reads one file at a time
+        # and sees no cycle of any kind.
+        #
+        # What this step still misses: gaudi looks a relative import up by its
+        # last name alone (`from .models import x` is `models`), and takes the
+        # first file it indexed under that name. A cycle through a relative
+        # import of a name two packages share can pass, and one through
+        # `from . import x` always does. It also reads nothing outside src/.
+        run: |
+          uv run gaudi check src/ --severity error --exit-code
 
       - name: pytest
         run: uv run pytest -q
