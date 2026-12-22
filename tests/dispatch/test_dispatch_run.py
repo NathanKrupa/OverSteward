@@ -14,6 +14,8 @@ import pytest
 
 from oversteward import dispatch_run
 
+#: The capture trimmed to its hold. Its second entry is made up: it stands for the
+#: agent's first turn, which the trim left out and the span is measured from.
 FIXTURE = Path(__file__).parent / "fixtures" / "ag2736-subagent.jsonl"
 
 #: The real AG#2736 subagent transcript, on the machine that captured it. It is
