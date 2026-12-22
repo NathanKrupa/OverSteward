@@ -31,7 +31,7 @@ also qualifies as a law). When ``tier`` is absent — today's whole store — th
 strict derivation runs, so the standing layer populates immediately.
 
 THE SECOND LOAD-BEARING CONSTRAINT: the layer is always-loaded, so it is CAPPED
-(:data:`STANDING_LAYER_BYTE_BUDGET`). Entries carry no file-link scaffolding — the
+(:data:`STANDING_LAYER_BYTE_BUDGET` and :data:`STANDING_LAYER_LINE_BUDGET`). Entries carry no file-link scaffolding — the
 ``[file](file)`` recall hook belongs to ``MEMORY_FULL.md``, and duplicating it here
 spent half the budget on paths — and :func:`render_standing_orders` raises
 :class:`StandingOrdersOverBudget` rather than hand the harness a layer to truncate.
@@ -282,66 +282,133 @@ _HEADER_LINES = (
 )
 
 
-# The harness that always-loads ``MEMORY.md`` caps it at 25,000 bytes and cuts
-# whatever runs past the cap. That failure is silent from inside a session: a
-# truncated always-loaded layer is indistinguishable from a short one, so standing
-# orders simply stop arriving, with nothing but a harness warning nobody reads to
-# show for it. The renderer therefore owns the cap — it refuses to emit a layer the
-# harness would have to cut, rather than growing unbounded with every dream cycle
-# (OS#287). The value is the harness limit itself, not a margin below it; the
-# renderer's job is to notice the breach, and the operator decides what to shed.
+# The harness that always-loads ``MEMORY.md`` caps it at 25,000 bytes and at 200
+# lines, and cuts whatever runs past either cap. That failure is silent from inside
+# a session: a truncated always-loaded layer is indistinguishable from a short one,
+# so standing orders simply stop arriving, with nothing but a harness warning nobody
+# reads to show for it. The renderer therefore owns both caps — it refuses to emit a
+# layer the harness would have to cut, rather than growing unbounded with every dream
+# cycle (OS#287, OS#730). The values are the harness limits themselves, not margins
+# below them; the renderer's job is to notice the breach, and the dream skill's
+# over-budget procedure decides what to demote.
 STANDING_LAYER_BYTE_BUDGET = 25_000
+STANDING_LAYER_LINE_BUDGET = 200
+
+# How many demotion candidates a refusal names.
+DEMOTION_CANDIDATE_LIMIT = 10
+
+# The kinds an explicit non-standing ``tier`` removes from the layer, cheapest to lose
+# first. GRAVEYARD is absent because ``superseded_by`` outranks ``tier`` in
+# :func:`classify`: demoting a corpse would change nothing.
+_DEMOTABLE_KINDS = (POINTER, HABIT, LAW)
 
 
 class StandingOrdersOverBudget(RuntimeError):
-    """The rendered standing layer would exceed :data:`STANDING_LAYER_BYTE_BUDGET`.
+    """The rendered standing layer would exceed the byte or the line budget.
 
     Raised in place of emitting an oversized layer. Trimming to fit is deliberately
     NOT done: silently dropping the tail would reproduce the harness's own
     truncation one layer down, and a dropped standing order looks exactly like a
-    fact that was never standing. The message carries the rendered size, the
-    budget, and the per-group byte cost so the operator can act.
+    fact that was never standing. The message carries the size and excess in both
+    units, the per-group cost, and a ranked list of demotion candidates.
     """
 
 
-def _section_bytes(entries: list[str]) -> int:
-    """The rendered byte cost of one group's entries (each line plus its newline)."""
-    return sum(len(entry.encode("utf-8")) + 1 for entry in entries)
+@dataclass(frozen=True)
+class _Entry:
+    """One rendered standing line and the memory it came from."""
+
+    filename: str
+    kind: str
+    text: str
+    nathan_stated: bool
+
+    @property
+    def size(self) -> int:
+        """Rendered bytes, the closing newline included."""
+        return len(self.text.encode("utf-8")) + 1
+
+    @property
+    def lines(self) -> int:
+        return self.text.count("\n") + 1
 
 
-def _over_budget_message(size: int, grouped: dict[str, list[str]]) -> str:
-    """The loud failure — what the layer costs now, group by group, and what to do."""
+def _count(number: int, noun: str, plural: str | None = None) -> str:
+    return f"{number} {noun if number == 1 else plural or noun + 's'}"
+
+
+def _demotion_candidates(grouped: dict[str, list[_Entry]]) -> list[_Entry]:
+    """Every entry ``tier: model`` would remove, cheapest to lose first.
+
+    Nathan-stated entries sort after all the others; within that, by kind in
+    :data:`_DEMOTABLE_KINDS` order, then largest first, so the fewest demotions clear
+    a byte excess.
+    """
+    entries = [entry for kind in _DEMOTABLE_KINDS for entry in grouped[kind]]
+    return sorted(
+        entries,
+        key=lambda e: (e.nathan_stated, _DEMOTABLE_KINDS.index(e.kind), -e.size, e.filename),
+    )
+
+
+def _candidate_lines(grouped: dict[str, list[_Entry]]) -> list[str]:
+    """The ranked demotion list, or a plain statement that nothing can be demoted."""
+    candidates = _demotion_candidates(grouped)
+    if not candidates:
+        return ["No demotion candidates: a Graveyard entry ignores `tier`."]
+    shown = candidates[:DEMOTION_CANDIDATE_LIMIT]
+    lines = [f"Demotion candidates, cheapest first ({len(shown)} of {len(candidates)}):"]
+    for entry in shown:
+        mark = " (nathan-stated)" if entry.nathan_stated else ""
+        cost = f"{_count(entry.size, 'byte')}, {_count(entry.lines, 'line')}"
+        lines.append(f"  {entry.kind}, {cost}, {entry.filename}{mark}")
+    return lines
+
+
+def _over_budget_message(size: int, line_count: int, grouped: dict[str, list[_Entry]]) -> str:
+    """The loud failure — the excess in both units, the cost per group, what to demote."""
     lines = [
         f"Standing Orders layer is {size} bytes against a "
         f"{STANDING_LAYER_BYTE_BUDGET}-byte budget "
-        f"(over by {size - STANDING_LAYER_BYTE_BUDGET}). Refusing to emit a layer "
-        "the harness would silently truncate.",
+        f"(over by {max(0, size - STANDING_LAYER_BYTE_BUDGET)}) and {line_count} lines "
+        f"against a {STANDING_LAYER_LINE_BUDGET}-line budget "
+        f"(over by {max(0, line_count - STANDING_LAYER_LINE_BUDGET)}). Refusing to emit "
+        "a layer the harness would silently truncate.",
         "Section cost:",
     ]
     for kind, heading in _GROUP_HEADINGS:
         entries = grouped[kind]
         if not entries:
             continue
-        noun = "entry" if len(entries) == 1 else "entries"
-        lines.append(f"  {heading} — {len(entries)} {noun}, {_section_bytes(entries)} bytes")
+        lines.append(
+            f"  {heading} — {_count(len(entries), 'entry', 'entries')}, "
+            f"{_count(sum(e.size for e in entries), 'byte')}, "
+            f"{_count(sum(e.lines for e in entries), 'line')}"
+        )
+    lines.extend(_candidate_lines(grouped))
     lines.append(
-        "Shorten the `digest` on the largest entries, or demote facts out of the "
-        "standing tier (`tier: model` / `tier: cookbook`) — they stay recallable "
-        "via MEMORY_FULL.md."
+        "Demote by setting `tier: model` under `metadata:` in the note, and leave its "
+        "`digest` and description as they are; it stays recallable via MEMORY_FULL.md. "
+        "Procedure: the dream skill, `Standing Orders over budget`."
     )
     return "\n".join(lines)
 
 
-def _group_entries(memories: list[MemoryLike]) -> dict[str, list[str]]:
-    """Classify each live memory once and bucket its rendered line by standing kind."""
-    grouped: dict[str, list[str]] = {kind: [] for kind, _ in _GROUP_HEADINGS}
+def _group_entries(memories: list[MemoryLike]) -> dict[str, list[_Entry]]:
+    """Classify each live memory once and bucket its rendered entry by standing kind."""
+    grouped: dict[str, list[_Entry]] = {kind: [] for kind, _ in _GROUP_HEADINGS}
     for memory in sorted(memories, key=lambda m: m.filename):
         if is_steward_variant(memory.filename):
             continue
         classification = classify(memory)
         if classification.kind in grouped:
             grouped[classification.kind].append(
-                _render_entry(standing_text(memory), classification)
+                _Entry(
+                    filename=memory.filename,
+                    kind=classification.kind,
+                    text=_render_entry(standing_text(memory), classification),
+                    nathan_stated=memory.provenance() == LAW_PROVENANCE,
+                )
             )
     return grouped
 
@@ -355,7 +422,10 @@ def render_standing_orders(memories: list[MemoryLike]) -> str:
     diff-friendly layer.
 
     Raises :class:`StandingOrdersOverBudget` when the result would exceed
-    :data:`STANDING_LAYER_BYTE_BUDGET` — the layer is never emitted oversized.
+    :data:`STANDING_LAYER_BYTE_BUDGET` or :data:`STANDING_LAYER_LINE_BUDGET` — the
+    layer is never emitted oversized. Lines are newline-separated and the file's
+    closing newline does not start another one, which is how the harness counts: it
+    reported a 201-line file (``wc -l``) as cut from line 201 (OS#730).
     """
     grouped = _group_entries(memories)
     lines = list(_HEADER_LINES)
@@ -365,10 +435,11 @@ def render_standing_orders(memories: list[MemoryLike]) -> str:
             continue
         lines.append(heading)
         lines.append("")
-        lines.extend(entries)
+        lines.extend(entry.text for entry in entries)
         lines.append("")
     rendered = "\n".join(lines).rstrip("\n") + "\n"
     size = len(rendered.encode("utf-8"))
-    if size > STANDING_LAYER_BYTE_BUDGET:
-        raise StandingOrdersOverBudget(_over_budget_message(size, grouped))
+    line_count = rendered.count("\n")
+    if size > STANDING_LAYER_BYTE_BUDGET or line_count > STANDING_LAYER_LINE_BUDGET:
+        raise StandingOrdersOverBudget(_over_budget_message(size, line_count, grouped))
     return rendered

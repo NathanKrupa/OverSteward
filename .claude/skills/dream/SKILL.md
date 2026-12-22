@@ -119,9 +119,38 @@ $DREAM finalize --results /tmp/dream/results.json --dangling-before /tmp/dream/d
     > /tmp/dream/finalize.json
 ```
 
-`--dangling-before` is the Step 3b snapshot: finalize re-measures the store and counts how many of those targets no longer dangle, which is the "M ruled this run" in its `store_health.closing_line`. Without it the line says "ruled: unmeasured". Finalize exits **2** when the store could not be measured, before any commit or ledger row; over a ceiling it still exits 0, because its exit code speaks for the commit and the ledger — the overage is in `store_health.over` and the closing line.
+`--dangling-before` is the Step 3b snapshot: finalize re-measures the store and counts how many of those targets no longer dangle, which is the "M ruled this run" in its `store_health.closing_line`. Without it the line says "ruled: unmeasured". Finalize exits **2** when the store could not be measured, before any commit or ledger row; over a ceiling it still exits 0, because its exit code speaks for the commit and the ledger — the overage is in `store_health.over` and the closing line. Exit **1** with `dream: Standing Orders layer is …` on stderr means `MEMORY.md` would exceed what the loader reads (25,000 bytes or 200 lines): nothing was committed or recorded and the lock is still held. Follow **Standing Orders over budget** below, then run finalize again.
 
 This regenerates `MEMORY.md`, **merges this run's holds into the durable open set** (`data/dream/flagged.jsonl`, de-duped by key) and rebuilds `MEMORY_REVIEW.md` from the **full** open set — a barren run never wipes prior holds (OS#134 Bug 1). It then **commits the store as a doc-only `[skip ci]` change** (HARD CONSTRAINT #2 / acceptance #5 — memory commits never burn a CI run), records every processed transcript in the ledger (even barren ones, so they are not re-processed), and drains the Stop-hook queue. On success it **releases the run lock** and closes the run with a `completed` row carrying the transcript count; a finalize that fails keeps the lock, so its retry is still this run's.
+
+### Standing Orders over budget
+
+The refusal prints the excess in bytes and in lines, the cost per section, and up to ten demotion candidates, cheapest first, as `kind, bytes, lines, filename`. Nathan-stated notes come last and are marked. Four rules, none of which waits for Nathan:
+
+1. **Demote; never rewrite.** Set `tier: model` under `metadata:` in the note's file, replacing a `tier:` already there, and change nothing else in the file. Never shorten or reword a digest or description to make room, a `nathan-stated` one least of all. The note stays recallable in `MEMORY_FULL.md`.
+   - Demote until both excesses are covered: the demoted entries' bytes add up to the byte excess, and their lines to the line excess.
+   - Take the lowest-value entries, working down the list: a one-off product ruling that has shipped, a fact that code or a hook now enforces, a line `CLAUDE.md` or `pr-workflow.md` already carries, a duplicate. Pass over a candidate that is still a live rule nothing else states. Any other Law, Habit or Living-doc pointer may be demoted instead; grep its text in `MEMORY_FULL.md` for its file.
+   - A Graveyard entry ignores `tier`, so it is never a candidate.
+   - Pass over a note another session is editing: `git -C ~/steward-memory status --porcelain -- memory/<file>` prints something and this run did not write the file.
+2. **Never promote.** Do not raise a stored note's tier, or clear its `tier: model`, to make it standing again. That is Nathan's decision.
+3. **Never edit `MEMORY.md`.** It is rendered, and finalize overwrites it. Edit the note.
+4. **Record each demotion.** Add the note's path to `written_paths` in `/tmp/dream/results.json`, or finalize does not commit it, and name it in the commit body with a one-line reason. Write `/tmp/dream/commit_message.txt`, N being the transcript count:
+
+   ```text
+   dream: consolidate memory (N sessions) [skip ci]
+
+   Demoted from Standing Orders:
+   - <file>.md: <why it no longer needs to load in every session>
+   ```
+
+   Then run finalize again with the same flags and the message:
+
+   ```bash
+   $DREAM finalize --results /tmp/dream/results.json --dangling-before /tmp/dream/dangling.json \
+       --message "$(cat /tmp/dream/commit_message.txt)" > /tmp/dream/finalize.json
+   ```
+
+If it refuses again, repeat with the new list, keeping the earlier demotions in both files. If no note is left that these rules allow you to demote, close the run with `$DREAM end --reason "standing orders over budget"` and report a loud stop with both excesses.
 
 ## Step 5 — roadmap reconciliation (§13.4 intent pass, OS#231)
 
@@ -293,7 +322,7 @@ One named memory, one operator-supplied replacement, `MEMORY.md` rebuilt. Never 
 
 ## Report
 
-One short summary: sessions processed, facts appended/merged, holds surfaced for review (point Nathan at `MEMORY_REVIEW.md`, drained via `cycle drain`), the roadmap verdict ("roadmap current" or the reconciliation PR number + any unfiled-intent flags), the promotion verdict ("promotion current", the worklist size + PR number, or **a loud stop if the packet exited 2 — a broken detector, not a quiet estate**), whether the commit landed, and the correction line from Step 7's `closed` row ("correction: N checked, C confirmed, U unverified, F conflicts", with stale, refused and unjudged counts when non-zero, and "probe stale" when the probe said so). **End with the store-health closing line** — finalize's `store_health.closing_line` ("N dangling (M ruled this run); store X notes / Y KB of Z KB ceiling", plus "OVER CEILING: …" when a measure is over). On a no-op run, "ledger current" followed by the closing line from Step 1. A store-health exit 2 is a loud stop, never a quiet report.
+One short summary: sessions processed, facts appended/merged, holds surfaced for review (point Nathan at `MEMORY_REVIEW.md`, drained via `cycle drain`), the roadmap verdict ("roadmap current" or the reconciliation PR number + any unfiled-intent flags), the promotion verdict ("promotion current", the worklist size + PR number, or **a loud stop if the packet exited 2 — a broken detector, not a quiet estate**), whether the commit landed, how many notes were demoted from Standing Orders when finalize refused, and the correction line from Step 7's `closed` row ("correction: N checked, C confirmed, U unverified, F conflicts", with stale, refused and unjudged counts when non-zero, and "probe stale" when the probe said so). **End with the store-health closing line** — finalize's `store_health.closing_line` ("N dangling (M ruled this run); store X notes / Y KB of Z KB ceiling", plus "OVER CEILING: …" when a measure is over). On a no-op run, "ledger current" followed by the closing line from Step 1. A store-health exit 2 is a loud stop, never a quiet report.
 
 ## Invariants (do not violate)
 
