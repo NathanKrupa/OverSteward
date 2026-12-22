@@ -250,11 +250,13 @@ def test_apply_ff_reports_failure_on_nonzero_merge():
 
 @pytest.mark.parametrize("action", ["ff", "unshallow_ff", "reset"])
 def test_every_action_git_refuses_is_reported_as_failed(action):
+    def runner(cmd, **kw):
+        if cmd[3] in ("merge", "reset"):
+            return _R(returncode=128, stderr="fatal: index.lock exists\n")
+        return _R()
+
     outcome, note = sr.apply_plan(
-        sr.SyncPlan("r", action, "x"),
-        "/p",
-        runner=lambda cmd, **kw: _R(returncode=128, stderr="fatal: index.lock exists\n"),
-        target_branch="main",
+        sr.SyncPlan("r", action, "x"), "/p", runner=runner, target_branch="main"
     )
     assert outcome == sr.ACTION_FAILED and "index.lock exists" in note
 
@@ -326,7 +328,7 @@ def test_git_is_asked_for_untranslated_messages():
         return _R()
 
     sr.apply_plan(sr.SyncPlan("r", "ff", "x"), "/repo", runner=runner, target_branch="main")
-    assert [env["LC_ALL"] for env in envs] == ["C"] and "PATH" in envs[0]
+    assert {env["LC_ALL"] for env in envs} == {"C"} and "PATH" in envs[0]
 
 
 def test_fast_forward_never_uses_git_pull():
