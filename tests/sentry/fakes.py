@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from oversteward.sentry.client import SentryUnavailableError
-from oversteward.sentry.models import OutcomeRow, Outcomes, SentryIssue, SentryProject
+from oversteward.sentry.models import OutcomeRow, Outcomes, SentryIssue, SentryMonitor, SentryProject
 from oversteward.stage_health.sources import IssueStateUnavailableError
 
 TOKEN = "sntrys-not-a-real-token"
@@ -83,7 +83,12 @@ class FakeSentry:
         self._check()
         return list(self._issues.get(project_slug, []))
 
-    def read_outcomes(self) -> Outcomes:
+    def list_monitors(self) -> Sequence[SentryMonitor]:
+        """None at all; what a disabled one does is tested in test_unwatched.py."""
+        self._check()
+        return []
+
+    def read_outcomes(self, project_id: str = "") -> Outcomes:
         """Everything accepted; what a refusal does is tested in test_intake.py."""
         self._check()
         rows = tuple(OutcomeRow(c, "accepted", "none", (1, 1)) for c in ("error", "monitor"))

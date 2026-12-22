@@ -47,17 +47,28 @@ error it refused was never stored, so it is in no queue:
 | `Sentry REFUSED some …` | accepted too, but refused today or yesterday (UTC), or on the last day one was accepted | 1 |
 | `…, and accepting again` | refused earlier, then a full day without it, and accepted on a later day | 0 |
 | `… none refused since …` | nothing was refused; a quiet period, with nothing accepted either, is no alarm | 0 |
-| `COULD NOT LOOK …` | the counts could not be read | 1 |
+| `UNWATCHED: …` | the cron monitors Sentry has disabled, printed on every run while there are any; Sentry takes no check-in for those jobs, so it will not say when one stops | 0 |
+| `COULD NOT LOOK …` | the counts, or the list of monitors, could not be read | 1 |
 
 Refused means turned away at a limit (`rate_limited`, `abuse`), dropped unsent by
 an SDK that Sentry told to back off (`ratelimit_backoff`), or, for a check-in, sent
 for a monitor Sentry will not take (`invalid`): a refused check-in hides a missed
 job. Sampling, filters and network errors are not refusals.
 
+A plan with fewer monitor seats than jobs keeps some monitors disabled for good, and
+Sentry refuses check-ins sent to one as `invalid_monitor` (OS#941). In a project
+with a disabled monitor those refusals do not turn the sweep red: the check-in line
+ends `Not counted: N refused in a project with a disabled monitor`, and the
+`UNWATCHED` line names the jobs. In a project with none disabled they still exit 1,
+and so does a quota refusal anywhere, including one of a disabled monitor's own
+check-ins, which Sentry has also been seen refusing as `over_quota`. Sentry's counts do not name the monitor, so a
+second monitor failing as `invalid_monitor` in a project that also has a disabled one
+is not told apart.
+
 **Exit codes carry meaning — do not collapse them.**
 
 - **0** — a measured answer. Either a queue, or `Sentry ledger current — nothing to triage.`
-- **1** — **not** a clean sweep. Either Sentry (auth, network, a 5xx, a full page that does not say whether more follow) or the state of an issue a `filed` verdict names could not be read, and no queue is printed; or Sentry is refusing events, and the queue it did store is printed. Rule on that queue as usual, and report the refusal: it is a finding, and an empty queue under it is not "nothing to triage".
+- **1** — **not** a clean sweep. Either Sentry (auth, network, a 5xx, a full page that does not say whether more follow) or the state of an issue a `filed` verdict names could not be read, and no queue is printed; or Sentry is refusing events that no disabled monitor explains, or its counts or monitors could not be read, and the queue it did store is printed. Rule on that queue as usual, and report the refusal: it is a finding, and an empty queue under it is not "nothing to triage".
 - **2** — not configured to look (`SENTRY_API_TOKEN` missing), or an impossible request.
 
 "I found nothing" and "I could not look" print differently on purpose. A red

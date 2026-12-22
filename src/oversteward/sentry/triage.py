@@ -53,8 +53,8 @@ from oversteward.stage_health.sources import STATE_MISSING, IssueStateUnavailabl
 from oversteward.stage_health.triage import REF_REPOS, STATE_CLOSED, STATE_OPEN
 
 from .client import SentryUnavailableError
-from .intake import Intake, judge
-from .models import Outcomes, SentryIssue, SentryProject
+from .intake import Intake, judge, unwatched
+from .models import Outcomes, SentryIssue, SentryMonitor, SentryProject
 
 VERDICT_FILED = "filed"
 #: The three ways an issue leaves the queue. There is no "later", because
@@ -93,7 +93,9 @@ class IssueSource(Protocol):
 
     def list_unresolved_issues(self, project_slug: str) -> Sequence[SentryIssue]: ...
 
-    def read_outcomes(self) -> Outcomes: ...
+    def list_monitors(self) -> Sequence[SentryMonitor]: ...
+
+    def read_outcomes(self, project_id: str = "") -> Outcomes: ...
 
 
 @dataclass(frozen=True)
@@ -136,11 +138,16 @@ class SweepResult:
     intake: tuple[Intake, ...]
     #: Why the intake could not be read, or ``""``.
     intake_error: str
+    #: The disabled cron monitors: jobs whose check-ins Sentry will not take.
+    unwatched: tuple[SentryMonitor, ...]
+    #: Why the monitors could not be read, or ``""``.
+    monitors_error: str
 
     @property
     def is_blind(self) -> bool:
-        """Whether errors may be missing from the queue because Sentry never stored them."""
-        return bool(self.intake_error) or any(intake.is_blind for intake in self.intake)
+        """Whether Sentry refused something this sweep cannot explain, or could not be asked."""
+        unread = self.intake_error or self.monitors_error
+        return bool(unread) or any(intake.is_blind for intake in self.intake)
 
     @property
     def is_current(self) -> bool:
@@ -255,8 +262,8 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
     Raises rather than returning an empty result when Sentry, or the state of an
     issue a verdict names, cannot be read — see the module docstring on why the
     two outcomes must never converge. Events Sentry refused, or a refusal count
-    that cannot be read, are carried in the result instead: the queue was read and
-    is still worth ruling on, but it is not the whole answer.
+    or monitor list that cannot be read, are carried in the result instead: the queue
+    was read and is still worth ruling on, but it is not the whole answer.
     """
     ruled = store.recorded()
     projects = list(source.list_projects())
@@ -270,7 +277,8 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
         if issue.short_id in ruled
         and (reason := _lapse_reason(ruled[issue.short_id], issue.last_seen, read_once))
     }
-    intake, intake_error = _read_intake(source)
+    disabled, monitors_error = _read_unwatched(source)
+    intake, intake_error = _read_intake(source, disabled)
     new = tuple(i for i in issues if i.short_id not in ruled or i.short_id in lapsed)
     return SweepResult(
         projects=tuple(project.slug for project in projects),
@@ -280,13 +288,26 @@ def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) ->
         lapsed=lapsed,
         intake=intake,
         intake_error=intake_error,
+        unwatched=disabled,
+        monitors_error=monitors_error,
     )
 
 
-def _read_intake(source: IssueSource) -> tuple[tuple[Intake, ...], str]:
+def _read_unwatched(source: IssueSource) -> tuple[tuple[SentryMonitor, ...], str]:
+    """``(the disabled monitors, why they could not be read)``."""
+    try:
+        return unwatched(source.list_monitors()), ""
+    except SentryUnavailableError as exc:
+        return (), str(exc)
+
+
+def _read_intake(
+    source: IssueSource, disabled: Iterable[SentryMonitor]
+) -> tuple[tuple[Intake, ...], str]:
     """``(the intake, why it could not be read)``; one of the two is always empty."""
     try:
-        return judge(source.read_outcomes()), ""
+        explained = [source.read_outcomes(p) for p in sorted({m.project_id for m in disabled})]
+        return judge(source.read_outcomes(), explained), ""
     except SentryUnavailableError as exc:
         return (), str(exc)
 

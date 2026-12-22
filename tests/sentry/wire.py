@@ -8,7 +8,7 @@ import urllib.parse
 
 from oversteward.sentry.client import SentryClient
 
-from .fakes import AG, LAST_SEEN, TOKEN
+from .fakes import AG, GS, LAST_SEEN, TOKEN
 
 #: Four days of outcomes, oldest first: enough for "before", "yesterday" and "today".
 DAYS = ("2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04")
@@ -18,6 +18,8 @@ OVER_QUOTA = ("rate_limited", "error_usage_exceeded")
 BACKOFF = ("client_discard", "ratelimit_backoff")
 MONITOR_OVER_QUOTA = ("rate_limited", "over_quota")
 UNKNOWN_MONITOR = ("invalid", "invalid_monitor")
+
+PROJECT_IDS = {AG: "101", GS: "202"}
 
 
 def stats_body(error: dict | None = None, monitor: dict | None = None) -> dict:
@@ -32,6 +34,17 @@ def stats_body(error: dict | None = None, monitor: dict | None = None) -> dict:
         for (outcome, reason), counts in (rows or {}).items()
     ]
     return {"intervals": [f"{day}T00:00:00Z" for day in DAYS], "groups": groups}
+
+
+def monitor_row(slug: str, status: str = "disabled", *, project: str = AG) -> dict:
+    """One cron monitor. ``disabled`` is what Sentry calls one it has no seat for."""
+    return {
+        "slug": slug,
+        "name": slug,
+        "status": status,
+        "isMuted": False,
+        "project": {"id": PROJECT_IDS[project], "slug": project},
+    }
 
 
 def issue_row(short_id: str) -> dict:
@@ -70,9 +83,25 @@ def link_header(cursor: str, *, more: bool) -> str:
 
 
 class SentryWire:
-    """Routes a request to its canned answer. ``pages`` are the issue pages of the one project."""
+    """Routes a request to its canned answer. ``pages`` are the issue pages of the one project.
 
-    def __init__(self, pages: list[list[dict]] | None = None, stats=None) -> None:
+    ``stats`` is the organization's outcomes, ``project_stats`` those of one project by
+    slug, and ``monitors`` the cron monitors. Any of them may be an exception to raise.
+    ``monitor_pages`` answers the monitor list in pages instead.
+    """
+
+    def __init__(
+        self,
+        pages: list[list[dict]] | None = None,
+        stats=None,
+        *,
+        monitors=(),
+        monitor_pages: list[list[dict]] | None = None,
+        project_stats: dict | None = None,
+    ) -> None:
+        self.monitor_pages = monitor_pages
+        self.monitors = monitors
+        self.project_stats = {PROJECT_IDS[k]: v for k, v in (project_stats or {}).items()}
         self.pages = pages if pages is not None else [[]]
         self.stats = stats if stats is not None else stats_body()
         self.requests: list = []
@@ -82,12 +111,22 @@ class SentryWire:
         url = urllib.parse.urlsplit(request.full_url)
         query = urllib.parse.parse_qs(url.query)
         if url.path.endswith("/stats_v2/"):
-            if isinstance(self.stats, Exception):
-                raise self.stats
-            return Response(json.dumps(self.stats).encode(), None)
+            if "project" in query:
+                return self._answer(self.project_stats.get(query["project"][0], stats_body()))
+            return self._answer(self.stats)
+        if url.path.endswith("/monitors/"):
+            if self.monitor_pages is not None:
+                return self._page(self.monitor_pages, query)
+            return self._answer(self.monitors)
         if url.path.endswith("/issues/"):
             return self._page(self.pages, query)
         return self._page([[{"slug": AG, "name": AG}]], query)
+
+    @staticmethod
+    def _answer(body) -> Response:
+        if isinstance(body, Exception):
+            raise body
+        return Response(json.dumps(body).encode(), link_header("1", more=False))
 
     @staticmethod
     def _page(pages: list, query: dict) -> Response:

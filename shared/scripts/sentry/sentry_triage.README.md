@@ -35,6 +35,9 @@ queue costs one short headless session and writes nothing.
 a measured answer (a queue, or the drained message), `1` means Sentry, or an issue
 a `filed` ruling names, could not be read, or that Sentry is refusing events and
 the queue printed is not the whole answer, `2` means it was not configured to look.
+Check-ins refused as `invalid_monitor` in a project with a disabled monitor do not
+make it `1` (OS#941): the report's `UNWATCHED` line names those jobs instead. Any
+refused as `over_quota` still do, a disabled monitor's own included.
 
 **The unit does not fail when the sweep does.** Its command is `claude -p`, which
 runs the sweep as one step, so systemd records the exit code of `claude`, not of

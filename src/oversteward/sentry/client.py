@@ -18,6 +18,7 @@ from .models import (
     OutcomeRow,
     Outcomes,
     SentryIssue,
+    SentryMonitor,
     SentryProject,
 )
 
@@ -94,8 +95,17 @@ class SentryClient:
         rows = self._pages(path, {"query": UNRESOLVED_QUERY, "limit": limit})
         return [_issue_from_api(row, project_slug) for row in rows]
 
-    def read_outcomes(self) -> Outcomes:
-        """What Sentry did with the errors and cron check-ins sent to it, by day."""
+    def list_monitors(self) -> list[SentryMonitor]:
+        """Every cron monitor in the organization, disabled ones included."""
+        rows = self._pages(f"/organizations/{urllib.parse.quote(self.org)}/monitors/", {})
+        return [_monitor_from_api(row) for row in rows]
+
+    def read_outcomes(self, project_id: str = "") -> Outcomes:
+        """What Sentry did with the errors and cron check-ins sent to it, by day.
+
+        For the whole organization, or for one project by its numeric id. The two are
+        separate requests because Sentry sends no daily counts when grouping by project.
+        """
         query = urllib.parse.urlencode(
             {
                 "field": QUANTITY,
@@ -103,6 +113,7 @@ class SentryClient:
                 "category": (CATEGORY_ERROR, CATEGORY_MONITOR),
                 "statsPeriod": STATS_PERIOD,
                 "interval": "1d",
+                **({"project": project_id} if project_id else {}),
             },
             doseq=True,
         )
@@ -213,6 +224,21 @@ def _issue_from_api(payload: dict, project_slug: str) -> SentryIssue:
         count=int(payload.get("count") or 0),
         last_seen=str(payload.get("lastSeen") or ""),
     )
+
+
+def _monitor_from_api(payload) -> SentryMonitor:
+    """Parse one monitor, refusing one that does not say whose it is or whether it is disabled."""
+    try:
+        project = payload["project"]
+        fields = (payload["slug"], project["slug"], project["id"], payload["status"])
+    except (KeyError, TypeError) as exc:
+        raise SentryUnavailableError(
+            f"Sentry sent a cron monitor in an unknown shape: {type(exc).__name__} {exc}"
+        ) from None
+    if not all(fields):
+        raise SentryUnavailableError("Sentry sent a cron monitor with no slug, project or status")
+    slug, project_slug, project_id, status = map(str, fields)
+    return SentryMonitor(slug=slug, project=project_slug, project_id=project_id, status=status)
 
 
 def _outcomes_from_api(payload) -> Outcomes:

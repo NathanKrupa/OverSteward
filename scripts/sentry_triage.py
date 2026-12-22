@@ -31,9 +31,9 @@ PENDING_PATH = REPO_ROOT / "data" / "sentry" / "pending.json"
 
 #: Exit codes carry meaning and must not be collapsed: 0 is a measured answer
 #: (a queue, or an honest "nothing to triage"); 1 means Sentry, or an issue a
-#: `filed` verdict names, could not be read, or Sentry is refusing events, so the
-#: queue printed is not the whole answer; 2 means we were not configured to look,
-#: or were asked the impossible.
+#: `filed` verdict names, could not be read, or Sentry is refusing events and no
+#: disabled monitor explains it, so the queue printed is not the whole answer; 2
+#: means we were not configured to look, or were asked the impossible.
 EXIT_OK = 0
 EXIT_COULD_NOT_LOOK = 1
 EXIT_MISCONFIGURED = 2
