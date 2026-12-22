@@ -25,8 +25,8 @@ body:
 - **A new public page type joins the CI mobile matrix (AG#40) in the same PR.**
   If AG#40 has not built the matrix yet, add the page type to that issue and
   say so in the PR body.
-- **Run Chrome and Lighthouse from the worktree or `/tmp`, never the primary
-  checkout:** chrome-launcher on WSL leaves Windows-named profile directories
+- **Run Chrome and Lighthouse from the worktree or a scratch directory,
+  never the primary checkout:** chrome-launcher on WSL leaves Windows-named profile directories
   in its cwd (measured on AG#2263).
 
 ## Where the rule lives

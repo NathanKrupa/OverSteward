@@ -67,7 +67,7 @@ The parent hands you a YAML brief. Nothing else is yours to invent.
 deadline: 45            # wall-clock minutes, from the moment you start
 poll_seconds: 30        # >= 30 whenever any subject hits a remote API
 report_max_lines: 40
-ledger_path: /home/natha/.claude/tmp/.../scratchpad/watch-ledger.jsonl
+ledger_path: /home/natha/.claude/tmp/.../scratchpad/watch-pr-1853/ledger.jsonl
 subjects:
   - id: pr-1853                     # unique, short, [a-z0-9-]
     kind: pr                        # pr | branch | railway | log | command
@@ -371,7 +371,7 @@ cap exists because an unbounded YAML report is just the log dump wearing a hat.
 ended_by: all_terminal        # all_terminal | escalation | deadline | refused
 elapsed_minutes: 12
 polls: 23
-ledger: /home/natha/.claude/tmp/.../watch-ledger.jsonl
+ledger: /home/natha/.claude/tmp/.../scratchpad/watch-pr-1853/ledger.jsonl
 subjects:
   - {id: pr-1853, state: terminal_ok, last_change: "2026-09-16T14:02:11Z", evidence: "MERGED CLEAN"}
   - {id: branch-issue-1853, state: terminal_ok, last_change: "2026-09-16T13:41:02Z", evidence: "refs/heads/fix/issue-1853-slug"}
@@ -403,7 +403,7 @@ foreground Bash calls per your card.
 deadline: 40
 poll_seconds: 30
 report_max_lines: 40
-ledger_path: /home/natha/.claude/tmp/claude-1000/-home-natha-OverSteward/<session>/scratchpad/watch-ledger.jsonl
+ledger_path: /home/natha/.claude/tmp/claude-1000/-home-natha-OverSteward/<session>/scratchpad/watch-pr-1853/ledger.jsonl
 subjects:
   - id: pr-1853
     kind: pr

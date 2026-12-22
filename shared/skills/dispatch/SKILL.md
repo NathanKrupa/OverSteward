@@ -9,7 +9,7 @@ Runs a repo-scoped agent (`<repo>-dev`) on a single GitHub issue end-to-end: imp
 
 ## Billing & reliability — why this runs foreground (read once)
 
-This skill **invokes the agent in-session, foreground — never `run_in_background: true`.** Two reasons:
+This skill **invokes the agent in-session, foreground — never in the background.** The `Agent` tool backgrounds a launch that leaves the flag out, so every launch here passes `run_in_background: false` (OS#605). Two reasons:
 
 - **Cost.** In-session subagents (the `Agent`/Task tool and the `Workflow` tool) bill against the **Max subscription quota**, not the metered Anthropic API. Background/detached "Managed Agents" are API-metered ($/token + $/session-hour) and are off-limits on a subscription budget. Foreground keeps the work inside the envelope Nathan already pays for.
 - **Reliability.** The Claude Code silent-termination bug ([anthropics/claude-code#47936](https://github.com/anthropics/claude-code/issues/47936)) drops `run_in_background: true` subagents mid-task in ~15–30% of runs and falsely reports them `completed`. It is specific to background-async mode. Foreground subagents return their real final output, so there is no false-completion to detect and no heartbeat-commit insurance to maintain.
@@ -119,7 +119,7 @@ If all preflights pass: proceed.
 every `<repo>-dev` agent it launches. Fable is reserved for planning, and it is
 reached **by name**: a scope that crosses more than one repo, that touches an
 `estate-map.yaml` invariant, or that is itself an architecture decision goes
-to `architect` (fable, foreground — `shared/agents/architect.md`), and the
+to `architect` (fable, `run_in_background: false` — `shared/agents/architect.md`), and the
 session then dispatches from the `Dispatch brief` that card returns. **The
 session never switches itself to Fable in order to plan.** Switching the
 orchestrator spends the expensive model on deliberation and leaves nothing
@@ -136,11 +136,12 @@ issue's own acceptance is already the agreed scope.
 
 Invoke the `Agent` tool with:
 - `subagent_type: <repo>-dev`
-- **No `run_in_background`** (foreground — see billing/reliability note above)
+- `run_in_background: false`, **written out**: an omitted flag launches the agent in the background (OS#605; billing/reliability note above)
 - `prompt`: structured brief including:
   - Issue number + `gh` commands to read body/comments
   - Reference to the universal playbook by its **OverSteward-absolute path** — `/home/natha/OverSteward/.claude/skills/dispatch/playbook.md`. The agent's cwd is the pickup-repo checkout, where a repo-relative `.claude/skills/dispatch/playbook.md` does **not** exist; only the absolute path resolves.
   - Explicit reminder of the repo's default branch
+  - **The agent's own scratch directory**, written out in full: `<scratchpad>/<repo>-<issue>/`, with this session's scratchpad path in place of `<scratchpad>`. Every agent this session launches shares that scratchpad, and two of them have overwritten and run each other's scripts at its root (OS#737, OS#760), so the agent is handed a path rather than left to choose one
   - **No-loop reminder:** if a step fails for an environmental reason (DB/container down, can't generate the verify marker), STOP after ≤2 attempts and report — never retry-loop (playbook Non-negotiables)
   - Expected structured YAML return format
 
@@ -165,7 +166,8 @@ uv run python scripts/dispatch/dispatch_run.py prompts --watch --for-min 480 --s
 `<session-id>` is this session's own id: the directory just above `scratchpad` in the session's scratchpad path. With it, the watch reads only the subagents this session launched. Without it, a held agent in another session would end the watch and name an agent this session does not own. Once a minute it reads every subagent transcript of the session under `~/.claude/projects/` written to in the last 24 hours. It exits `3`, naming the transcript and the tool call, once any call has waited `--warn-min` (default 10) minutes on a `PreToolUse` `ask` with no result after it. It exits `0` after `--for-min` with none held, `1` if a transcript cannot be read, and `2` if there was nothing to read. The session cannot see or answer the prompt. On an alert, `TaskStop` the agent and finish what it had left, since §5 cleanup is standing-authorized. An agent stopped while it was held may leave its `ask` unanswered in the transcript (unmeasured). If an alert names an agent that has already returned, it is that stale entry, not a new hold.
 
 **The session never arms `Monitor`, `ScheduleWakeup` or a polling Bash loop
-directly; it launches `watch` (sonnet, foreground) and reads one report.**
+directly; it launches `watch` (sonnet, `run_in_background: false`) and reads one
+report.**
 
 The watchdog above is the shape that survives that rule, and it survives on a
 count: **a single background command that exits once fires exactly one
@@ -194,13 +196,15 @@ it binds the session, `watch` and every dispatch agent alike. Foreground `sleep`
 is refused, and the home-made substitute `read -t N < <(… exec cat /dev/zero …)`
 leaks one spinning process per call: on 2026-11-12 a dispatch agent's wait loop
 left 115 of them and held the laptop at load ~127.
-`guard_endless_substitution.py` refuses the shape. The sanctioned waits are a
-`run_in_background` until-loop with `sleep` inside it, the Monitor tool (subject
-to the count above), and `timeout N tail --pid`. Never wait with an until-loop
-on `pgrep -f '<pattern>'` whose pattern also appears in the loop's own command
-line: `pgrep` matches the shell running the loop, so the loop never ends (loops
-of this shape leaked for 4–19 hours the same day, and no guard catches them).
-Instead, wait on a file, a PID (`tail --pid`) or a PR state.
+`guard_endless_substitution.py` refuses the shape. Every wait carries a
+deadline: for a reviewer, `scripts/review/review_run.py wait`; for a process the
+waiter started, `timeout N tail --pid=<pid> -f /dev/null`; for a PR, a loop on
+its state under `timeout N`, or the Monitor tool (subject to the count above).
+Never wait by matching a process name: the match finds the waiting shell itself
+and other agents' processes, so the wait never ends or ends on another agent's
+run (OS#837, OS#864). Never wait on a file's existence alone: a file an earlier
+run left ends the wait at once, and teardown can remove its directory, so the
+wait never ends (OS#868, OS#747).
 
 ### 4. Return to user
 
@@ -212,7 +216,7 @@ When the agent returns, read its YAML report and relay the terminal state direct
 - `final_state: STOPPED_FOR_INPUT` → "❓ Agent stopped with a question on issue #<n>. See comments. Answer with `/answer <repo> <n>`."
 - `final_state: REFUSED_PREFLIGHT` → "🚫 Agent refused: <reason>"
 
-Before relaying the report, check its duration. Save the YAML block to the scratchpad and run `uv run python scripts/dispatch/dispatch_run.py report <file> --transcript ~/.claude/projects/<project>/<session>/subagents/agent-<agentId>.jsonl`. Exit `1` means `duration_seconds` was not measured. Relay the transcript's span instead, and say that the agent's figure failed the check.
+Before relaying the report, check its duration. Save the YAML block to `<scratchpad>/<repo>-<issue>/report.yaml` and run `uv run python scripts/dispatch/dispatch_run.py report <file> --transcript ~/.claude/projects/<project>/<session>/subagents/agent-<agentId>.jsonl`. Exit `1` means `duration_seconds` was not measured. Relay the transcript's span instead, and say that the agent's figure failed the check.
 
 If the agent returns prose with no YAML block (rare in foreground), treat it as incomplete: check branch/PR/label state directly with `gh` and report what you find, rather than trusting a bare "done."
 

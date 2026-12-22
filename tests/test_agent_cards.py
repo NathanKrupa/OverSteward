@@ -269,13 +269,12 @@ REVIEWER_STEP_MARKERS = (
     "## Adversarial review",
     "assemble_review_input.py",
     "require_review_verdict.py",
-    # The reviewer runs as a separate `claude -p` process with its one
-    # instruction on stdin. A dev card is launched with `tools: Bash, Read,
-    # Edit, Write, Grep, Glob` and cannot launch a subagent, so a card that
-    # prescribes an in-session launch prescribes a step the agent cannot take
-    # (OS#493 — four pickups each rediscovered the headless form).
-    "claude -p --agent adversarial-reviewer --model opus",
-    "--output-format json",
+    # The reviewer runs as a separate `claude -p` process, started by this
+    # script. A dev card is launched with `tools: Bash, Read, Edit, Write, Grep,
+    # Glob` and cannot launch a subagent, so a card that prescribes an in-session
+    # launch prescribes a step the agent cannot take (OS#493 — four pickups each
+    # rediscovered the headless form).
+    "review_run.py launch",
 )
 
 #: The launch shape the dev cards used to prescribe and no dispatch agent can
@@ -338,6 +337,56 @@ def test_every_dev_card_and_the_dispatch_docs_say_to_write_the_scratchpad_path_i
 ) -> None:
     """The gate's scratchpad exception reads only a literal path (OS#821)."""
     assert SCRATCHPAD_DELETE_LINE in _unwrapped(doc.read_text(encoding="utf-8"))
+
+
+#: One session's agents share its scratchpad, and two of them ran each other's
+#: `mutate.py` (OS#737, OS#760, OS#499). The brief hands each its own directory.
+OWN_SCRATCH_DIRECTORY = "`<scratchpad>/<repo>-<issue>/`"
+MUTATION_STAYS_HOME = (
+    "mutation script resolves each target path and refuses, before its first write, any that is"
+    " not inside"
+)
+#: A file placed directly at the scratchpad's root, or in `/tmp`, by a dispatch document.
+SHARED_SCRATCH_FILE = re.compile(r"(?<![\w`])/tmp/[\w<]|<scratchpad>/[\w<>.-]+[\s`)]")
+
+
+@pytest.mark.parametrize(
+    "doc", _dev_cards() + list(DISPATCH_DOCS), ids=lambda p: f"{p.parent.name}/{p.name}"
+)
+def test_every_dispatch_document_gives_the_agent_its_own_scratch_directory(doc: Path) -> None:
+    prose = _unwrapped(doc.read_text(encoding="utf-8"))
+    assert OWN_SCRATCH_DIRECTORY in prose
+    assert not SHARED_SCRATCH_FILE.findall(prose), f"{doc.name} writes where siblings write"
+
+
+@pytest.mark.parametrize("text", ["> /tmp/after.json )", "tee <scratchpad>/verify.txt `x`"])
+def test_a_scratch_file_siblings_would_share_is_found(text: str) -> None:
+    assert SHARED_SCRATCH_FILE.search(text)
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [*_dev_cards(), DISPATCH_DOCS[0], CANONICAL_DIR / "adversarial-reviewer.md"],
+    ids=lambda p: f"{p.parent.name}/{p.name}",
+)
+def test_a_mutation_script_is_held_to_its_own_worktree(doc: Path) -> None:
+    prose = _unwrapped(doc.read_text(encoding="utf-8"))
+    assert MUTATION_STAYS_HOME in prose, f"{doc.name} lets a mutation script write anywhere"
+
+
+def test_the_dispatch_brief_carries_the_scratch_path_and_an_explicit_foreground_flag() -> None:
+    """The brief is the mechanism: the agent is handed the path, never left to pick one."""
+    skill = DISPATCH_DOCS[1].read_text(encoding="utf-8")
+    brief = skill[skill.index("Invoke the `Agent` tool with:") : skill.index("### 3.5")]
+    assert "own scratch directory" in brief and OWN_SCRATCH_DIRECTORY in brief
+    assert "- `run_in_background: false`, **written out**" in brief
+
+
+@pytest.mark.parametrize("doc", DISPATCH_DOCS, ids=lambda p: p.name)
+def test_no_dispatch_document_says_to_leave_the_background_flag_out(doc: Path) -> None:
+    """Left out, the flag launches the agent in the background (OS#605)."""
+    text = doc.read_text(encoding="utf-8")
+    assert not re.search(r"\b[Nn]o `run_in_background`|\((?:fable|sonnet), foreground", text)
 
 
 #: Cards whose repo has auto-merge switched off, with the hand merge each states.
@@ -1002,15 +1051,17 @@ def test_no_card_command_looks_a_gate_tool_up_on_path(card: Path) -> None:
     )
 
 
-#: The headless reviewer's process ends with its turn, so a mutation loop it
-#: backgrounds is lost and its mutant left in `<worktree>.review` (OS#682). The
-#: variable takes `run_in_background` off its Bash tool; a headless probe saw the
-#: parameter used without it and absent with it. It must prefix the `claude`
-#: the instruction is piped into, or it does not reach the reviewer.
-REVIEWER_LAUNCH = "claude -p --agent adversarial-reviewer"
-FOREGROUND_LAUNCH = re.compile(
-    r"\|\s*CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1\s+claude -p --agent adversarial-reviewer\b"
+#: The launch and the wait go through one script, which keys the wait to the
+#: worktree and round it launched (OS#864) and sets the variable that keeps the
+#: reviewer's mutation loop in the foreground (OS#682; `test_review_run.py`).
+REVIEW_RUN = (
+    "/home/natha/OverSteward/.venv/bin/python /home/natha/OverSteward/scripts/review/review_run.py "
 )
+REVIEW_LAUNCH = re.compile(
+    re.escape(REVIEW_RUN + "launch --worktree <worktree-path> --primary /home/natha/")
+    + r"(?P<repo>[\w-]+) --round 1"
+)
+REVIEW_WAIT = REVIEW_RUN + "wait --worktree <worktree-path> --round 1"
 
 #: The capture, and the check on it that turns a result with no verdict fence
 #: into a blind round: recorded, its scratch copy restored and torn down.
@@ -1039,19 +1090,21 @@ def _live_commands(text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("card", _dev_cards(), ids=_card_id)
-def test_every_reviewer_launch_takes_away_background_tasks(card: Path) -> None:
-    """A launch that lets the reviewer background its loop can return with no verdict."""
-    launches = [
-        command
-        for command in _live_commands(card.read_text(encoding="utf-8"))
-        if REVIEWER_LAUNCH in command
-    ]
-    assert launches, f"{_card_id(card)} launches no reviewer (a comment or echo runs nothing)"
-    bare = [launch for launch in launches if not FOREGROUND_LAUNCH.search(launch)]
-    assert not bare, (
-        f"{_card_id(card)} launches the reviewer without "
-        f"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 on the piped `claude`: {bare}"
-    )
+def test_every_dev_card_launches_waits_and_captures_in_that_order(card: Path) -> None:
+    """A hand-written launch leaves no run record, so nothing could tell its end from another's."""
+    text = card.read_text(encoding="utf-8")
+    commands = _live_commands(text)
+    by_hand = [command for command in commands if re.search(r"\bclaude -p\b", command)]
+    assert not by_hand, f"{_card_id(card)} launches the reviewer by hand: {by_hand}"
+    runs = [command for command in commands if REVIEW_RUN in command]
+    assert len(runs) == 2, f"{_card_id(card)} calls review_run.py as {runs}"
+    launched = REVIEW_LAUNCH.fullmatch(runs[0])
+    assert launched, f"{_card_id(card)} launches the reviewer as {runs[0]!r}"
+    assert launched["repo"].lower() == card.name.removesuffix("-dev.md")
+    assert runs[1] == REVIEW_WAIT
+    assert commands.index(runs[1]) < commands.index(VERDICT_CAPTURE)
+    assert "`5` means the reviewer is still running" in _unwrapped(text)
+    assert "prints NOT LAUNCHED started nothing" in _unwrapped(text)
 
 
 @pytest.mark.parametrize("card", _dev_cards(), ids=_card_id)
@@ -1490,14 +1543,15 @@ WAIT_DOCTRINE = (
     # The forbidden shape: a sleep built from a timed read on an endless substitution.
     "`read -t N < <(… exec cat /dev/zero …)`",
     "`guard_endless_substitution.py`",
-    # The sanctioned waits.
-    "a `run_in_background` until-loop with `sleep` inside it",
+    # The sanctioned waits, each with a deadline.
+    "Every wait carries a deadline",
+    "review_run.py wait`",
     "the Monitor tool",
-    "`timeout N tail --pid`",
-    # The self-matching pgrep loop (2026-11-12), and what to wait on instead.
-    "an until-loop on `pgrep -f '<pattern>'` whose pattern also appears in the loop's own"
-    " command line",
-    "wait on a file, a PID (`tail --pid`) or a PR state",
+    "`timeout N tail --pid=<pid> -f /dev/null`",
+    "a loop on its state under `timeout N`",
+    # What ended other agents' waits, or never ended (OS#837, OS#864, OS#868, OS#747).
+    "Never wait by matching a process name",
+    "Never wait on a file's existence alone",
 )
 
 DISPATCH_SKILL_DIRS = (
@@ -1507,6 +1561,37 @@ DISPATCH_SKILL_DIRS = (
 WAIT_DOCTRINE_DOCUMENTS = _dev_cards() + [
     directory / name for directory in DISPATCH_SKILL_DIRS for name in ("SKILL.md", "playbook.md")
 ]
+
+
+#: A wait written as a command: on a process name, or on a file with no deadline.
+#: Neither may appear anywhere an agent is told what to run, a refusal's advice
+#: included, since a rule against a shape is inert beside a line prescribing it.
+FORBIDDEN_WAIT = re.compile(r"\bpgrep\b|\buntil\s+(?:\[|test\b)|until-loop")
+WAIT_ADVICE = [
+    *sorted((REPO_ROOT / "shared" / "agents").glob("*.md")),
+    *sorted((REPO_ROOT / "shared" / "skills").rglob("*.md")),
+    *sorted((REPO_ROOT / "shared" / "references").glob("*.md")),
+    *sorted((REPO_ROOT / ".claude" / "skills").rglob("*.md")),
+    REPO_ROOT / "shared" / "scripts" / "dev" / "guard_endless_substitution.py",
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'while pgrep -f "make verify"; do sleep 5; done',
+        "until [ -f $W/.review-round-1.rc ]; do sleep 20; done",
+        "a `run_in_background` until-loop with `sleep` inside it",
+    ],
+)
+def test_the_waits_that_leaked_are_found(text: str) -> None:
+    assert FORBIDDEN_WAIT.search(text)
+
+
+@pytest.mark.parametrize("document", WAIT_ADVICE, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_no_document_prescribes_a_wait_on_a_process_name_or_a_bare_file(document: Path) -> None:
+    text = document.read_text(encoding="utf-8")
+    assert not FORBIDDEN_WAIT.findall(text), f"{document.name} still shows a forbidden wait"
 
 
 def test_the_wait_doctrine_has_documents_to_check() -> None:
@@ -1522,6 +1607,6 @@ def test_every_dispatch_document_forbids_the_endless_wait_and_names_the_sanction
     prose = _unwrapped(document.read_text(encoding="utf-8"))
     missing = [phrase for phrase in WAIT_DOCTRINE if phrase not in prose]
     assert not missing, (
-        f"{_card_id(document)} does not carry the OS#723 wait doctrine: {missing}. A wait "
+        f"{_card_id(document)} does not carry the wait doctrine: {missing}. A wait "
         f"built from `read -t` on an endless substitution leaks a spinning process per call."
     )
