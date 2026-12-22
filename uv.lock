@@ -362,15 +362,15 @@ wheels = [
 
 [[package]]
 name = "gaudi-linter"
-version = "0.3.0"
+version = "0.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/f3/374881e0aeaf6fd2ba0c10a1edf466c53c615667cbf1f6809e0b976d7a2f/gaudi_linter-0.3.0.tar.gz", hash = "sha256:1845e4e66b231b1ffe2089257ebd8727779cd342069b80a2970bc0c126f24359", size = 184324, upload-time = "2026-09-03T10:05:05.036Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/15/4752667adf73ef345ce8405a3cfb33ad79a693a8c3e0b5da99ef90bcc33d/gaudi_linter-0.4.1.tar.gz", hash = "sha256:15fd2257740841ad31319f0a7dc059a3c1778140d174a7b995700ac1699d7b0e", size = 190667, upload-time = "2026-11-02T18:41:34.072Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/e5/46e16b4cfb266c4aaf47b84e947a4ab48accec0467f84354008203e3d7cf/gaudi_linter-0.3.0-py3-none-any.whl", hash = "sha256:bec02b466fdaa33345492a4098e6fb73bf8206b5dfdb00f7a183a56a57dfacb5", size = 180659, upload-time = "2026-09-03T10:05:03.603Z" },
+    { url = "https://files.pythonhosted.org/packages/38/d1/70a9b36d499a6645580fc9d73e87d0c8fdab35f8093142d714db86803b72/gaudi_linter-0.4.1-py3-none-any.whl", hash = "sha256:681744146b88dae2876e0d49ce7b2b3cd6828d536ef4d161ccd7cf9761662c3c", size = 187238, upload-time = "2026-11-02T18:41:32.232Z" },
 ]
 
 [[package]]
@@ -529,7 +529,7 @@ vintner = [
 
 [package.metadata]
 requires-dist = [
-    { name = "gaudi-linter", marker = "extra == 'dev'", specifier = ">=0.3.0" },
+    { name = "gaudi-linter", marker = "extra == 'dev'", specifier = ">=0.4.1" },
     { name = "google-genai", specifier = ">=2.20" },
     { name = "oversteward", extras = ["vintner"], marker = "extra == 'dev'" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0" },
