@@ -11,9 +11,13 @@ service it wraps.
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from oversteward.review_input import COULD_NOT_LOOK, EXIT_COULD_NOT_LOOK, EXIT_OK
 
@@ -463,3 +467,187 @@ class TestACommitAfterAPassingVerdictIsADeltaRoundTheLedgerCounts:
         assert fourth.returncode == 1
         assert "exceeds the 3-round cap" in fourth.stderr
         assert not (tmp_path / "r4.md").exists()
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+class TestADetachedCheckoutIsCountedUnderItsRealBranch:
+    """OS#483: `branch=HEAD` in the ledger started the count again on the real branch."""
+
+    def _pushed(self, root: Path) -> None:
+        bare = root.parent / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        _git(root, "remote", "add", "origin", str(bare))
+        _git(root, "push", "-q", "origin", "master", "feature")
+        # The symbolic ref every clone has; it is not a second branch.
+        _git(root, "remote", "set-head", "origin", "feature")
+
+    def test_the_ledger_names_the_branch_and_the_next_round_on_it_is_two(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        root = repo_deleting_a_test
+        self._pushed(root)
+        _git(root, "checkout", "-q", "--detach")
+
+        first = _assemble_with(root, tmp_path / "r1.md")
+        _git(root, "checkout", "-q", "feature")
+        second = _re_review(root, tmp_path / "r2.md", _verdict_file(root))
+
+        assert first.returncode == 0, first.stderr
+        ledger = (root / ".review-rounds").read_text(encoding="utf-8")
+        assert ledger.startswith("round=1 branch=feature ") and "branch=HEAD" not in ledger
+        assert second.returncode == 0, second.stderr
+        assert "round: 2 of 3" in (tmp_path / "r2.md").read_text(encoding="utf-8")
+
+    def test_a_commit_the_branch_has_moved_past_still_names_it(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        root = repo_deleting_a_test
+        reviewed = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True)
+        (root / "later.py").write_text("L = 1\n", encoding="utf-8")
+        _git(root, "add", "later.py")
+        _git(root, "commit", "-qm", "later")
+        self._pushed(root)
+        _git(root, "checkout", "-q", "--detach", reviewed.strip())
+
+        assert _assemble_with(root, tmp_path / "r1.md").returncode == 0
+        assert (root / ".review-rounds").read_text(encoding="utf-8").startswith(
+            "round=1 branch=feature "
+        )
+
+    def test_an_unpushed_detached_commit_is_refused_and_not_counted(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        root = repo_deleting_a_test
+        _git(root, "checkout", "-q", "--detach")
+
+        result = _assemble_with(root, tmp_path / "r1.md")
+
+        assert result.returncode == EXIT_COULD_NOT_LOOK
+        assert "the checkout is detached" in result.stderr and "Traceback" not in result.stderr
+        assert not (tmp_path / "r1.md").exists() and not (root / ".review-rounds").exists()
+
+
+class TestAFailedRunLeavesNoInputThatLooksCurrent:
+    """OS#529: a stale document beside a failed run was one short step from being reviewed."""
+
+    def _stale(self, root: Path, tmp_path: Path) -> Path:
+        out = tmp_path / ".review-input.md"
+        assert _assemble_with(root, out).returncode == 0
+        assert out.exists()
+        return out
+
+    def test_a_refused_run_removes_the_earlier_document(self, repo_deleting_a_test, tmp_path):
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        assert _assemble_with(repo_deleting_a_test, out).returncode == 1
+        assert not out.exists()
+
+    def test_a_mistyped_flag_removes_it_too(self, repo_deleting_a_test, tmp_path):
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        result = _assemble_with(repo_deleting_a_test, out, "--isue", "4")
+        assert result.returncode == 2 and "unrecognized arguments" in result.stderr
+        assert not out.exists()
+
+    @pytest.mark.parametrize("extra", [(), ("--isue", "4")])
+    def test_a_document_that_cannot_be_removed_is_named_not_a_traceback(
+        self, repo_deleting_a_test, tmp_path, extra
+    ):
+        shut = tmp_path / "shut"
+        shut.mkdir()
+        out = self._stale(repo_deleting_a_test, shut)
+        shut.chmod(0o555)
+        try:
+            result = _assemble_with(repo_deleting_a_test, out, *extra)
+        finally:
+            shut.chmod(0o755)
+        assert result.returncode in (1, 2)
+        assert f"could not clear {out}" in result.stderr and "Traceback" not in result.stderr
+
+    def test_an_out_that_is_not_a_regular_file_is_never_read(self, repo_deleting_a_test, tmp_path):
+        """Reading a pipe or a terminal to see what it holds would wait forever."""
+        pipe = tmp_path / "pipe"
+        os.mkfifo(pipe)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo_deleting_a_test)]
+            + ["--base", "no-such-ref", "--no-issue", "--out", str(pipe)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert result.returncode == 1 and "merge base" in result.stderr
+
+    def test_asking_for_help_removes_nothing(self, repo_deleting_a_test, tmp_path):
+        out = self._stale(repo_deleting_a_test, tmp_path)
+        assert _assemble_with(repo_deleting_a_test, out, "--help").returncode == 0
+        assert out.exists()
+
+    def test_a_file_that_is_not_a_review_input_is_left_alone(self, repo_deleting_a_test, tmp_path):
+        self._stale(repo_deleting_a_test, tmp_path)
+        notes = tmp_path / "notes.md"
+        notes.write_text("my notes\n", encoding="utf-8")
+        assert _assemble_with(repo_deleting_a_test, notes).returncode == 1
+        assert notes.read_text(encoding="utf-8") == "my notes\n"
+
+
+class TestTheScriptRunsByItsOwnPath:
+    """OS#470: `env python` exits 127 on a machine that has only `python3`."""
+
+    def _direct(self, script: Path, path: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(script), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "PATH": path, "PYTHONPATH": ""},
+        )
+
+    def test_it_runs_where_only_python3_is_on_the_path(self, tmp_path):
+        (tmp_path / "python3").symlink_to(sys.executable)
+
+        result = self._direct(SCRIPT, str(tmp_path), "--help")
+
+        assert result.returncode == 0, result.stderr
+        assert "--previous-verdict" in result.stdout
+
+    def test_a_python_that_cannot_import_the_package_says_so_without_a_traceback(self, tmp_path):
+        alone = tmp_path / "scripts" / "review" / SCRIPT.name
+        alone.parent.mkdir(parents=True)
+        shutil.copy(SCRIPT, alone)
+        package = tmp_path / "src" / "oversteward"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+
+        result = self._direct(alone, f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")
+
+        assert result.returncode == 2
+        assert "cannot import the assembler" in result.stderr
+        assert ".venv/bin/python" in result.stderr and "Traceback" not in result.stderr
+
+
+def test_repeating_the_issue_flag_asks_for_every_issue(repo_deleting_a_test, tmp_path):
+    """`gh` is a stub that answers each issue by its own number."""
+    stub = tmp_path / "bin" / "gh"
+    stub.parent.mkdir()
+    stub.write_text(
+        '#!/bin/sh\nn="${2##*/}"\nprintf \'{"title": "ask %s", "body": "do %s"}\' "$n" "$n"\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    out = tmp_path / "r1.md"
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(repo_deleting_a_test), "--base", "master"]
+        + ["--issue", "547", "--issue", "548", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    document = out.read_text(encoding="utf-8")
+    assert "## issue-547\n" in document and "ask 547\n\ndo 547" in document
+    assert "## issue-548\n" in document and "ask 548\n\ndo 548" in document

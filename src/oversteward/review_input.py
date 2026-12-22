@@ -65,17 +65,21 @@ DELETION_LIST_UNREADABLE = (
 )
 
 #: Section order is fixed so two runs over one tree render byte-identically.
+ISSUE_SECTION = "issue"
 TEST_FILES_SECTION = "changed-test-files"
 GAUDI_SECTION = "gaudi-warn"
 PREVIOUS_VERDICT_SECTION = "previous-verdict"
 SECTION_ORDER = (
     "diff",
-    "issue",
+    ISSUE_SECTION,
     TEST_FILES_SECTION,
     "repo-doctrine",
     GAUDI_SECTION,
     PREVIOUS_VERDICT_SECTION,
 )
+
+#: Opens every document `render` makes, so a file can be recognised as one.
+DOCUMENT_TITLE = "# Review input (assembled deterministically — do not edit)"
 
 #: Heads the previous-verdict section of a delta round that follows a passing
 #: verdict (OS#564), so the reviewer knows there are no holes to verify closed:
@@ -200,7 +204,13 @@ class Collector(Protocol):
 
     def branch(self) -> str | None: ...
 
+    def remote_branches_at_head(self) -> list[str] | None: ...
+
+    def remote_branches_containing_head(self) -> list[str] | None: ...
+
     def diff(self, base: str) -> str | None: ...
+
+    def delta(self, since: str, base: str) -> str | None: ...
 
     def changed_files(self, base: str) -> list[str] | None: ...
 
@@ -236,37 +246,75 @@ def is_test_path(relpath: str) -> bool:
     return any(part in _TEST_DIR_NAMES for part in path.parts[:-1])
 
 
-def _diff_section(collector: Collector, base: str) -> Section:
-    diff = collector.diff(base)
+def reviewed_branch(collector: Collector) -> str:
+    """The branch the round count belongs to, never the literal ``HEAD`` (OS#483).
+
+    A detached checkout has no branch of its own, so its commit is looked up
+    among the remote's: the one branch whose tip it is, else the one branch
+    that carries it. The tip is asked first because a branch stacked on this
+    one carries the commit too. Anything but one answer is a refusal: a guessed
+    name would start the count again on the real branch.
+    """
+    branch = collector.branch()
+    if branch is not None:
+        return branch
+    candidates = (
+        collector.remote_branches_at_head() or collector.remote_branches_containing_head() or []
+    )
+    if len(candidates) == 1:
+        return candidates[0]
+    found = f"{len(candidates)} ({', '.join(candidates)})" if candidates else "none"
+    raise UnusableInputError(
+        "the checkout is detached, and the round count belongs to a branch. Remote branches "
+        f"holding this commit: {found}; exactly one is needed. Push the branch and fetch, or "
+        "assemble from a worktree that has it checked out."
+    )
+
+
+def _diff_section(collector: Collector, base: str, since: str | None = None) -> Section:
+    diff = collector.delta(since, base) if since else collector.diff(base)
+    against = since or base
     if diff is None:
         raise CouldNotLookError(
-            f"could not read the diff against {base!r} — check the base ref exists and is fetched"
+            f"could not read the diff against {against!r} — check the ref exists and is fetched"
         )
     if not diff.strip():
         raise CouldNotLookError(
-            f"the diff against {base!r} is empty; there is nothing to review. "
+            f"the diff against {against!r} is empty; there is nothing to review. "
             "Commit the work before assembling review input."
         )
     return Section(name="diff", body=diff, measured=True)
 
 
-def _issue_section(collector: Collector, repo: str, issue: int | None, no_issue: bool) -> Section:
-    if issue is None:
+def _issue_sections(
+    collector: Collector, repo: str, issues: Sequence[int], no_issue: bool
+) -> list[Section]:
+    """One section per issue the change closes, each measured on its own (OS#549)."""
+    numbers = list(dict.fromkeys(issues))
+    if not numbers:
         if not no_issue:
             raise CouldNotLookError(
                 "no issue number supplied. Pass --issue <n>, or --no-issue to record "
                 "deliberately that this change closes none — an omission must be a "
                 "decision, not a default."
             )
-        return Section(
-            name="issue",
-            body="No issue: the author declared this change closes none (--no-issue).",
-            measured=True,
-        )
+        return [
+            Section(
+                name=ISSUE_SECTION,
+                body="No issue: the author declared this change closes none (--no-issue).",
+                measured=True,
+            )
+        ]
+    if len(numbers) == 1:
+        return [_issue_section(collector, repo, numbers[0], ISSUE_SECTION)]
+    return [_issue_section(collector, repo, n, f"{ISSUE_SECTION}-{n}") for n in numbers]
+
+
+def _issue_section(collector: Collector, repo: str, issue: int, name: str) -> Section:
     body = collector.issue_body(repo, issue)
     if body is None:
-        return Section(name="issue", body=COULD_NOT_LOOK, measured=False)
-    return Section(name="issue", body=f"{repo}#{issue}\n\n{body}", measured=True)
+        return Section(name=name, body=COULD_NOT_LOOK, measured=False)
+    return Section(name=name, body=f"{repo}#{issue}\n\n{body}", measured=True)
 
 
 def _previous_verdict_section(
@@ -630,7 +678,7 @@ def assemble(
     *,
     repo: str,
     base: str,
-    issue: int | None,
+    issues: Sequence[int] = (),
     no_issue: bool = False,
     since: str | None = None,
     round_number: int = 1,
@@ -640,13 +688,14 @@ def assemble(
     """Gather every reviewer input in a fixed order from a fixed set of probes.
 
     A re-review (``round_number`` 2+) may name ``since``, the commit the last
-    round reviewed: the diff section then carries only the fix commits, while
+    round reviewed: the diff section then carries only what the author changed
+    since, without what a back-merge of ``base`` brought in, while
     the changed-test-files list still spans the whole branch — a reviewer
     mutates whole test modules, not hunks. The previous verdict rides along so
     the round verifies fixes instead of re-deriving findings.
     """
     _check_round(round_number, since, cap_override)
-    diff = _diff_section(collector, since or base)
+    diff = _diff_section(collector, base, since)
     changed = collector.changed_files(base)
     if changed is None:
         raise CouldNotLookError(f"could not list the files changed against {base!r}")
@@ -661,7 +710,7 @@ def assemble(
     deleted = None if reported_deletions is None else frozenset(reported_deletions)
     sections = (
         diff,
-        _issue_section(collector, repo, issue, no_issue),
+        *_issue_sections(collector, repo, issues, no_issue),
         _test_files_section(collector, base, changed, deleted),
         _doctrine_section(collector),
         _gaudi_section(collector, changed, deleted),
@@ -704,18 +753,19 @@ def render(assembled: AssembledInput) -> str:
     """
     unmeasured = assembled.unmeasured
     header = [
-        "# Review input (assembled deterministically — do not edit)",
+        DOCUMENT_TITLE,
         "",
         f"repo: {assembled.repo}",
         f"base: {assembled.base}",
         f"round: {assembled.round_number} of {MAX_ROUNDS}",
         (
             f"since: {assembled.since} — the diff below is only what changed since the "
-            "last round; the test files are whole"
+            "last round, without what a back-merge of the base brought in; the test files "
+            "are whole"
             if assembled.since
             else "since: (none — the diff below is the whole change from base)"
         ),
-        f"sections: {', '.join(SECTION_ORDER)}",
+        f"sections: {', '.join(section.name for section in assembled.sections)}",
         *_visibility_lines(assembled.visibility),
     ]
     if assembled.cap_override:

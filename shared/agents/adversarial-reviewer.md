@@ -32,7 +32,7 @@ You are given **one file**, produced by
 | section | what it is |
 |---|---|
 | `diff` | the change, from the merge base — not a summary |
-| `issue` | the issue body, or an explicit "no issue" decision |
+| `issue` | the issue body, or an explicit "no issue" decision; a change closing several has one `issue-<n>` section each |
 | `changed-test-files` | every changed test module **in full**, plus conftest |
 | `repo-doctrine` | the repo's `CLAUDE.md` |
 | `gaudi-warn` | `gaudi check --severity warn --format json` on the changed files |
@@ -40,7 +40,9 @@ You are given **one file**, produced by
 
 The header names the **round** (`round: N of 3`) and, on a re-review, the
 commit the last round reviewed (`since: <sha>`): the `diff` section then holds
-only what changed since, while the test files are still whole. **A re-review
+only what the author changed since, without what a back-merge of the base
+brought in, while the test files are still whole. Where that merge conflicted,
+the section says so first and shows each resolution. **A re-review
 verifies the fixes to the previous findings and looks for what those fixes
 broke; it does not re-derive the first round.**
 

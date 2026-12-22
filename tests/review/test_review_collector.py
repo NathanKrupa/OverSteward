@@ -127,7 +127,7 @@ class TestAnOldGaudiThatCannotParseAFileIsUnmeasured:
             ["git", "-C", str(repo), "commit", "-qm", "pep758"], check=True, capture_output=True
         )
         collector = ShellCollector(repo, gaudi=gaudi_binary())
-        result = assemble(collector, repo="o/r", base="master", issue=None, no_issue=True)
+        result = assemble(collector, repo="o/r", base="master", no_issue=True)
         section = next(s for s in result.sections if s.name == GAUDI_SECTION)
         assert not section.measured
         assert "money.py" in section.reason
