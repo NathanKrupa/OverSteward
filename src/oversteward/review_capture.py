@@ -9,6 +9,11 @@ running in the background", exit 0, no ``reviewer-verdict`` fence, and left a
 live mutant in its ``<worktree>.review`` scratch copy. That launch was billed
 and certified nothing: a **blind round**.
 
+A capture taken while the reviewer still works has no fence either, and is not
+one. While a run record in the worktree names a live reviewer
+(:mod:`oversteward.review_run`), nothing is recorded, restored or removed
+(OS#864). A review launched without a record is judged by its capture alone.
+
 This module tells the two apart and, for a blind round, does the recovery in a
 fixed order, each step only after the one before it held:
 
@@ -38,12 +43,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from oversteward.review_run import Host, UnreadableRunError, running
 from oversteward.review_verdict import MalformedVerdictError, has_verdict_block, parse_verdict
 
 EXIT_VERDICT = 0
 EXIT_STOP = 2
 EXIT_BLIND = 3
 EXIT_SECOND_BLIND = 4
+EXIT_STILL_RUNNING = 5
 
 #: The reviewer's scratch copy is the author's worktree path plus this suffix
 #: (`shared/agents/adversarial-reviewer.md`).
@@ -89,7 +96,11 @@ def doctor_teardown(scratch: Path, primary: Path) -> int:
 
 
 def check_capture(
-    capture: Path, *, git: Git = run_git, teardown: Teardown = doctor_teardown
+    capture: Path,
+    *,
+    git: Git = run_git,
+    teardown: Teardown = doctor_teardown,
+    host: Host | None = None,
 ) -> Outcome:
     """Whether ``capture`` holds a verdict; for a blind round, the recovery's outcome."""
     named = CAPTURE_NAME.match(capture.name)
@@ -109,6 +120,16 @@ def check_capture(
         except MalformedVerdictError as exc:
             return Outcome(EXIT_STOP, f"the reviewer-verdict fence cannot be read: {exc}")
         return Outcome(EXIT_VERDICT, f"{verdict.verdict}, {verdict.findings} finding(s).")
+    try:
+        live = running(capture.parent, host=host)
+    except UnreadableRunError as exc:
+        return Outcome(EXIT_STOP, f"cannot tell whether the reviewer has finished: {exc}.")
+    if live:
+        return Outcome(
+            EXIT_STILL_RUNNING,
+            f"the reviewer has not finished ({', '.join(live)}). Nothing was recorded or "
+            "removed: wait for it with review_run.py, then capture and check again.",
+        )
     return _blind_round(capture, named, text, git=git, teardown=teardown)
 
 
