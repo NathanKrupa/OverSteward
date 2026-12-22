@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from oversteward.ci_red.rerun import RUN_READS, boolean_inputs, dispatchable, skip_input
+from oversteward.ci_red.rerun import RUN_READS
 from oversteward.ci_red.sources import (
     JobInfo,
     PrInfo,
@@ -19,6 +19,13 @@ from oversteward.ci_red.sources import (
     RunInfo,
     SourceUnavailableError,
     Target,
+)
+from oversteward.ci_red.workflow_file import (
+    bars_dispatch,
+    boolean_inputs,
+    dispatchable,
+    skip_input,
+    undispatchable_jobs,
 )
 from oversteward.ci_red.triage import VerdictStore, record
 from oversteward.ci_red.workflows import GithubWorkflows
@@ -378,6 +385,68 @@ def test_a_red_run_that_lists_no_jobs_is_refused(store, capsys):
     assert run_rerun(with_jobs(), workflows, store, flags=ALLOW) == 0
 
 
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        (JobInfo(1, "ci", "", 9),),
+        (RAN, JobInfo(1, "slow-job", "", 0)),
+        (SLOW, JobInfo(1, "ci", "", 9)),
+    ],
+    ids=["only-job", "beside-a-finished-one", "beside-a-skipped-one"],
+)
+def test_a_red_run_that_has_not_finished_is_refused(store, capsys, jobs):
+    """GitHub gives an unfinished job no conclusion, so it cannot be read as "not skipped"."""
+    workflows = FakeWorkflows(blob=SKIP_SLOW)
+    assert run_rerun(with_jobs(*jobs), workflows, store) == 1
+    name = next(job.name for job in jobs if not job.conclusion)
+    expected = f"run {RED_RUN} has not finished {name}, so which jobs it skips is unknown"
+    _assert_refused(capsys, workflows, expected)
+    assert run_rerun(with_jobs(*jobs), workflows, store, flags=ALLOW) == 0
+
+
+#: grantspider's shape: a job a dispatch can start and an input keeps out, and a job only
+#: the schedule starts.
+TWO_SKIPPED = (
+    b"on:\n  workflow_dispatch:\n    inputs:\n      skip_slow_job:\n        type: boolean\n"
+    b"jobs:\n"
+    b"  slow-job:\n    if: github.event_name == 'schedule' || !inputs.skip_slow_job\n"
+    b"  alert:\n    name: heavy\n    if: always() && github.event_name == 'schedule'\n"
+)
+
+
+def test_a_job_only_another_event_starts_is_no_reason_to_refuse(store):
+    workflows = FakeWorkflows(blob=TWO_SKIPPED)
+    assert run_rerun(with_jobs(RAN, SLOW, OTHER), workflows, store) == 0
+    assert workflows.inputs == [{"skip_slow_job": "true"}]
+
+
+def test_a_job_that_cannot_be_dispatched_is_known_by_the_name_a_run_lists():
+    assert undispatchable_jobs(TWO_SKIPPED) == {"heavy"}
+    assert undispatchable_jobs(b"jobs:\n  a:\n    if: github.event_name == 'push'\n") == {"a"}
+    assert undispatchable_jobs(b"on: push\n") == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("condition", "barred"),
+    [
+        ("github.event_name == 'schedule'", True),
+        ("${{ github.event_name == 'schedule' }}", True),
+        ("${{ !cancelled() && github.event_name == 'pull_request' && (a || b) }}", True),
+        ("github.ref != 'a||b' && github.event_name == 'push'", True),
+        ("github.event_name == 'workflow_dispatch'", False),
+        ("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", False),
+        ("github.event_name == 'schedule' && a || b", False),
+        ("github.ref == 'a && github.event_name == ''push'' && b'", False),
+        ("!(a && github.event_name == 'push' && b)", False),
+        ("github.event_name != 'push'", False),
+        (None, False),
+        (True, False),
+    ],
+)
+def test_only_a_required_other_event_bars_a_dispatch(condition, barred):
+    assert bars_dispatch(condition) is barred
+
+
 def test_jobs_that_cannot_be_read_dispatch_nothing_whatever_the_flag(store, capsys):
     source, workflows = FakeSource(merged()), FakeWorkflows()
     source.jobs = SourceUnavailableError("HTTP 502")
@@ -395,7 +464,7 @@ def test_jobs_that_cannot_be_read_dispatch_nothing_whatever_the_flag(store, caps
         (b"on: workflow_dispatch\n", set()),
         (b"on: [workflow_dispatch]\n", set()),
         (b"on:\n  workflow_dispatch:\n    inputs:\n      skip_slow_job:\n", set()),
-        (b"on:\n  workflow_call:\n    inputs:\n      skip_slow_job:\n        type: boolean\n", set()),
+        (SKIP_SLOW.replace(b"workflow_dispatch", b"workflow_call"), set()),
     ],
     ids=["boolean", "string", "no-inputs", "scalar", "list", "untyped", "another-trigger"],
 )
@@ -417,6 +486,7 @@ def test_the_quick_path_comes_before_rerun_in_the_help_and_the_sweep_doc(capsys)
     entry = next(line for line in text.splitlines() if line.startswith("- **CI red**"))
     assert entry.index("gh run rerun <run> --failed") < entry.index("ci_red.py rerun <repo>#<n>")
     assert "--allow-skipped-jobs" in entry
+    assert "one skipped because a job it needs failed will run" in entry
 
 
 # --- the temporary branch ---------------------------------------------------------

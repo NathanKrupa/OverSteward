@@ -4,9 +4,9 @@
 """Re-run a ci-red issue's CI after GitHub orphaned the run that would have cleared it (OS#702).
 
 **Not the first thing to try.** While the red run still exists and nothing was
-wrong at its commit, ``gh run rerun <run> --failed`` runs only its failed jobs,
-under the event that started it, and ``ci_red.py record <key> green --ref <run>``
-accepts the result. ``rerun`` is for a red run GitHub has lost.
+wrong at its commit, ``gh run rerun <run> --failed`` runs its failed jobs and the
+jobs that need them, under the event that started it, and
+``ci_red.py record <key> green --ref <run>`` accepts the result. ``rerun`` is for a red run GitHub has lost.
 
 ``green`` and ``fixed-in-place`` close an issue only on a successful run of the
 red run's workflow at one particular commit. When GitHub loses that run, this
@@ -21,9 +21,11 @@ the issue names no PR) the tested commit, which ``green`` accepts.
 **Which jobs.** A dispatch is another event, so it can start a job whose ``if:``
 kept it out of the red run, and ``green`` waits for the whole run. On 2026-11-20
 one such job, about four hours long, held a line shut (OS#770). So the red run's
-skipped jobs are read first, and each is a refusal without ``allow_skipped``.
-One exception: where the workflow, at the commit dispatched, declares a boolean
-input ``skip_<job>``, the dispatch passes ``true`` for it and that job stays out.
+skipped jobs are read first, and each is a refusal without ``allow_skipped``. A run
+that lists no jobs, or one still unfinished, is refused the same way: what it
+skipped is not known. Two kinds of skipped job are no reason to refuse, by the
+workflow at the commit dispatched: one whose ``if:`` requires another event, and one
+with a declared boolean input ``skip_<job>``, for which the dispatch passes ``true``.
 
 **How.** A workflow is dispatched on a branch, so ``ci-verify-<n>`` is created
 at that commit and the workflow is dispatched on it. Once the new run is seen,
@@ -40,12 +42,9 @@ skipped job may be left for the dispatch to start (unless allowed), and
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
-
-import yaml
+from typing import Protocol
 
 from .sources import SourceUnavailableError, Target
 from .triage import (
@@ -59,6 +58,13 @@ from .triage import (
     follows,
     swept_issue,
 )
+from .workflow_file import (
+    DISPATCH_TRIGGER,
+    boolean_inputs,
+    dispatchable,
+    skip_input,
+    undispatchable_jobs,
+)
 
 BRANCH_PREFIX = "ci-verify-"
 #: How often, and how many seconds apart, the new run is looked for after the dispatch.
@@ -67,7 +73,6 @@ RUN_READ_INTERVAL = 3.0
 
 REF_DELETED = "deleted"
 REF_ALREADY_GONE = "already gone"
-DISPATCH_TRIGGER = "workflow_dispatch"
 CONCLUSION_SKIPPED = "skipped"
 ALLOW_SKIPPED_FLAG = "--allow-skipped-jobs"
 
@@ -139,63 +144,24 @@ def verdict_commit(issue: CiRedIssue, target: Target, source: CiRedSource) -> tu
     return VERDICT_GREEN, issue.tested_sha
 
 
-def _triggers(workflow: Any) -> Any:
-    """The workflow's ``on:``, which YAML 1.1 reads as the key ``True``."""
-    if not isinstance(workflow, dict):
-        return None
-    return workflow.get("on", workflow.get(True))
-
-
-def _read_triggers(blob: bytes) -> Any:
-    try:
-        return _triggers(yaml.safe_load(blob))
-    except yaml.YAMLError as exc:
-        raise CiRedUnreadable("the workflow file is not YAML") from exc
-
-
-def dispatchable(blob: bytes) -> bool:
-    """Whether a workflow file declares the ``workflow_dispatch`` trigger."""
-    triggers = _read_triggers(blob)
-    if isinstance(triggers, str):
-        return triggers == DISPATCH_TRIGGER
-    if isinstance(triggers, (list, dict)):
-        return DISPATCH_TRIGGER in triggers
-    return False
-
-
-def boolean_inputs(blob: bytes) -> frozenset[str]:
-    """The boolean inputs a workflow file's ``workflow_dispatch`` trigger declares."""
-    triggers = _read_triggers(blob)
-    dispatch = triggers.get(DISPATCH_TRIGGER) if isinstance(triggers, dict) else None
-    inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
-    if not isinstance(inputs, dict):
-        return frozenset()
-    return frozenset(
-        str(name)
-        for name, spec in inputs.items()
-        if isinstance(spec, dict) and spec.get("type") == "boolean"
-    )
-
-
-def skip_input(job: str) -> str:
-    """The input that keeps ``job`` out of a dispatch: ``neon-tests`` → ``skip_neon_tests``."""
-    return "skip_" + re.sub(r"[^a-z0-9]+", "_", job.lower()).strip("_")
-
-
 def _dispatch_inputs(
     source: CiRedSource, target: Target, issue: CiRedIssue, blob: bytes, allow_skipped: bool
 ) -> dict[str, str]:
-    """The inputs that keep the red run's skipped jobs out; a job none can keep out is refused."""
+    """The inputs that keep the red run's skipped jobs out; one a dispatch may start is refused."""
     jobs = _read(lambda: source.run_jobs(target.full_name, issue.red_run))
     declared = boolean_inputs(blob)
     skipped = [job.name for job in jobs if job.conclusion == CONCLUSION_SKIPPED]
-    startable = [name for name in skipped if skip_input(name) not in declared]
-    if not allow_skipped and (startable or not jobs):
-        found = (
-            f"skipped {', '.join(startable)}, which a dispatch may run"
-            if jobs
-            else "lists no jobs, so which it skipped is unknown"
-        )
+    barred = undispatchable_jobs(blob)
+    startable = [n for n in skipped if skip_input(n) not in declared and n not in barred]
+    unfinished = [job.name for job in jobs if not job.conclusion]
+    found = ""
+    if not jobs:
+        found = "lists no jobs, so which it skipped is unknown"
+    elif unfinished:
+        found = f"has not finished {', '.join(unfinished)}, so which jobs it skips is unknown"
+    elif startable:
+        found = f"skipped {', '.join(startable)}, which a dispatch may run"
+    if found and not allow_skipped:
         raise RerunRefused(
             f"{issue.key}: run {issue.red_run} {found}. If nothing was wrong at its commit, "
             f"re-run its failed jobs instead: gh run rerun {issue.red_run} --failed --repo "

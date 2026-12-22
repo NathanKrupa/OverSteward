@@ -26,6 +26,11 @@ so no repo is written into the code.
 
 `green` still needs the whole run (Nathan, 2026-11-21).
 
+The review ran the first version on grantspider's real red runs, and it refused every one: a second job,
+which only the schedule starts, is skipped on every pull request too. `rerun` now reads each job's `if:`
+and leaves out a job that requires another event. The review also found that a run still unfinished read
+as one that had skipped nothing; it is now refused.
+
 ## What worked
 
 - [tooling] Reading the input from the workflow at the dispatched commit covers commits older than the input, where GitHub documents a 422.
@@ -36,6 +41,7 @@ so no repo is written into the code.
 
 ## What was learned
 
+- [tooling] Before calling an exemption done, run it on the repo it was written for: the fixture held one skipped job, the real run two → promote: memory
 - [tooling] A command that re-creates work under a different trigger must say what else that trigger starts → promote: none
 
 ## Tools
@@ -44,5 +50,5 @@ so no repo is written into the code.
 
 ## Open threads
 
-- A workflow with a job that is skipped on every pull request will need the flag on every `rerun`,
-  unless it declares a `skip_<job>` input.
+- aigranthelper's `ci-heavy` is skipped on a PR into `staging` and starts on a dispatch, so a `rerun`
+  there needs the flag until its workflow declares a `skip_ci_heavy` input.
