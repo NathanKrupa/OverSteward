@@ -33,6 +33,7 @@ class TestSweep:
 
         report = sweep(
             [_GS, _AG],
+            deployments=lambda *_: (),
             reader=_reader(
                 {
                     "grantspider": (ServiceState("grantspider", "web", "SUCCESS", False),),

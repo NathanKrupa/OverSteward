@@ -63,7 +63,7 @@ def _judge(
         # Only a running, completed or in-flight deployment, created no more than the row's max
         # age ago and no more than five minutes ahead of this clock, waits; any other is NO ROW.
         age = now - state.deployed_at if state.deployed_at is not None else None
-        sound = state.health in (Health.RUNNING, Health.COMPLETED, Health.IN_FLIGHT)
+        sound = state.serving_health in (Health.RUNNING, Health.COMPLETED, Health.IN_FLIGHT)
         if sound and age is not None and -_CLOCK_SKEW <= age <= timedelta(hours=beat.max_age_hours):
             minutes = round(age.total_seconds() / 60)
             return _state(project, beat, None, f"deployment {minutes} min old, no run yet")

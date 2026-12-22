@@ -24,6 +24,7 @@ from oversteward.judge.extract import visible_text
 from oversteward.judge.models import (
     NO_USAGE,
     CompareTally,
+    Judgement,
     JudgeReadError,
     Manifest,
     PageText,
@@ -237,7 +238,7 @@ def _tally_pair(
             )
             budget.record(usage)
             # The judge answered about presentation order; map it back to the pair.
-            counts.add(verdict.flipped if swapped else verdict)
+            counts.add(verdict.flipped if swapped else verdict, shown_first="b" if swapped else "a")
     return counts.tally(a.url, b.url, grounded=facts is not None)
 
 
@@ -256,6 +257,10 @@ def _pair_facts_chars(facts: tuple[Mapping, Mapping] | None) -> int:
     return 0 if facts is None else sum(_facts_chars(side) for side in facts)
 
 
+#: What a winner is called once the verdict is mapped back to the pair.
+_SIDES = {Winner.FIRST: "a", Winner.SECOND: "b", Winner.TIE: "tie"}
+
+
 @dataclass
 class _PairCounts:
     """One pair's judgements, accumulated after each is mapped back to pair order."""
@@ -264,8 +269,10 @@ class _PairCounts:
     per_question: dict[str, dict[Winner, int]] = field(default_factory=dict)
     a_claims: list[str] = field(default_factory=list)
     b_claims: list[str] = field(default_factory=list)
+    judgements: list[Judgement] = field(default_factory=list)
 
-    def add(self, verdict: Verdict) -> None:
+    def add(self, verdict: Verdict, *, shown_first: str) -> None:
+        self.judgements.append(Judgement(shown_first, _SIDES[verdict.winner], verdict.reason))
         self.wins[verdict.winner] += 1
         for name, pick in verdict.preferences.items():
             self.per_question.setdefault(name, dict.fromkeys(Winner, 0))[pick] += 1
@@ -289,6 +296,7 @@ class _PairCounts:
                 if grounded
                 else ()
             ),
+            judgements=tuple(self.judgements),
         )
 
 

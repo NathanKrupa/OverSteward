@@ -8,6 +8,11 @@ The Sentry sweep answers *"what errored"*. Nothing answered *"what is still
 running"* — a crashed Railway service emits no Sentry issue, so `embedding` sat
 CRASHED for two days while the morning sweep reported inbox zero (OS#353).
 
+Each service is judged on the deployment that is serving and on any newer one
+(OS#430): a new deployment that failed is down although the old one still serves,
+one that is building is in flight, and the last line names the commit each
+project serves.
+
 Exit codes carry meaning and must not be collapsed:
 
 * **0** — a measured answer, whether or not anything is down.

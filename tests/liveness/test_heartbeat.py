@@ -22,6 +22,11 @@ BEAT = Heartbeat(
     bad_verdicts=("unreadable", "unconfigured"),
 )
 PROJECT = ProjectRef(name="threepio", project_id="pid-3", heartbeats=(BEAT,))
+def swept(projects, **kwargs):
+    """A sweep in which no service has a deployment newer than the one it serves."""
+    return sweep(projects, deployments=lambda *_a: (), **kwargs)
+
+
 CRON = ServiceState("threepio", "send-cap", "SUCCESS", True, deployment_id="dep-1")
 
 
@@ -106,7 +111,7 @@ def test_a_log_that_cannot_be_read_is_could_not_look():
 
 
 def test_the_sweep_reads_heartbeats_and_reports_them_as_findings():
-    report = sweep(
+    report = swept(
         [PROJECT],
         reader=lambda *_a: (CRON,),
         log_reader=reader_of([row(ts="2026-12-14T10:00:00-05:00")]),
@@ -119,14 +124,14 @@ def test_the_sweep_reads_heartbeats_and_reports_them_as_findings():
 
 
 def test_a_healthy_heartbeat_is_counted_in_the_clean_summary():
-    report = sweep([PROJECT], reader=lambda *_a: (CRON,), log_reader=reader_of([row()]), now=NOW)
+    report = swept([PROJECT], reader=lambda *_a: (CRON,), log_reader=reader_of([row()]), now=NOW)
     assert report.heartbeat_findings == ()
     assert "1 heartbeat(s) checked" in render(report)
 
 
 def test_a_project_without_heartbeats_reads_no_log():
     read = reader_of([])
-    sweep([ProjectRef(name="gs", project_id="pid-1")], reader=lambda *_a: (), log_reader=read, now=NOW)
+    swept([ProjectRef(name="gs", project_id="pid-1")], reader=lambda *_a: (), log_reader=read, now=NOW)
     assert read.calls == []
 
 
@@ -172,7 +177,7 @@ def test_the_real_registry_watches_the_send_cap_cron():
 
 def test_a_healthy_heartbeat_still_prints_its_age_beside_other_findings():
     down = ServiceState("threepio", "twenty-server", "CRASHED", False)
-    report = sweep(
+    report = swept(
         [PROJECT], reader=lambda *_a: (CRON, down), log_reader=reader_of([row()]), now=NOW
     )
     text = render(report)
@@ -212,7 +217,7 @@ def test_a_row_without_a_verdict_is_a_bad_row():
     ],
 )
 def test_every_heartbeat_problem_reaches_the_findings_headline(states, messages, problem):
-    report = sweep([PROJECT], reader=lambda *_a: states, log_reader=reader_of(messages), now=NOW)
+    report = swept([PROJECT], reader=lambda *_a: states, log_reader=reader_of(messages), now=NOW)
     assert [b.problem for b in report.heartbeat_findings] == [problem]
     text = render(report)
     assert f"threepio/send-cap  {problem}" in text

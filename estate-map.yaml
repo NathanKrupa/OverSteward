@@ -2358,8 +2358,8 @@ capabilities:
     - .claude/skills/kaizen/
     - .claude/skills/skill-miner/
   entry_points: [scripts/dream.py, /kaizen, scripts/skill_miner.py]
-  current_shape: 'The largest package: dream/ is 17 modules and 5,395 lines; skills/ (621) and trajectory_tags.py
-    (327) sit beside it. Runs on a systemd timer (`shared/scripts/dream/dream-cycle.timer`), under one run
+  current_shape: 'The largest package: dream/ is 17 modules and 5,636 lines; skills/ (621) and trajectory_tags.py
+    (469) sit beside it. Runs on a systemd timer (`shared/scripts/dream/dream-cycle.timer`), under one run
     lock per machine (`~/.claude/dream_run.lock`, OS#690). Each run closes with a store-health line: the dangling-link
     queue and store size against a ceiling (OS#692). A correction pass re-checks the Laws and Habits least recently
     reinforced or checked, with path and issue evidence: confirmed, unverified and conflict verdicts go to a closing-row
@@ -2458,7 +2458,7 @@ capabilities:
       scripts/design_bench.py]
   entry_points: [scripts/page_judge.py, scripts/design_bench.py]
   liabilities: [L-REV-1]
-  current_shape: judge/ (9 modules, 1,699 lines), probe/ (5, 406) and bench/ (6, 514).
+  current_shape: judge/ (9 modules, 1,726 lines), probe/ (5, 406) and bench/ (6, 514).
   target_shape: hold
 - id: os.railway-cron
   kind: code

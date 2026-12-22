@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -444,3 +445,50 @@ class TestTheExampleManifest:
         for a, b in manifest.pairs:
             assert a in manifest.ground_truth
             assert b in manifest.ground_truth
+
+
+class _SaysWhy(FakeJudge):
+    """Prefers the page at ``best`` wherever it is shown, and numbers its reasons."""
+
+    best: str | None = _A
+
+    def compare(self, a, b, **kwargs):
+        verdict, usage = super().compare(a, b, **kwargs)
+        winner = {a.url: Winner.FIRST, b.url: Winner.SECOND}.get(self.best, Winner.TIE)
+        return replace(verdict, winner=winner, reason=f"reason {len(self.compared)}"), usage
+
+
+class TestEachJudgementsReason:
+    """OS#431: a tally says which page won, and only the reasons say why."""
+
+    def _written(self, tmp_path, judge) -> dict:
+        manifest = _manifest_file(tmp_path)
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8").replace("samples: 1", "samples: 2"),
+            encoding="utf-8",
+        )
+        assert _run(["compare", str(manifest)], tmp_path, judge) == _EXIT_OK
+        (report,) = (tmp_path / "out").glob("*.json")
+        return json.loads(report.read_text(encoding="utf-8"))["tallies"][0]
+
+    def test_the_json_carries_every_reason_with_the_page_shown_first(self, tmp_path):
+        """The winner is mapped back to the pair; "first" inside a reason is not."""
+        tally = self._written(tmp_path, _SaysWhy())
+        assert tally["judgements"] == [
+            {"shown_first": "a", "winner": "a", "reason": "reason 1"},
+            {"shown_first": "b", "winner": "a", "reason": "reason 2"},
+            {"shown_first": "a", "winner": "a", "reason": "reason 3"},
+            {"shown_first": "b", "winner": "a", "reason": "reason 4"},
+        ]
+        assert (tally["a_wins"], tally["samples"]) == (4, 4)
+
+    def test_position_bias_shows_as_a_winner_that_follows_the_order(self, tmp_path):
+        tally = self._written(tmp_path, FakeJudge())
+        assert [(j["shown_first"], j["winner"]) for j in tally["judgements"]] == [
+            ("a", "a"), ("b", "b"), ("a", "a"), ("b", "b"),
+        ]  # fmt: skip
+
+    def test_a_tie_is_a_judgement_with_a_reason_too(self, tmp_path):
+        judge = _SaysWhy()
+        judge.best = None
+        assert {j["winner"] for j in self._written(tmp_path, judge)["judgements"]} == {"tie"}

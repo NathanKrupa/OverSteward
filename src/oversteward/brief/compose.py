@@ -225,7 +225,11 @@ def _urgent_line(
     is_open: Callable[[KnownIssue], bool],
     read_line: Callable[[], str],
 ) -> str:
-    line = f"Railway: {state.project} / {state.name} is {state.status or 'in an unknown state'}"
+    newer = state.overriding
+    status = (newer.status if newer else state.status) or "in an unknown state"
+    line = f"Railway: {state.project} / {state.name} is {status}"
+    if newer is not None:
+        line += " (a new deployment; the previous one still serves)"
     if issue is None:
         return line
     miss = _signature_miss(issue, read_line)
