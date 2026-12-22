@@ -64,7 +64,9 @@ _ERROR_NAME = re.compile(
     r"(?<![\w.])((?:[a-z_][a-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*(?:Error|Exception))\b"
 )
 
-#: What :class:`GithubIssueStates` returns for an issue GitHub answers 404 for.
+#: What :class:`GithubIssueStates` returns for an issue that never existed (404) or was
+#: deleted (410). GitHub gives 410 for a repository with issues turned off as well, and
+#: that says nothing about the issue, so the answer must say "deleted".
 STATE_MISSING = "missing"
 
 
@@ -236,6 +238,8 @@ class GithubIssueStates:
         except NotFoundError:
             return STATE_MISSING
         except (GhError, ValueError) as exc:
+            if "HTTP 410" in str(exc) and "deleted" in str(exc):
+                return STATE_MISSING
             raise IssueStateUnavailableError(f"{repo}#{number}: {exc}") from exc
         if not isinstance(payload, dict):
             raise IssueStateUnavailableError(f"{repo}#{number}: gh returned no issue object")

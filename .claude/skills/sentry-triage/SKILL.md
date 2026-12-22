@@ -1,6 +1,6 @@
 ---
 name: sentry-triage
-description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
+description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, or whose filed issue has closed, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
 ---
 
 # /sentry-triage — every Sentry issue read, none left unread

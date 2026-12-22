@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from oversteward.board.client import GhError
 from oversteward.sentry.render import render_record, render_sweep
 from oversteward.sentry.triage import TriageStore, record, sweep
-from oversteward.stage_health.sources import IssueStateUnavailableError
+from oversteward.stage_health.sources import GithubIssueStates, IssueStateUnavailableError
 
 from .fakes import AG_1, AG_2, GS_9, FakeIssueStates, one_issue_sentry, two_project_sentry
 from .test_sentry_triage_cli import CLEAN_LINE, SWEEP, _load_cli
@@ -134,6 +135,19 @@ def test_the_sweep_raises_rather_than_leaving_the_issue_out(store):
 
 
 # --- the way out --------------------------------------------------------------
+
+
+def test_a_deleted_issue_does_not_block_the_sweep(store, capsys):
+    _filed(store, a="AG#10")
+
+    def gh(_args: list[str]) -> dict:
+        raise GhError("gh: This issue was deleted (HTTP 410)")
+
+    code = cli.main(SWEEP, client_factory=one_issue_sentry, store=store,
+                    issue_states=GithubIssueStates(run=gh))
+    assert code == cli.EXIT_OK
+    assert "AG#10 does not exist" in capsys.readouterr().out
+    assert list(store.pending()) == [AG_1]
 
 
 def test_a_lapsed_issue_can_be_recorded_fixed_and_resolved(store, capsys):

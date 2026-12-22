@@ -289,7 +289,7 @@ def record(
     ref: str,
     when: datetime,
 ) -> LedgerEntry:
-    """Rule on one issue, so the next sweep no longer offers it.
+    """Rule on one issue. The next sweep leaves it out, unless a ``filed`` ref names no open issue.
 
     The issue's metadata comes from the pending snapshot rather than a fresh
     fetch, so a verdict can still be recorded after the issue was resolved in

@@ -628,6 +628,13 @@ def test_github_issue_states_map_404_to_missing_and_failures_to_unavailable() ->
 
     assert GithubIssueStates(run=answer({"state": "closed"}))("o/r", 1) == "closed"
     assert GithubIssueStates(run=answer(NotFoundError("HTTP 404")))("o/r", 1) == "missing"
+    deleted = GhError("gh: This issue was deleted (HTTP 410)")
+    assert GithubIssueStates(run=answer(deleted))("o/r", 1) == "missing"
+    issues_off = GhError("gh: Issues has been disabled in this repository (HTTP 410)")
+    with pytest.raises(IssueStateUnavailableError):
+        GithubIssueStates(run=answer(issues_off))("o/r", 1)
+    with pytest.raises(IssueStateUnavailableError):
+        GithubIssueStates(run=answer(GhError("gh: a deleted branch (HTTP 502)")))("o/r", 1)
     with pytest.raises(IssueStateUnavailableError):
         GithubIssueStates(run=answer(GhError("HTTP 502")))("o/r", 1)
     with pytest.raises(IssueStateUnavailableError):

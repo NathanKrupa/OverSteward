@@ -6,7 +6,7 @@ issues:
   - oversteward#856
   - oversteward#913
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory — A filed Sentry verdict lapses with its issue, and a north-star line counts in the docs' words
@@ -39,6 +39,12 @@ I ran both against real data, read-only and with no verdict recorded. Six Sentry
 issues came back, each because its filed issue had closed. Over seven days of
 merged PRs in the repo with a scorecard, the old rule counted 1 of 79 as naming a
 row and the new one counts 36, with 5 lines in the unmatched group.
+
+**Review.** One round. GitHub answers 410 rather than 404 for a deleted issue, so
+one deleted issue would have stopped every sweep with no way to clear it. The
+shared reader now calls a deleted issue missing, for the stage-health sweep too.
+Three parts of the matcher's pattern had no test, and two sentences were out of
+date. All fixed.
 
 ## What worked
 
