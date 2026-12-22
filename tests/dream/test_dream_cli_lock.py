@@ -315,6 +315,83 @@ def test_a_failed_finalize_keeps_the_lock(paths, capsys, monkeypatch) -> None:
     assert [r["event"] for r in _rows(paths)] == ["started"]
 
 
+def _write_laws(store: Path, count: int) -> None:
+    """``count`` one-line laws; 191 fill the 200-line layer exactly."""
+    for i in range(count):
+        note = f"---\nname: law-{i}\ndescription: order {i}\nmetadata:\n  type: user\n---\nbody\n"
+        (store / f"law-{i:03d}.md").write_text(note)
+
+
+@pytest.mark.parametrize("inside_a_run", [False, True])
+def test_an_over_budget_supersede_releases_only_a_lock_it_took(paths, capsys, inside_a_run) -> None:
+    _write_laws(paths["store"], 195)
+    cli = _dream_cli()
+    if inside_a_run:
+        assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0
+    argv = ["supersede", "law-007", "no successor", "--store", str(paths["store"])]
+
+    assert cli.main([*argv, *_lock_args(paths)]) == 1
+
+    assert "dream: Standing Orders layer is " in capsys.readouterr().err
+    assert (paths["lock"].read_bytes() != b"") is inside_a_run
+    events = [r["event"] for r in _rows(paths)]
+    assert events == (["started"] if inside_a_run else ["started", "ended"])
+
+
+def test_an_over_budget_finalize_refuses_and_its_retry_commits_the_demotion(
+    paths, capsys, monkeypatch
+) -> None:
+    """The skill's over-budget procedure through the CLI: refuse, demote, finalize again."""
+    _init_git_repo(paths["store_repo"])
+    cli = _dream_cli()
+    assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0
+    held = paths["lock"].read_bytes()
+    _write_laws(paths["store"], 192)
+    commit = mock.MagicMock(wraps=cycle.commit_store)
+    monkeypatch.setattr(cycle, "commit_store", commit)
+
+    capsys.readouterr()
+    assert _finalize_with_one_transcript(cli, paths) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("dream: Standing Orders layer is ")
+    assert "201 lines against a 200-line budget (over by 1)" in captured.err
+    assert "Traceback" not in captured.err
+    commit.assert_not_called()
+    assert paths["lock"].read_bytes() == held
+    assert not paths["ledger"].exists()
+    assert not (paths["store"] / "MEMORY.md").exists()
+
+    demoted = paths["store"] / "law-007.md"
+    demoted.write_text(demoted.read_text().replace("metadata:\n", "metadata:\n  tier: model\n"))
+    argv = _argv("finalize", paths)
+    results = _write(paths["tmp"] / "demoted.json", {"written_paths": [str(demoted)]})
+    argv[argv.index("--results") + 1] = results
+    message = "dream: consolidate memory (0 sessions) [skip ci]\n\n- law-007.md: shipped"
+    assert cli.main([*argv, "--message", message, *_lock_args(paths)]) == 0
+
+    log = ["git", "log", "-1", "--format=%B", "--name-only"]
+    shown = subprocess.run(
+        log, cwd=paths["store_repo"], check=True, capture_output=True, text=True
+    ).stdout
+    assert "- law-007.md: shipped" in shown
+    assert "memory/law-007.md" in shown
+    assert len((paths["store"] / "MEMORY.md").read_text().splitlines()) == 200
+
+
+def test_the_skill_carries_the_over_budget_procedure() -> None:
+    """A text pin: it proves the prose names the steps, not that a run follows them."""
+    text = SKILL.read_text(encoding="utf-8")
+    section = text.split("### Standing Orders over budget")[1].split("## Step 5")[0]
+    for phrase in ("`tier: model`", "Never shorten", "Never promote", "Never edit `MEMORY.md`",
+                   "`written_paths`", "--message", "$DREAM end --reason"):
+        assert phrase in section
+    assert "Standing Orders over budget" in text.split("## Step 4")[1].split("###")[0]
+    retiring = text.split("## Retiring a dead law")[1].split("## Report")[0]
+    assert "Standing Orders over budget" in retiring
+
+
 def test_end_closes_the_run_with_its_reason(paths, capsys) -> None:
     cli = _dream_cli()
     assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0

@@ -27,7 +27,7 @@ from oversteward.dream import (
 from oversteward.dream.consolidate import MemoryStore, StoreUnreadable, commit_store
 from oversteward.dream.extract import CandidateFact
 from oversteward.dream.ledger import ProcessedLedger
-from oversteward.dream.standing import classify
+from oversteward.dream.standing import StandingOrdersOverBudget, classify
 from oversteward.dream.supersede import supersede
 from oversteward.dream.transcripts import (
     TranscriptMeta,
@@ -351,11 +351,13 @@ def _cmd_drain(args: argparse.Namespace) -> int:
 def _cmd_supersede(args: argparse.Namespace) -> int:
     lock, holder, trigger = _run_lock(args)
     acquired = lock.ensure(holder, trigger)
-    store = MemoryStore(Path(args.store))
-    memory = supersede(store, args.memory, args.replacement)
-    index_path = store.regenerate_index()
-    if acquired:
-        lock.release(holder, runlock.ENDED, reason="supersede")
+    try:
+        store = MemoryStore(Path(args.store))
+        memory = supersede(store, args.memory, args.replacement)
+        index_path = store.regenerate_index()
+    finally:
+        if acquired:
+            lock.release(holder, runlock.ENDED, reason="supersede")
     return _emit(
         {
             "filename": memory.filename,
@@ -651,6 +653,9 @@ def main(argv: list[str], correction_sources: correction.Sources | None = None) 
     except runlock.LockUnreadable as exc:
         print(f"dream: {exc}", file=sys.stderr)
         return 2
+    except StandingOrdersOverBudget as exc:
+        print(f"dream: {exc}", file=sys.stderr)
+        return 1
     except StoreUnreadable as exc:
         print(f"dream: store unreadable — {exc}", file=sys.stderr)
         return 2

@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from oversteward.dream.consolidate import MemoryFile
+from oversteward.dream.consolidate import MemoryFile, MemoryStore
 from oversteward.dream.standing import (
     GRAVEYARD,
     HABIT,
@@ -13,6 +15,7 @@ from oversteward.dream.standing import (
     NON_STANDING,
     POINTER,
     STANDING_LAYER_BYTE_BUDGET,
+    STANDING_LAYER_LINE_BUDGET,
     StandingOrdersOverBudget,
     classify,
     is_steward_variant,
@@ -344,3 +347,147 @@ def test_over_budget_message_reports_every_populated_section() -> None:
     assert "## Graveyard — 1 entry," in message
     # Empty groups are not listed.
     assert "## Habits" not in message
+
+
+# ---- the line budget and the demotion list (OS#730, OS#501) ------------------
+
+# What the header and one populated group cost around its entries: seven header lines,
+# the heading and the blank line under it.
+_LINES_AROUND_ONE_GROUP = 9
+
+
+def _laws(count: int, **kwargs) -> list[MemoryFile]:
+    return [_mem(f"law_{i:03d}", f"order {i}", type_="user", **kwargs) for i in range(count)]
+
+
+def _refusal(memories: list[MemoryFile]) -> str:
+    with pytest.raises(StandingOrdersOverBudget) as excinfo:
+        render_standing_orders(memories)
+    return str(excinfo.value)
+
+
+def _candidates(message: str) -> list[str]:
+    """The candidate rows a refusal lists, in order."""
+    _, _, tail = message.partition("Demotion candidates")
+    return [line.strip() for line in tail.splitlines()[1:] if line.startswith("  ")]
+
+
+def test_exactly_the_line_budget_renders() -> None:
+    out = render_standing_orders(_laws(STANDING_LAYER_LINE_BUDGET - _LINES_AROUND_ONE_GROUP))
+    assert len(out.splitlines()) == 200
+    assert out.endswith("\n") and not out.endswith("\n\n")
+
+
+def test_one_line_over_the_budget_is_refused_while_under_the_byte_budget() -> None:
+    message = _refusal(_laws(STANDING_LAYER_LINE_BUDGET - _LINES_AROUND_ONE_GROUP + 1))
+    assert "201 lines against a 200-line budget (over by 1)" in message
+    # Bytes are inside their budget, so only the line gate can have refused.
+    assert "-byte budget (over by 0)" in message
+    assert "## Laws — 192 entries" in message and "192 lines" in message
+
+
+def test_a_newline_inside_a_note_counts_as_the_line_the_loader_sees() -> None:
+    laws = _laws(STANDING_LAYER_LINE_BUDGET - _LINES_AROUND_ONE_GROUP - 1)
+    render_standing_orders([*laws, _mem("two", "one line", type_="user")])
+    message = _refusal([*laws, _mem("two", "first line\nsecond line", type_="user")])
+    assert "201 lines against" in message
+    assert "2 lines, two.md" in message
+
+
+def test_a_separator_the_loader_does_not_split_on_is_not_a_line() -> None:
+    laws = _laws(STANDING_LAYER_LINE_BUDGET - _LINES_AROUND_ONE_GROUP - 1)
+    out = render_standing_orders([*laws, _mem("sep", "one\u2028line\x0bstill", type_="user")])
+    assert out.count("\n") == 200
+
+
+def test_the_byte_budget_still_refuses_under_the_line_budget() -> None:
+    message = _refusal([_mem(f"law_{i:03d}", "x" * 500, type_="user") for i in range(60)])
+    assert "-line budget (over by 0)" in message
+    size = int(message.split(" bytes against")[0].rsplit(" ", 1)[1])
+    assert f"25000-byte budget (over by {size - 25_000})" in message
+
+
+def test_exactly_the_byte_budget_renders_and_one_more_byte_is_refused() -> None:
+    base = len(render_standing_orders([_mem("law", "x", type_="user")]).encode())
+    fits = "x" * (STANDING_LAYER_BYTE_BUDGET - base + 1)
+    out = render_standing_orders([_mem("law", fits, type_="user")])
+    assert len(out.encode()) == 25_000
+    assert "25001 bytes against" in _refusal([_mem("law", fits + "x", type_="user")])
+
+
+def test_candidates_rank_by_authority_then_kind_then_size() -> None:
+    filler = "z" * 26_000
+    message = _refusal(
+        [
+            _mem("a_stated_habit", "said by hand", type_="project", provenance="nathan-stated",
+                 tier="standing"),
+            _mem("b_law", "an inferred law", type_="user"),
+            _mem("c_small_habit", "tiny", tier="standing"),
+            _mem("d_big_habit", "a good deal → long", tier="standing"),
+            _mem("e_pointer", "see estate-map.yaml"),
+            _mem("f_corpse", filler, superseded_by="the live path"),
+        ]
+    )
+    assert _candidates(message) == [
+        "pointer, 22 bytes, 1 line, e_pointer.md",
+        "habit, 23 bytes, 1 line, d_big_habit.md",
+        "habit, 7 bytes, 1 line, c_small_habit.md",
+        "law, 18 bytes, 1 line, b_law.md",
+        "habit, 15 bytes, 1 line, a_stated_habit.md (nathan-stated)",
+    ]
+
+
+def test_ten_candidates_are_listed_and_the_rest_are_counted() -> None:
+    message = _refusal(_laws(300))
+    assert len(_candidates(message)) == 10
+    assert "(10 of 300)" in message
+
+
+def test_only_graveyard_over_budget_names_no_candidate() -> None:
+    # `superseded_by` outranks `tier`, so listing a corpse would send the run in a circle.
+    corpses = [
+        _mem(f"gy_{i:03d}", "a corpse", superseded_by="next", tier="model") for i in range(200)
+    ]
+    message = _refusal(corpses)
+    assert "No demotion candidates" in message
+    assert "gy_" not in message
+
+
+def test_the_refusal_never_advises_rewording() -> None:
+    message = _refusal(_laws(300, provenance="nathan-stated", digest="short order")).lower()
+    for word in ("shorten", "shorter", "trim", "reword", "rewrite"):
+        assert word not in message
+
+
+def test_demoting_the_named_notes_clears_the_budget_with_every_digest_untouched(tmp_path) -> None:
+    """OS#501's fixture: 200 bytes over, and the only demotable notes are nathan-stated."""
+    store = MemoryStore(tmp_path)
+    digests = {f"law_{i:02d}.md": f"order {i:02d} " + "d" * 480 for i in range(40)}
+    for filename, digest in digests.items():
+        store.write(_mem(Path(filename).stem, "a long recall hook", type_="user",
+                         provenance="nathan-stated", digest=digest))
+    base = sum(len(f"- {digest}\n") for digest in digests.values())
+    store.write(_mem("zz_corpse", "x", digest="c" * (24_500 - base), superseded_by="next"))
+    slack = STANDING_LAYER_BYTE_BUDGET - len(render_standing_orders(store.memories()).encode())
+    store.write(_mem("zz_corpse", "x", digest="c" * (24_500 - base + slack + 200),
+                     superseded_by="next"))
+    with pytest.raises(StandingOrdersOverBudget) as excinfo:
+        store.regenerate_index()
+    assert "25200 bytes" in str(excinfo.value)
+    assert not (tmp_path / "MEMORY.md").exists()
+
+    # The skill's rule 1, as an edit of the one line it names.
+    named = _candidates(str(excinfo.value))[0].split(", ")[-1].removesuffix(" (nathan-stated)")
+    note = tmp_path / named
+    before = {path.name: path.read_bytes() for path in tmp_path.glob("*.md")}
+    note.write_text(note.read_text().replace("metadata:\n", "metadata:\n  tier: model\n", 1))
+    store.regenerate_index()
+
+    layer = (tmp_path / "MEMORY.md").read_text()
+    assert digests[named] not in layer
+    assert digests[named] in (tmp_path / "MEMORY_FULL.md").read_text()
+    after = {mem.filename: mem.metadata["digest"] for mem in store.memories()}
+    assert {name: after[name] for name in digests} == digests
+    assert note.read_bytes().replace(b"  tier: model\n", b"") == before[named]
+    unchanged = set(before) - {named, "MEMORY_FULL.md"}
+    assert all((tmp_path / name).read_bytes() == before[name] for name in unchanged)
