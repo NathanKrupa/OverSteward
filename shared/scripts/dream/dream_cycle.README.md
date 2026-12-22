@@ -77,13 +77,22 @@ somewhere else on your machine, edit the `ExecStart` line to match. A bare
 `claude` verifies as `Command claude is not executable` and the timer would tick
 forever without ever launching anything.
 
+The unit also sets `PATH`, with `~/.local/bin` first, for what the run starts by
+bare name: a doc PR's adversarial reviewer is a nested `claude`, and `jq` reads
+its verdict. On 2026-12-03 and 2026-12-06 the unit had no such line, neither was
+found, and each run left its roadmap PR unopened in a worktree (OS#866). If
+`command -v jq` prints a directory not on that line, add it. After an edit, copy
+the unit again and run `systemctl --user daemon-reload`.
+
 Disable: `systemctl --user disable --now dream-cycle.timer`.
 
 ## crontab alternative
 
-If you prefer cron to systemd:
+If you prefer cron to systemd. The `PATH` line is needed for the same reason as the
+unit's, and cron expands no variable in it, so write your home directory out:
 
 ```cron
+PATH=/home/<you>/.local/bin:/usr/local/bin:/usr/bin:/bin
 30 3 * * *  cd $HOME/OverSteward && PYTHONPATH=$HOME/OverSteward/src OVERSTEWARD_DREAM_TRIGGER=timer claude -p "Run the dream cycle: follow the /dream skill end to end (memory/docs only, never code). If the ledger is current, no-op." >> $HOME/.claude/dream-cron.log 2>&1
 ```
 
