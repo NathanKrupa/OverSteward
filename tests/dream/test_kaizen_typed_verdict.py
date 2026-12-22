@@ -26,9 +26,13 @@ def _cli():
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     """A repo holding a hook, a document and a build file."""
-    for name in ("hooks/guard.py", "docs/rules.md", "Makefile", "bin/gate", "notes/plain", "docs/marked.md"):
+    for name in (
+        "hooks/guard.py", "docs/rules.md", "docs/marked.md", "Makefile", "bin/gate", "notes/plain",
+        "estate-map.yaml", "data/rows.json", "workflows/ci.yml", ".github/workflows/ci.yml",
+        "pyproject.toml", ".pre-commit-config.yaml", ".claude/settings.json",
+    ):  # fmt: skip
         path = tmp_path / name
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x\n", encoding="utf-8")
     (tmp_path / "bin/gate").chmod(0o755)
     (tmp_path / "docs/marked.md").chmod(0o755)
@@ -61,6 +65,9 @@ class TestRefused:
             "mechanism: hooks/absent.py",
             "mechanism: docs/rules.md",
             "mechanism: docs/marked.md",
+            "mechanism: estate-map.yaml",
+            "mechanism: data/rows.json",
+            "mechanism: workflows/ci.yml",
             "mechanism: hooks",
             "mechanism: notes/plain",
             "mechanism:",
@@ -96,6 +103,10 @@ class TestAccepted:
             "mechanism: docs/rules.md, and mechanism: hooks/guard.py",
             "mechanism: Makefile",
             "mechanism: bin/gate",
+            "mechanism: .github/workflows/ci.yml",
+            "mechanism: pyproject.toml",
+            "mechanism: .pre-commit-config.yaml",
+            "mechanism: .claude/settings.json",
         ],
     )
     def test_a_mechanism_that_exists_is_recorded(self, resolve, note) -> None:
@@ -105,6 +116,11 @@ class TestAccepted:
 
     def test_a_mechanism_in_another_checkout_is_named_by_its_whole_path(self, resolve, root) -> None:
         code, _ = resolve(f"mechanism: {root / 'hooks/guard.py'}", "--repo-root", "/nonexistent")
+        assert code == _EXIT_OK
+
+    def test_a_mechanism_may_be_named_from_the_home_directory(self, resolve, root, monkeypatch) -> None:
+        monkeypatch.setenv("HOME", str(root))
+        code, _ = resolve("mechanism: ~/hooks/guard.py", "--repo-root", "/nonexistent")
         assert code == _EXIT_OK
 
     def test_a_budget_is_stored_with_the_verdict(self, resolve) -> None:
@@ -122,8 +138,11 @@ class TestAccepted:
 
 
 class TestTheBudgetReopens:
-    def _next(self, root: Path, capsys, row: dict, *seen: tuple[str, str]) -> str:
-        """`kaizen next` over one cluster seen in ``(pr, date)`` notes, already ruled on."""
+    def _next(self, root: Path, capsys, row: dict, *seen: tuple[str | None, str]) -> str:
+        """`kaizen next` over one cluster seen in ``(pr, date)`` notes, already ruled on.
+
+        A ``repo:date`` puts that note in another repo.
+        """
         from oversteward.dream.kaizen import candidate_key
         from oversteward.dream.promotion import build_worklist
 
@@ -136,7 +155,12 @@ class TestTheBudgetReopens:
                     "count": len(seen),
                     "repos": ["oversteward"],
                     "items": [
-                        {"pr": pr, "date": day, "bullet": "[tooling] x → promote: doctrine"}
+                        {
+                            "repo": day.rpartition(":")[0] or "oversteward",
+                            "pr": pr,
+                            "date": day.rpartition(":")[2],
+                            "bullet": "[tooling] x → promote: doctrine",
+                        }
                         for pr, day in seen
                     ],
                 }
@@ -165,6 +189,25 @@ class TestTheBudgetReopens:
 
     def test_two_bullets_in_one_pull_request_are_one_recurrence(self, root, capsys) -> None:
         after = (("os#4", "2026-12-02"), ("os#4", "2026-12-02"))
+        assert "Nothing queued" in self._next(root, capsys, self.ROW, *self.BEFORE, *after)
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            ((None, "2026-12-02"), (None, "2026-12-09")),
+            ((None, "2026-12-02"), (None, "grantspider:2026-12-02")),
+            (("#4", "2026-12-02"), ("#4", "grantspider:2026-12-02")),
+            (("#4", "2026-12-02"), ("#5", "2026-12-02")),
+        ],
+        ids=["two-days", "two-repos", "one-number-in-two-repos", "two-numbers-in-one-day"],
+    )
+    def test_two_notes_are_two_recurrences_with_or_without_a_pull_request(self, root, capsys, after) -> None:
+        """Notes leave `pr:` out (OS#696), so Fiscus reports null for nearly all of them."""
+        assert "re-opened: 2 recurrence(s)" in self._next(root, capsys, self.ROW, *self.BEFORE, *after)
+
+    def test_nameless_notes_of_one_repo_and_day_are_one_recurrence(self, root, capsys) -> None:
+        """Nothing in the report tells two bullets of one note from two notes."""
+        after = ((None, "2026-12-02"), (None, "2026-12-02"))
         assert "Nothing queued" in self._next(root, capsys, self.ROW, *self.BEFORE, *after)
 
     def test_a_verdict_recorded_before_budgets_stays_final(self, root, capsys) -> None:

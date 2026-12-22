@@ -613,6 +613,32 @@ class TestABurstOfRetirementsIsACrash:
         )
         assert self._planned(store, tmux_stub) == {"one", "two", "three"}
 
+    def test_the_incident_is_offered_whole(self, tmp_path, tmux_stub):
+        """The five real offsets of 2026-09-17: four within 2.1 s, the last 12.7 s later."""
+        offsets = {"one": 0, "two": 0.46, "three": 2.1, "four": 2.1, "straggler": 14.84}
+        store = self._store(tmp_path, *(self._row(n, ended=100 - s) for n, s in offsets.items()))
+        assert self._planned(store, tmux_stub) == set(offsets)
+
+    @pytest.mark.parametrize(("gap", "offered"), [(15.0, True), (15.1, False)], ids=["in", "out"])
+    @pytest.mark.parametrize("side", [1, -1], ids=["after", "before"])
+    def test_a_straggler_is_within_fifteen_seconds_of_the_burst(
+        self, tmp_path, tmux_stub, gap, offered, side
+    ):
+        burst = [self._row(name, ended=100) for name in ("one", "two", "three")]
+        store = self._store(tmp_path, *burst, self._row("straggler", ended=100 - side * gap))
+        assert ("straggler" in self._planned(store, tmux_stub)) is offered
+
+    def test_a_straggler_brings_no_straggler_of_its_own(self, tmp_path, tmux_stub):
+        burst = [self._row(name, ended=100) for name in ("one", "two", "three")]
+        store = self._store(
+            tmp_path, *burst, self._row("straggler", ended=88), self._row("later", ended=76)
+        )
+        assert self._planned(store, tmux_stub) == {"one", "two", "three", "straggler"}
+
+    def test_an_end_that_gives_no_reason_counts(self, tmp_path, tmux_stub):
+        rows = [self._row(name, ended=100, reason="") for name in ("one", "two", "three")]
+        assert self._planned(self._store(tmp_path, *rows), tmux_stub) == {"one", "two", "three"}
+
     def test_two_sessions_closed_together_are_not_a_crash(self, tmp_path, tmux_stub):
         store = self._store(tmp_path, self._row("one", ended=100), self._row("two", ended=100))
         assert self._planned(store, tmux_stub) == set()
@@ -695,7 +721,18 @@ class TestABurstOfRetirementsIsACrash:
         result = run_cli(
             "resume", "--dry-run", "--registry", str(store), "--tmux-bin", str(tmux_stub)
         )
-        assert "3 of them crashed (ended within 5 s of each other)" in result.stdout
+        assert "3 of them crashed (ended together)" in result.stdout
+
+    def test_a_real_resume_says_so_too(self, tmp_path, tmux_stub):
+        store = self._store(
+            tmp_path, *(self._row(name, ended=100) for name in ("one", "two", "three"))
+        )
+        result = run_cli(
+            "resume", "--registry", str(store), "--tmux-bin", str(tmux_stub),
+            env_extra={"TMUX_STUB_LOG": str(tmp_path / "tmux.log")},
+        )  # fmt: skip
+        assert "opened 3 window(s)" in result.stdout
+        assert "3 of them crashed (ended together)" in result.stdout
 
     @pytest.mark.parametrize("stamp", ["soon", "2026-09-17T03:19:00"], ids=["no-date", "no-zone"])
     def test_an_end_nobody_can_date_joins_no_burst(self, tmp_path, tmux_stub, stamp):

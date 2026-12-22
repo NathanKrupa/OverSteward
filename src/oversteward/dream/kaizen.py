@@ -34,9 +34,9 @@ become "never", which is the failure mode this whole queue exists to correct.
 **A procedural lesson is not promoted to prose** (OS#439). :func:`resolve` takes a
 ``promoted`` verdict only when its note names a mechanism that exists, or a budget
 of recurrences that puts the item back in the queue, or when the caller declares
-the lesson dispositional. It checks that the mechanism is a file that can act, not
-that it acts on this lesson: that is still a judgement, and the note names the file
-to judge.
+the lesson dispositional. It checks that the mechanism exists and is a kind of file
+that can act, not that anything runs it or that it acts on this lesson: that is
+still a judgement, and the note names the file to judge.
 """
 
 from __future__ import annotations
@@ -72,8 +72,11 @@ CLUSTER_PREFIX = "cluster:"
 _MECHANISM_RE = re.compile(r"\bmechanism:[ \t]*`?([^\s`;,)]+)", re.IGNORECASE)
 _BUDGET_RE = re.compile(r"\bbudget:[ \t]*([1-9]\d*)\b", re.IGNORECASE)
 
-#: Files something runs or enforces. A Makefile counts too, and so does an executable with no suffix.
-_ACTING_SUFFIXES = frozenset({".py", ".sh", ".yml", ".yaml", ".toml", ".json", ".js", ".ts"})
+#: The kinds of file that can be a hook, gate, test or workflow, judged by name alone. An
+#: executable with no suffix is one too. Any other config or data file only describes.
+_CODE_SUFFIXES = frozenset({".py", ".sh", ".js", ".ts"})
+_ACTING_NAMES = frozenset({"Makefile", "pyproject.toml", ".pre-commit-config.yaml", "settings.json"})
+_WORKFLOWS = (".github", "workflows")
 
 
 class UntypedVerdictError(ValueError):
@@ -178,7 +181,7 @@ def _require_commitment(key: str, note: str, budgeted: bool, root: Path) -> None
     if budgeted and key.startswith(CLUSTER_PREFIX):
         return
     if named:
-        why = f"{', '.join(map(repr, named))} is not a file that something runs or enforces"
+        why = f"{', '.join(map(repr, named))} is not an existing hook, gate, test or workflow file"
     elif budgeted:
         why = "nothing counts an issue's recurrences, so a budget on one never re-opens it"
     else:
@@ -195,8 +198,9 @@ def _require_commitment(key: str, note: str, budgeted: bool, root: Path) -> None
 
 def _can_act(path: Path) -> bool:
     return path.is_file() and (
-        path.suffix in _ACTING_SUFFIXES
-        or path.name == "Makefile"
+        path.suffix in _CODE_SUFFIXES
+        or path.name in _ACTING_NAMES
+        or path.parent.parts[-2:] == _WORKFLOWS
         or (not path.suffix and os.access(path, os.X_OK))
     )
 
@@ -234,13 +238,14 @@ def _is_resolved(key: str, verdicts: dict[str, dict]) -> bool:
 def _reopened(candidate: PromotionCandidate, row: dict | None) -> str:
     """Why a promoted cluster is back in the queue; empty when it is not.
 
-    A recurrence is a pull request whose note is dated after the verdict.
+    A recurrence is a note dated after the verdict: see
+    :attr:`PromotionCandidate.sightings` for how two notes are told apart.
     """
     budget = (row or {}).get("budget")
     if not isinstance(budget, int) or (row or {}).get("verdict") != "promoted":
         return ""
     on = str(row["on"])
-    since = {pr for pr, seen in candidate.sightings if seen > on}
+    since = {note for note, seen in candidate.sightings if seen > on}
     if len(since) < budget:
         return ""
     return f"re-opened: {len(since)} recurrence(s) since it was promoted on {on}, budget {budget} · "

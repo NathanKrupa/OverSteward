@@ -133,13 +133,18 @@ doctrine *text*, and the estate kept re-encountering those defects. So:
   honest verdict is `deferred`.
 
   `resolve` enforces this (OS#439). It refuses a `promoted` verdict with exit 1,
-  recording nothing, unless the note carries `mechanism: <path>`, a file that
-  exists and that something runs (relative to the repo, or absolute for another
-  checkout; never a document), or `budget: <n>` on a cluster key. A spent budget
-  puts the cluster back in the queue: n pull requests whose notes are dated after
-  the verdict. Nothing counts an issue's recurrences, so an issue takes a
-  mechanism or `deferred`. What it cannot check is whether the named file acts on
-  this lesson, so name the one that does.
+  recording nothing, unless the note carries `mechanism: <path>` or, on a cluster
+  key, `budget: <n>`.
+
+  - A mechanism is an existing script or test, a `.github/workflows/` file, a
+    `Makefile`, `pyproject.toml`, `.pre-commit-config.yaml` or hook
+    `settings.json`; relative to the repo, or absolute for another checkout. The
+    name is all it checks, not that anything runs the file or that it acts on
+    this lesson, so name the one that does.
+  - A spent budget puts the cluster back in the queue: n notes dated after the
+    verdict. Notes that name no pull request count once per repo and day, because
+    the report cannot tell them apart. Nothing counts an issue's recurrences, so
+    an issue takes a mechanism or `deferred`.
 
 - **A dispositional lesson may promote to prose**, and needs no budget: pass
   `--kind dispositional`, which is recorded with the verdict. Nothing

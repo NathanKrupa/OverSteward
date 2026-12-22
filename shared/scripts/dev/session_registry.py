@@ -49,12 +49,12 @@ so a name frozen at ``SessionStart`` would always be its directory's.
 
 **A session is live when it never ended, or ended in a crash.** A row with no
 ``ended_at`` is live: the process died before its ``SessionEnd`` hook could
-run. A host going down can also run that hook: on 2026-09-17 a WSL crash left
-five sessions retired in the same few seconds, and a bare ``resume`` said
-nothing had been running (OS#500). So sessions that end together are read as
-crashed and offered too: at least ``BURST_SIZE`` of them within
-``BURST_SECONDS``, none ended for a reason somebody chose (``/clear``, a
-logout, an exit at the prompt). The size is counted over every end the log
+run. A host going down can also run that hook: on 2026-09-17 a WSL crash retired
+five sessions within 15 seconds, and a bare ``resume`` said nothing had been
+running (OS#500). So sessions that end together are read as crashed and offered
+too: at least ``BURST_SIZE`` of them within ``BURST_SECONDS``, and any other that
+ended within ``STRAGGLER_SECONDS`` of one of those. None counts that ended for a
+reason somebody chose (``/clear``, a logout, an exit at the prompt). The size is counted over every end the log
 holds, so resuming one of them does not hide the rest. It is a guess, and
 labelled as one: closing an editor on three sessions looks the same, and so do
 three headless runs that finish together. ``--include-ended`` still offers
@@ -81,7 +81,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -96,9 +96,11 @@ DEFAULT_TRANSCRIPT_ROOT = Path.home() / ".claude" / "projects"
 DEFAULT_TMUX_SESSION = "claude"
 DEFAULT_MAX_AGE_HOURS = 24.0
 
-# Sessions that ended together, which is what a host going down looks like.
+# Sessions that ended together, which is what a host going down looks like. In the
+# crash of 2026-09-17 four ended within 2.1 s and the fifth 12.7 s later.
 BURST_SIZE = 3
 BURST_SECONDS = 5
+STRAGGLER_SECONDS = 15
 # The reasons a SessionEnd hook gives when nobody chose to end the session.
 UNCHOSEN_ENDS = ("", "other")
 
@@ -309,7 +311,7 @@ def _unchosen_end(row: dict) -> datetime | None:
 
 
 def crashed_ids(rows: dict[str, dict], ends: Iterable[tuple[datetime, str]]) -> frozenset[str]:
-    """The sessions whose latest row is an end inside a burst of ``BURST_SIZE`` sessions.
+    """The sessions whose latest row is an end in a burst, or a straggler of one.
 
     ``ends`` holds every unchosen end in the log, superseded ones included.
     """
@@ -321,6 +323,10 @@ def crashed_ids(rows: dict[str, dict], ends: Iterable[tuple[datetime, str]]) -> 
         together = ordered[first : bisect_right(stamps, stamp + width)]
         if len({session_id for _, session_id in together}) >= BURST_SIZE:
             in_burst.update(together)
+    reach = timedelta(seconds=STRAGGLER_SECONDS)
+    for burst_stamp in {stamp for stamp, _ in in_burst}:
+        first = bisect_left(stamps, burst_stamp - reach)
+        in_burst.update(ordered[first : bisect_right(stamps, burst_stamp + reach)])
     return frozenset(
         session_id for session_id, row in rows.items() if (_unchosen_end(row), session_id) in in_burst
     )
@@ -384,7 +390,7 @@ def _crashed_note(rows: Sequence[dict], registry: Registry) -> str:
     count = sum(_state(row, registry) == CRASHED for row in rows)
     if not count:
         return ""
-    return f", {count} of them crashed (ended within {BURST_SECONDS} s of each other)"
+    return f", {count} of them crashed (ended together)"
 
 
 def format_age(row: dict, now: datetime) -> str:
