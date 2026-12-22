@@ -77,6 +77,44 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 # ---- §3 store ----------------------------------------------------------------
 
+#: The top-level frontmatter keys :class:`MemoryFile` has a field for.
+_KNOWN_KEYS = ("name", "description", "metadata")
+
+
+def _unknown_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    """The top-level keys of ``text`` that no field holds, as values and as written.
+
+    The text is taken line for line, in file order, so quoting, comments and
+    indentation survive. ``text`` comes without its last newline, which a block value
+    at the end needs to read back as it was. Read here, not taken from the caller's
+    parse, so a value an alias shares with ``metadata`` is not edited along with it.
+    """
+    front = yaml.safe_load(text + "\n") or {}
+    unknown = {key: value for key, value in front.items() if key not in _KNOWN_KEYS}
+    if not unknown:
+        return {}, ""
+    lines = text.split("\n")
+    keys = [key for key, _value in yaml.compose(text, Loader=yaml.SafeLoader).value]
+    ends = [key.start_mark.line for key in keys[1:]] + [len(lines)]
+    written = "\n".join(
+        "\n".join(lines[key.start_mark.line : end])
+        for key, end in zip(keys, ends, strict=True)
+        if key.value not in _KNOWN_KEYS
+    )
+    return unknown, written
+
+
+def _reads_as(text: str, front: dict[str, Any]) -> bool:
+    """Whether ``text`` is frontmatter holding exactly ``front``."""
+    try:
+        return yaml.safe_load(text + "\n") == front
+    except yaml.YAMLError:
+        return False
+
+
+def _dump(front: dict[str, Any]) -> str:
+    return yaml.safe_dump(front, sort_keys=False, allow_unicode=True).rstrip("\n")
+
 
 @dataclass
 class MemoryFile:
@@ -85,7 +123,10 @@ class MemoryFile:
     ``name`` is the slug (and the ``<slug>.md`` filename stem); ``description`` is
     the one-line recall hook the judge compares against; ``metadata`` carries the
     §3 typed fields. ``body`` is the Markdown after the frontmatter. ``filename``
-    is the basename it was read from (or will be written to).
+    is the basename it was read from (or will be written to). ``extra`` holds the
+    top-level keys no field does (a note written by hand or by another tool carries
+    ``type`` or ``originSessionId`` there) and ``extra_text`` those keys as they were
+    written; :meth:`render` keeps them, so a write never drops one (OS#700).
     """
 
     name: str
@@ -93,6 +134,8 @@ class MemoryFile:
     metadata: dict[str, Any]
     body: str
     filename: str
+    extra: dict[str, Any] = field(default_factory=dict)
+    extra_text: str = ""
 
     @classmethod
     def parse(cls, text: str, filename: str) -> MemoryFile:
@@ -114,18 +157,30 @@ class MemoryFile:
         metadata = front.get("metadata") or {}
         if not isinstance(metadata, dict):
             raise MemoryParseError(f"{filename}: metadata is not a mapping")
+        extra, extra_text = _unknown_frontmatter(match.group(1))
         return cls(
             name=str(front.get("name", Path(filename).stem)),
             description=str(front.get("description", "")),
             metadata=metadata,
             body=match.group(2),
             filename=filename,
+            extra=extra,
+            extra_text=extra_text,
         )
 
     def render(self) -> str:
-        """Serialize back to frontmatter + body text, ready to write to disk."""
+        """Serialize back to frontmatter + body text, ready to write to disk.
+
+        The keys in ``extra`` follow ``metadata`` as they were written, wherever the
+        whole block then reads back right. Where it would not (one-line or indented
+        frontmatter, an alias), their values are dumped instead.
+        """
         front = {"name": self.name, "description": self.description, "metadata": self.metadata}
-        dumped = yaml.safe_dump(front, sort_keys=False, allow_unicode=True).rstrip("\n")
+        dumped = _dump(front)
+        if self.extra:
+            whole = {**front, **self.extra}
+            as_written = f"{dumped}\n{self.extra_text}"
+            dumped = as_written if _reads_as(as_written, whole) else _dump(whole)
         body = self.body if self.body.endswith("\n") or not self.body else self.body
         return f"---\n{dumped}\n---\n\n{body.lstrip(chr(10))}"
 

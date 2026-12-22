@@ -23,7 +23,7 @@ PROMOTION="python scripts/dream.py promotion"  # step 6 — likewise top-level
 CORRECTION="python scripts/dream.py correction"  # step 7 — likewise top-level
 ```
 
-The store is the private `steward-memory` repo; the ledger is OverSteward's `data/dream/`. The `cycle` subcommands default to the live paths — pass `--store` / `--ledger` / `--store-repo` only when testing.
+The store is the private `steward-memory` repo; the ledger is OverSteward's `data/dream/`. From the primary checkout the subcommands default to the live paths — pass `--store` / `--ledger` / `--store-repo` only when testing. `data/dream/` is the one beside the code that runs, so in a linked worktree it is not the live one (Step 0).
 
 ## Step 0 — take the run lock
 
@@ -37,7 +37,7 @@ One dream run per machine (OS#690). `begin` records this session's `claude` proc
 - **exit 3** — another live run holds the lock (the boot-time timer racing a session's own `/dream`, or the reverse). **Stop here** and report "skipped: locked by <pid>" with the holder, trigger and start time it printed. Do not run any later step; the ledger already records the skip.
 - **`2`** — the lock or the holder's liveness could not be read. **Stop and surface it loudly**: a run that cannot look does not write, and this is never a quiet morning.
 
-Every store writer below (`apply`, `finalize`, `drain`, `supersede`, `correction apply`) checks the same lock itself and exits 3 or 2 the same way, so a skipped Step 0 still cannot double-write the store; Step 0 only moves the refusal ahead of the expensive extraction. A run that dies holding the lock is reclaimed by the next one, with a `reclaimed` row naming the dead holder.
+Every store writer below (`apply`, `finalize`, `drain`, `supersede`, `correction apply`) checks the same lock itself and exits 3 or 2 the same way, so a skipped Step 0 still cannot double-write the store. From a linked worktree, `finalize`, `drain` and `correction apply` also exit 2, before the lock and with nothing written, unless their state paths are named (`--ledger`; `--flagged`; `--flagged` and `--corrections-ledger`): a worktree's own `data/dream` is empty, and rebuilding `MEMORY_REVIEW.md` from it would drop every hold (OS#703). Run them from the primary checkout; Step 0 only moves the refusal ahead of the expensive extraction. A run that dies holding the lock is reclaimed by the next one, with a `reclaimed` row naming the dead holder.
 
 ## Step 1 — enumerate unprocessed (no-op fast path)
 

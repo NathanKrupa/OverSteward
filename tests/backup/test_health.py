@@ -869,6 +869,18 @@ needs_restic = pytest.mark.skipif(
 )
 
 
+def _after_the_backup() -> datetime:
+    """A sweep clock safely later than the snapshot this test just took.
+
+    A reading taken after the snapshot has come out a fraction of a second before it
+    (OS#643), so the row was rightly red. The likely cause is the host setting the wall
+    clock back mid-test; that was not caught happening. The age limits are days, so
+    minutes change no other row, and ``test_a_snapshot_after_the_sweeps_clock_is_red``
+    keeps the row strict.
+    """
+    return health.local_now() + timedelta(minutes=5)
+
+
 @needs_restic
 class TestRealRestic:
     def test_a_real_repository_backed_up_then_swept_is_all_green(self, tmp_path):
@@ -904,7 +916,7 @@ class TestRealRestic:
             state_dir=config.state_dir, manifest_dir=source / MANIFEST_RELATIVE,
             restore_marker_dir=config.restore_marker_dir,
         )
-        report = check_health(real, run=FakeRunnerPassthrough())
+        report = check_health(real, run=FakeRunnerPassthrough(), now=_after_the_backup)
         text = render(report)
         assert report.exit_code == EXIT_MEASURED, text
         assert text.splitlines()[0] == "6 backup checks measured — 0 RED", text
@@ -931,9 +943,29 @@ class TestRealRestic:
             state_dir=config.state_dir, manifest_dir=source / MANIFEST_RELATIVE,
             restore_marker_dir=config.restore_marker_dir,
         )
-        row = _row(check_health(real, run=FakeRunnerPassthrough()), "manifest")
+        row = _row(check_health(real, run=FakeRunnerPassthrough(), now=_after_the_backup), "manifest")
         assert row.status == "RED"
         assert "holds no rebuild manifest" in row.detail
+
+    def test_a_snapshot_after_the_sweeps_clock_is_red(self, tmp_path):
+        """A clock a second behind a real snapshot, which is what made the sweeps above flake."""
+        config = _setup(tmp_path)
+        shutil.rmtree(config.repo)
+        source = tmp_path / "home"
+        source.mkdir()
+        (source / "a.txt").write_text("x")
+        repo = ["--repo", str(config.repo), "--password-file", str(config.key), "--quiet"]
+        subprocess.run([REAL_RESTIC, "init", *repo], check=True, capture_output=True)
+        before = health.local_now() - timedelta(seconds=1)
+        subprocess.run([REAL_RESTIC, "backup", str(source), *repo], check=True, capture_output=True)
+        real = BackupHealthConfig(
+            repo=config.repo, key=config.key, restic=Path(REAL_RESTIC),
+            state_dir=config.state_dir, manifest_dir=source / MANIFEST_RELATIVE,
+            restore_marker_dir=config.restore_marker_dir,
+        )
+        row = _row(check_health(real, run=FakeRunnerPassthrough(), now=lambda: before), "snapshot")
+        assert row.status == "RED"
+        assert "is in the future" in row.detail
 
 
 class FakeRunnerPassthrough:
