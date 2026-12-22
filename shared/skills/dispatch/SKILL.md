@@ -238,9 +238,8 @@ If the agent returns prose with no YAML block (rare in foreground), treat it as 
 
 A merged PR leaves a worktree, often a `<name>.baseline` or `<name>.review`
 sibling, a bench database per worktree, a local branch and a remote branch.
-Every dispatch-target repo and OverSteward has `delete_branch_on_merge` on (set and
-verified by hand 2026-09-18; the `sync-status` check that would keep it
-measured is OS#510), so GitHub removes the remote branch the moment any PR
+Every dispatch-target repo and OverSteward has `delete_branch_on_merge` on
+(`/sync-status` reads the setting and reports a repo where it is off), so GitHub removes the remote branch the moment any PR
 merges — and **retargets** any open PR that used it as a base onto the merged
 PR's base, rather than closing it (measured on OS#508/#509). A dispatch
 run that reached its end has also torn its worktree down (playbook step 19),
@@ -323,11 +322,14 @@ under an open child, GitHub retargets the child onto the trunk at once, so the
 parent's cleanup normally runs in full — its worktree and local branch go (the
 child carries every commit the parent had, so `-d` loses nothing). If the
 retarget has not happened, step 2 refuses and touches nothing. When the child
-then merges, its session runs `cleanup-merged` for the child **and then once
-more for each ancestor PR** — so a parent whose cleanup was skipped or refused
-at the time is finished now rather than left for Nathan. The existence tests
-make an ancestor that was already cleaned cost nothing. (Walking the stack
-from the child alone is OS#573.)
+then merges, its session runs `cleanup-merged <child> --with-ancestors`: the
+child's cleanup **and then the same for each ancestor PR**, nearest first — so a
+parent whose cleanup was skipped or refused at the time is finished now rather
+than left for Nathan. The command finds the ancestors itself, from the base
+changes on the child's timeline, since a retargeted child's own base names only
+the trunk. It stops at the first PR that does not exit 0 and names the ancestors
+it did not reach. The existence tests make an ancestor that was already cleaned
+cost nothing.
 
 ## Refusal messages (what to tell the user on preflight failure)
 

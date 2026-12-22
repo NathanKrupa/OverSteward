@@ -80,7 +80,7 @@ alone every name it cannot attribute to this repo's own stems.
 ``cleanup-merged`` is the dispatch skill's §5 — everything a merged PR leaves —
 as one command, run from the PR's checkout:
 
-    worktree_doctor.py cleanup-merged <pr> [--repo <path>] [--worktree <path>]
+    worktree_doctor.py cleanup-merged <pr> [--repo <path>] [--worktree <path>] [--with-ancestors]
 
 It confirms with ``gh`` that the PR is ``MERGED`` and that no open PR bases on
 its head, proves every remaining copy of the head (local and on ``origin``) is
@@ -97,6 +97,10 @@ then, so that one is a finding like the sweep's: the branch steps still run.
 When findings meet, 3 outranks 2 and 1: it is the one outcome that left
 something behind after a step nothing can undo, and its remedy (``sweep``,
 once docker answers) is the one the operator must not miss.
+
+``--with-ancestors`` cleans a stack from its last PR (OS#573): after the PR, the
+same sequence for the merged PR behind each branch it was once based on, nearest
+first, stopping at the first that does not exit 0 and naming those not reached.
 """
 
 from __future__ import annotations
@@ -1564,6 +1568,80 @@ def no_open_children(primary: Path, pr: MergedPr) -> None:
     _step(subject, ABSENT, f"no open PR bases on {pr.head}")
 
 
+#: Every base a PR has had. A merged child's ``baseRefName`` is the trunk GitHub
+#: retargeted it to, so its parent's branch survives only in these two events:
+#: the automatic retarget (read back from a merged child on 2026-12-22) and a
+#: change made by hand (read back from OS#509, which carries both).
+BASE_CHANGES = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      timelineItems(
+        first: 100
+        itemTypes: [AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_CHANGED_EVENT]
+      ) {
+        pageInfo { hasNextPage }
+        nodes {
+          ... on AutomaticBaseChangeSucceededEvent { oldBase }
+          ... on BaseRefChangedEvent { oldBase: previousRefName }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def _former_bases(primary: Path, slug: str, number: int) -> list[str]:
+    """The branches PR ``number`` was based on before its present base, latest first."""
+    owner, _, name = slug.partition("/")
+    fields = ["-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}"]
+    raw = _gh(["api", "graphql", "-f", f"query={BASE_CHANGES}", *fields], primary)
+    try:
+        items = json.loads(raw)["data"]["repository"]["pullRequest"]["timelineItems"]
+        truncated = items["pageInfo"]["hasNextPage"]
+        bases = [node["oldBase"] for node in items["nodes"]]
+    except (ValueError, KeyError, TypeError) as failure:
+        raise CouldNotLook(f"the timeline of PR #{number} answered {raw.strip()!r}") from failure
+    if truncated:
+        raise CouldNotLook(f"PR #{number} changed base over 100 times — not all of them were read")
+    return bases[::-1]
+
+
+def _merged_from(primary: Path, slug: str, branch: str) -> int | None:
+    """The newest merged PR whose head was ``branch``, or None when none was."""
+    query = ["pr", "list", "--repo", slug, "--head", branch, "--state", "merged"]
+    raw = _gh([*query, "--json", "number"], primary)
+    try:
+        return max((pr["number"] for pr in json.loads(raw)), default=None)
+    except (ValueError, KeyError, TypeError) as failure:
+        raise CouldNotLook(f"gh pr list answered {raw.strip()!r}") from failure
+
+
+def merged_ancestors(primary: Path, pr: MergedPr) -> list[int]:
+    """The merged PRs ``pr`` was stacked on, nearest first.
+
+    A trunk is nobody's parent: a PR moved from one trunk to another was never
+    stacked, and the merged PRs whose head is a trunk are promotes.
+    """
+    trunks = _trunks(primary, pr.slug, pr.base)
+    ancestors: list[int] = []
+    children = [pr.number]
+    while children:
+        for branch in _former_bases(primary, pr.slug, children.pop(0)):
+            if branch in trunks:
+                continue
+            parent = _merged_from(primary, pr.slug, branch)
+            if parent is None:
+                _step(f"ancestor {branch}", ABSENT, "no merged PR has it as its head")
+            elif parent != pr.number and parent not in ancestors:
+                ancestors.append(parent)
+                children.append(parent)
+    found = ", ".join(f"#{number}" for number in ancestors)
+    _step("ancestors", DONE if found else ABSENT, found or f"PR #{pr.number} was stacked on none")
+    return ancestors
+
+
 def _checkouts(primary: Path) -> dict[Path, str | None]:
     return {path.resolve(): branch for path, branch in worktree_checkouts(primary)}
 
@@ -1747,8 +1825,29 @@ def cleanup_remote(primary: Path, pr: MergedPr, tips: Tips) -> None:
     _step(subject, DONE, f"deleted {ref} on {pr.slug}")
 
 
+def _clean_ancestors(repo: Path, ancestors: list[int], docker: DockerRunner) -> int:
+    """Each ancestor's own cleanup, up to the first that is not clean; returns its code."""
+    for reached, number in enumerate(ancestors, start=1):
+        findings = cleanup_merged(repo, number, docker)
+        if findings:
+            _name_unreached(number, ancestors[reached:])
+            return findings
+    return 0
+
+
+def _name_unreached(stopped_at: int, ancestors: list[int]) -> None:
+    if ancestors:
+        left = ", ".join(f"#{number}" for number in ancestors)
+        print(f"stopped at #{stopped_at} — ancestors not cleaned: {left}")
+
+
 def cleanup_merged(
-    repo: Path, number: int, docker: DockerRunner, worktree: Path | None = None
+    repo: Path,
+    number: int,
+    docker: DockerRunner,
+    worktree: Path | None = None,
+    *,
+    with_ancestors: bool = False,
 ) -> int:
     """§5 in order: merged, childless, on the trunk, worktrees, sweep, branch, remote.
 
@@ -1756,13 +1855,20 @@ def cleanup_merged(
     a step that guards a deletion stops there; the sweep, a stray sibling and a
     database a removed worktree left undropped are findings that guard no later
     step, so they set the exit code and the sequence carries on.
+
+    ``with_ancestors`` finds the stack beneath the PR before anything is removed,
+    so a stack that could not be read leaves everything standing, and cleans it
+    after the PR. Any exit but 0 stops it there.
     """
     findings = 0
+    ancestors: list[int] = []
     try:
         primary = primary_checkout(repo)
         if primary is None:
             raise CouldNotLook(f"{repo} is not inside a git checkout")
         pr = merged_pr(primary, number)
+        if with_ancestors:
+            ancestors = merged_ancestors(primary, pr)
         no_open_children(primary, pr)
         tips = merged_tips(primary, pr)
         findings = cleanup_worktrees(primary, pr, docker, worktree)
@@ -1775,7 +1881,10 @@ def cleanup_merged(
         _step("cleanup", UNLOOKED, str(unavailable))
         findings = 2
     print(f"cleanup-merged #{number}: {VERDICTS[findings]}")
-    return findings
+    if findings:
+        _name_unreached(number, ancestors)
+        return findings
+    return _clean_ancestors(repo, ancestors, docker)
 
 
 # ---------------------------------------------------------------------------
@@ -1850,7 +1959,9 @@ def _teardown(args: argparse.Namespace) -> int:
 def _cleanup_merged(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve() if args.repo else Path.cwd().resolve()
     worktree = Path(args.worktree).resolve() if args.worktree else None
-    return cleanup_merged(repo, args.pr, docker_output, worktree=worktree)
+    return cleanup_merged(
+        repo, args.pr, docker_output, worktree=worktree, with_ancestors=args.with_ancestors
+    )
 
 
 def _sweep(args: argparse.Namespace) -> int:
@@ -1929,6 +2040,12 @@ def _add_cleanup_verb(sub) -> None:
         "--worktree",
         help="the PR's worktree, when its branch is no longer checked out there "
         "(default: the worktree that has the PR's head branch checked out)",
+    )
+    clean.add_argument(
+        "--with-ancestors",
+        action="store_true",
+        help="then clean each merged PR this one was stacked on, stopping at the first "
+        "that is not clean",
     )
     clean.set_defaults(func=_cleanup_merged)
 
