@@ -7,6 +7,7 @@ issues:
   - oversteward#700
   - oversteward#643
 session_kind: in-session-pickup
+reviewer: PASS findings=0 tokens=unknown (round 2; round 1 BLOCK findings=4; harness: 261856 cache-write, 1262901 cache-read, 20815 output)
 ---
 
 # Trajectory — A dream write drops nothing it does not understand
@@ -35,7 +36,7 @@ format another reader expects.
 followed. The row was right to be red, so the row stays strict and the test's clock
 moved. A new test pins the strictness against a real snapshot.
 
-**Round 1 blocked, rightly.** The guard asked whether a path was given, and the fallback asked whether it was empty. An empty value was both, so `drain --flagged ""` emptied the live open set, where the old code had crashed first. An empty path is now refused while the arguments are read, and both questions are `is None`. The same round found that kept text was checked alone and not in the note it goes into; the whole block is now read back before it is used.
+**Round 1 blocked, rightly.** The guard asked whether a path was given, and the fallback asked whether it was empty. An empty value was both, so `drain --flagged ""` would have emptied the live open set, where the old code crashed first. An empty path is now refused while the arguments are read, and both questions are `is None`. The same round found that kept text was checked alone and not in the note it goes into; the whole block is now read back before it is used.
 
 ## What worked
 
