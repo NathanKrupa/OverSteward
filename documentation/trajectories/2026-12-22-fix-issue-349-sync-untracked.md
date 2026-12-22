@@ -5,6 +5,7 @@ branch: fix/issue-349-sync-untracked
 issues:
   - oversteward#349
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown
 ---
 
 # Trajectory — Untracked files ride the nightly fast-forward and stop only the reset repair
@@ -30,6 +31,12 @@ is run under `LC_ALL=C`.
 `status.showUntrackedFiles=no` in a developer's config would have hidden
 untracked files from the new reset gate, so the mode is passed explicitly.
 
+The reviewer found that a failed `git status` still read as a clean tree, which I
+had written down as an open thread. With a config that breaks only `status`, the
+reset ran over an untracked file. A failed status is now could-not-look, exit 2.
+It also found that git words the refusal differently when a directory holds the
+untracked file, and that the dry-run guard had no test.
+
 A skip now says how far behind origin it leaves the checkout, which needs no
 state file.
 
@@ -44,6 +51,7 @@ state file.
 ## What was learned
 
 - [design] A gate that decides from `git status` must pass the untracked mode explicitly, because user config can hide what it looks for → promote: none
+- [design] A gate added in front of a destructive step owns the read it decides from: a failed read has to stop it too, however old the unchecked return code is → promote: none
 
 ## Tools
 
@@ -51,5 +59,6 @@ state file.
 
 ## Open threads
 
-- A failed `git status` still reads as a clean tree, and git overwrites ignored files on a fast-forward. Both predate this change.
+- Git overwrites ignored files on a fast-forward, and a failed fetch still reads as `current`. Both predate this change.
+- The comments in `shared/scripts/dev/sync-repos.service` still say it never touches a dirty tree and exits 0 on a partial result. The unit was out of bounds for this pickup.
 - Whether `uv.lock` is committed or ignored across the estate is Nathan's call, noted on the issue.

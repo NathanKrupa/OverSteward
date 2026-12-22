@@ -104,6 +104,26 @@ def test_an_incoming_collision_is_its_own_outcome_and_changes_nothing(author, ch
     assert (checkout / "uv.lock").read_bytes() == STRAY
 
 
+@pytest.mark.parametrize("tracked_before", [False, True])
+def test_a_file_replacing_a_directory_that_holds_an_untracked_file(
+    author, checkout, tracked_before
+):
+    if tracked_before:
+        _publish(author, "notes/kept.txt", "tracked\n")
+        _git(checkout, "pull", "--quiet", "--ff-only")
+        _git(author, "rm", "--quiet", "notes/kept.txt")
+    (checkout / "notes").mkdir(exist_ok=True)
+    (checkout / "notes" / "mine").write_bytes(STRAY)
+    before = _git(checkout, "rev-parse", "HEAD")
+    _publish(author, "notes", "a file now\n")
+
+    plan, note = _sync(checkout)
+
+    assert plan.action == sr.ACTION_COLLISION and "untracked notes" in note
+    assert _git(checkout, "rev-parse", "HEAD") == before
+    assert (checkout / "notes" / "mine").read_bytes() == STRAY
+
+
 def test_a_tracked_change_still_blocks_the_fast_forward(author, checkout):
     (checkout / "README.md").write_text("edited here\n", encoding="utf-8")
     before = _git(checkout, "rev-parse", "HEAD")
@@ -143,6 +163,42 @@ def test_a_reset_is_never_issued_over_an_untracked_file(author, checkout, hide):
     assert plan.action == "skip" and "1 untracked file(s)" in note
     assert "status" in issued
     assert _git(checkout, "rev-parse", "HEAD") == before
+
+
+def test_a_status_that_failed_is_could_not_look_and_resets_nothing(author, checkout):
+    """Unread, it is not a clean tree: here origin carries the file a reset would overwrite."""
+    _strand(author, checkout)
+    _publish(author, "stray", "theirs\n")
+    (checkout / "stray").write_bytes(STRAY)
+    _git(checkout, "config", "status.renames", "notabool")
+
+    plan, note = _sync(checkout)
+
+    assert plan.action == sr.ACTION_UNREADABLE and "git status failed" in note
+    assert (checkout / "stray").read_bytes() == STRAY
+
+
+def test_a_dry_run_plans_the_fast_forward_and_moves_nothing(author, checkout):
+    before = _git(checkout, "rev-parse", "HEAD")
+    _publish(author, "incoming.txt", "new\n")
+
+    results = sr.sync_all(apply=False, checkouts=[("r", str(checkout), "")])
+
+    assert [plan.action for plan, _ in results] == ["ff"]
+    assert _git(checkout, "rev-parse", "HEAD") == before
+
+
+def test_the_sweep_targets_the_declared_primary_branch(author, checkout):
+    """Production runs ``release`` here; origin's default is ``main``."""
+    _git(author, "push", "--quiet", "origin", "HEAD:release")
+    _git(checkout, "fetch", "--quiet", "origin")
+    _git(checkout, "checkout", "--quiet", "release")
+    _publish(author, "incoming.txt", "new\n", branch="release")
+
+    results = sr.sync_all(apply=True, checkouts=[("r", str(checkout), "release")])
+
+    assert [plan.action for plan, _ in results] == ["ff"]
+    assert _git(checkout, "rev-parse", "HEAD") == _git(author, "rev-parse", "HEAD")
 
 
 def test_the_reset_repair_still_runs_when_nothing_is_untracked(author, checkout):

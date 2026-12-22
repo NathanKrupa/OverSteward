@@ -69,6 +69,8 @@ class RepoState:
     #: Untracked entries (a wholly untracked directory counts once). They block
     #: the reset repair alone.
     untracked: int = 0
+    #: False when ``git status`` failed, so ``dirty`` and ``untracked`` are unknown.
+    status_read: bool = True
 
     @property
     def on_target(self) -> bool:
@@ -87,6 +89,11 @@ _BLIND_ACTIONS = frozenset({ACTION_ABSENT, ACTION_UNREADABLE})
 #: overwrite an untracked file, or anything else.
 ACTION_COLLISION = "collision"
 ACTION_FAILED = "failed"
+#: Git's words for the first: a file in the way, or a directory holding one.
+_COLLISION_REFUSALS = (
+    "untracked working tree files would be",
+    "directories would lose untracked files",
+)
 _REFUSED_ACTIONS = frozenset({ACTION_COLLISION, ACTION_FAILED})
 
 EXIT_OK = 0
@@ -123,6 +130,8 @@ def plan_sync(state: RepoState) -> SyncPlan:
         return SyncPlan(rid, ACTION_ABSENT, "no local checkout")
     if not state.target_branch:
         return SyncPlan(rid, ACTION_UNREADABLE, "could not determine origin default branch")
+    if not state.status_read:
+        return SyncPlan(rid, ACTION_UNREADABLE, "git status failed — changes unknown")
     if state.dirty > 0:
         return _skip(state, f"{state.dirty} uncommitted change(s) — left untouched")
     if not state.on_target:
@@ -211,7 +220,8 @@ def gather_state(
     unpushed_out = _git(runner, path, "rev-list", "--count", current, "--not", "--remotes")
     unpushed = int(unpushed_out.stdout.strip() or 0) if _ok(unpushed_out) else ahead
     return RepoState(
-        repo_id, True, shallow, current, default, ahead, behind, dirty, unpushed, untracked
+        repo_id, True, shallow, current, default, ahead, behind, dirty, unpushed, untracked,
+        status_read=_ok(status),
     )
 
 
@@ -268,13 +278,13 @@ def _fast_forward(path: str, runner: Runner, branch: str) -> tuple[str, str]:
     if _ok(merge):
         return ("", f"fast-forwarded to origin/{branch}")
     lines = merge.stderr.strip().splitlines()
-    if "untracked working tree files would be" in merge.stderr:
-        # Git lists the files one per line, each indented by a tab.
+    if any(refusal in merge.stderr for refusal in _COLLISION_REFUSALS):
+        # Git lists the paths one per line, each indented by a tab.
         files = ", ".join(ln.strip() for ln in lines if ln.startswith("\t"))
         return (
             ACTION_COLLISION,
             f"an incoming commit would overwrite untracked {files} — nothing changed; "
-            "move the file(s) aside",
+            "move them aside",
         )
     return (ACTION_FAILED, f"ff-only merge failed: {lines[-1] if lines else 'unknown'}")
 
@@ -319,10 +329,18 @@ def sync_one(
     return (SyncPlan(repo_id, outcome, note), note)
 
 
-def sync_all(*, apply: bool, only: Sequence[str] | None = None) -> list[tuple[SyncPlan, str]]:
-    """Plan (and optionally apply) a sync for every managed checkout."""
+def sync_all(
+    *,
+    apply: bool,
+    only: Sequence[str] | None = None,
+    checkouts: Sequence[tuple[str, str, str]] | None = None,
+) -> list[tuple[SyncPlan, str]]:
+    """Plan (and optionally apply) a sync for every managed checkout.
+
+    ``checkouts`` holds (id, path, primary branch) rows, the registry's by default.
+    """
     results: list[tuple[SyncPlan, str]] = []
-    for repo_id, path, primary in _local_paths():
+    for repo_id, path, primary in _local_paths() if checkouts is None else checkouts:
         if only and repo_id not in only:
             continue
         results.append(sync_one(repo_id, path, apply=apply, primary_branch=primary))
