@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the scratchpad janitor — prune dead sessions' ~/.claude/tmp dirs.
 # ABOUTME: Thin: parse flags, run the service, print the report, exit 0 measured / 1 failed / 2 not configured.
 

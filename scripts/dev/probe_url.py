@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — fetch a live estate URL as the steward and report what the edge served.
 # ABOUTME: Thin: read the token, call the probe client, print status + title, map outcomes to exit codes.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the grokbot sweep — open grokbot issues and Claude's open 3p tasks.
 # ABOUTME: Thin: parse args, call the grokbot service, print; exit 0 measured, 1 unreadable, 2 none.
 

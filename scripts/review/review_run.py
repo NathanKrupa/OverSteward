@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: Launches the adversarial reviewer for one worktree, and waits for that launch with a deadline.
 # ABOUTME: Thin shell over oversteward.review_run — parse argv, print, pick an exit code.
 

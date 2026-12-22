@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint — is a dispatched agent held on a confirmation prompt, and was its duration measured?
 # ABOUTME: Thin: parse args, call oversteward.dispatch_run, print. Exit codes are in the module docstring.
 """Read dispatched agents' transcripts for what their own reports cannot say (OS#674).

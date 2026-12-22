@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the design bench — publish static renders to ab.aigranthelper.com, write judge manifests.
 # ABOUTME: Thin: parse flags, call the bench services, print URLs or the manifest path, map failures to exit codes.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the Gemini quality-rater pass over live estate pages.
 # ABOUTME: Thin: parse args, call the judge service, write both reports, map failures to exit codes.
 

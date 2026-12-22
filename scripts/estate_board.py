@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the Estate Board — reads GitHub, assembles the board, writes the page.
 # ABOUTME: Thin: load registry, call the services, print a summary, map failures to distinct exit codes.
 

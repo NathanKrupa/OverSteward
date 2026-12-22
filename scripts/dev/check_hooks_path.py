@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: Fails when git's configured hooks directory does not exist, which silently runs nothing.
 # ABOUTME: A hooks path that resolves to "no hooks" is the inert control OS#379 is about.
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the backup health sweep — restic, manifest, disk, AG/GS restores.
 # ABOUTME: Thin: parse path overrides, run the service, print six rows; a crash exits 1, never 0.
 

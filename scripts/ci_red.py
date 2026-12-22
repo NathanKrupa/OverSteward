@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the ci-red sweep — lists every open ci-red issue, records verdicts.
 # ABOUTME: Thin: parse args, call the ci_red service, print; exit 0 measured, 1 unreadable, 2 none.
 

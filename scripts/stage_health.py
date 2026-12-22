@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for /stage-health — sweeps GrantSpider's stage-health ledger, records verdicts.
 # ABOUTME: Thin: parse args, call the stage-health service, print; the producer's exit code passes through.
 

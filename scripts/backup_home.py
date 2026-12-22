@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the daily restic backup of /home — snapshot, prune, verified restore.
 # ABOUTME: Thin: parse path overrides, run the service, print the verdict, exit 0 ok / 1 failed / 2 not configured.
 

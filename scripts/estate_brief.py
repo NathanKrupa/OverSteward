@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # ABOUTME: OUTER entrypoint for the nightly Estate Brief — reads the estate, writes the vault note.
 # ABOUTME: Thin: load registry, call the brief service, write the note, map failures to exit codes.
 
