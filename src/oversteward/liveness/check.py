@@ -15,22 +15,11 @@ cannot be read raises rather than contributing an empty list.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from oversteward.liveness.client import RailwayConfigError, read_final_line, read_messages, read_project
-from oversteward.liveness.heartbeat import Heartbeat, check_heartbeats
-from oversteward.liveness.models import LivenessReport, ServiceState
-
-
-@dataclass(frozen=True, slots=True)
-class ProjectRef:
-    """A Railway project/environment pair the sweep should cover."""
-
-    name: str
-    project_id: str
-    environment: str = "production"
-    heartbeats: tuple[Heartbeat, ...] = ()
+from oversteward.liveness.heartbeat import check_heartbeats
+from oversteward.liveness.models import LivenessReport, ProjectRef, ServiceState
 
 
 def sweep(

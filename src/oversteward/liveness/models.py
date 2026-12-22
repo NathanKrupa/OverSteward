@@ -14,10 +14,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from oversteward.liveness.heartbeat import HeartbeatState
 
 #: Railway statuses that mean the deployment ended badly.
 _FAILED_STATUSES = frozenset({"CRASHED", "FAILED"})
@@ -72,6 +68,39 @@ class ServiceState:
 
 
 @dataclass(frozen=True, slots=True)
+class Heartbeat:
+    """A row ``service`` prints on every run, which must be younger than ``max_age_hours``."""
+
+    service: str
+    prefix: str
+    max_age_hours: float
+    #: Verdicts that mean the job ran but could not do its work.
+    bad_verdicts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class HeartbeatState:
+    """One heartbeat's judgement: ``problem`` is None when the row is fresh and sound, or when a
+    sound deployment, created within the maximum age (and at most five minutes ahead), has not
+    yet reached its first run."""
+
+    project: str
+    service: str
+    problem: str | None
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectRef:
+    """A Railway project/environment pair the sweep should cover."""
+
+    name: str
+    project_id: str
+    environment: str = "production"
+    heartbeats: tuple[Heartbeat, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class LivenessReport:
     """Every service state the sweep could read, across every project."""
 
@@ -90,4 +119,4 @@ class LivenessReport:
         return tuple(b for b in self.heartbeats if b.problem is not None)
 
 
-__all__ = ["Health", "LivenessReport", "ServiceState"]
+__all__ = ["Health", "Heartbeat", "HeartbeatState", "LivenessReport", "ProjectRef", "ServiceState"]

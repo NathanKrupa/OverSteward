@@ -19,44 +19,15 @@ propagates, never a quiet heartbeat.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
 
-from oversteward.liveness.models import Health, ServiceState
-
-if TYPE_CHECKING:
-    from oversteward.liveness.check import ProjectRef
+from oversteward.liveness.models import Health, Heartbeat, HeartbeatState, ProjectRef, ServiceState
 
 MISSING = "MISSING"
 NO_ROW = "NO ROW"
 BAD_ROW = "BAD ROW"
 STALE = "STALE"
 VERDICT = "VERDICT"
-
-
-@dataclass(frozen=True, slots=True)
-class Heartbeat:
-    """A row ``service`` prints on every run, which must be younger than ``max_age_hours``."""
-
-    service: str
-    prefix: str
-    max_age_hours: float
-    #: Verdicts that mean the job ran but could not do its work.
-    bad_verdicts: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class HeartbeatState:
-    """One heartbeat's judgement: ``problem`` is None when the row is fresh and sound, or when a
-    sound deployment, created within the maximum age (and at most five minutes ahead), has not
-    yet reached its first run."""
-
-    project: str
-    service: str
-    problem: str | None
-    detail: str
-
 
 #: How far ahead of this clock a row may be stamped and still be read: clock skew, not a wrong zone.
 _CLOCK_SKEW = timedelta(minutes=5)
