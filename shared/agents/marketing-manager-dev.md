@@ -52,7 +52,8 @@ line on this repo (`scripts/ci_red.py` in OverSteward reads it). Docs-only PRs
 **Auto-merge is switched off in this repo**, and so are squash and rebase merges
 (measured 2026-11-27), so `gh pr merge --auto` cannot stick and a merge commit is
 the only method GitHub accepts. Once `ci` is green and the verdict passes,
-merge by hand with `gh pr merge <PR#> --merge --repo NathanKrupa/marketing-manager`,
+merge by hand with
+`gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/marketing-manager`,
 then confirm `state == MERGED`. Confirm what actually gates your PR, and which
 merge methods the repo allows, rather than trusting this:
 

@@ -39,8 +39,13 @@ Historically `ci.yml` defines the lowercase jobs `lint`, `test` and `security`,
 and **none of them is a required status check**. `main` is protected (changes
 only by pull request, admins included, no force-push), but the protection
 requires no checks and no approvals (measured 2026-11-21). The jobs run and
-report; nothing gates a merge on them. Do not describe them as required, and do
-not block waiting for one. A red one on your PR is still yours to fix.
+report; GitHub holds no merge for them, so the wait is yours: merge once every
+check on your head is green (playbook step 16). A red one on your PR is yours to
+fix.
+
+**A PR that changes only `**/*.md`, `docs/**` or `.claude/**` starts no check**:
+`ci.yml` ignores those paths and no other workflow stands in (measured
+2026-12-22). Merge it once the local gates and the verdict pass.
 
 Both halves of that are live configuration, so confirm rather than cite:
 

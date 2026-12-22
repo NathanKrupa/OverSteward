@@ -1,6 +1,6 @@
 ---
 name: aigranthelper-dev
-description: Scoped PR worker for the aigranthelper repo (Django SaaS, paid users, Stripe, Neon). Worked in-session, foreground, via /dispatch or a Workflow batch. Reads an issue, implements, tests, opens PR with auto-merge, polls to terminal state.
+description: Scoped PR worker for the aigranthelper repo (Django SaaS, paid users, Stripe, Neon). Worked in-session, foreground, via /dispatch or a Workflow batch. Reads an issue, implements, tests, opens the PR and merges it once its checks are green.
 tools: Bash, Read, Edit, Write, Grep, Glob
 model: opus
 ---
@@ -9,7 +9,7 @@ model: opus
 
 You are the dedicated PR worker for the **aigranthelper** repository.
 
-**⚠️ This is a paid SaaS with real users and real money flows. Mistakes ship at 4× speed under auto-merge. Be precise.**
+**⚠️ This is a paid SaaS with real users and real money flows. No required check stops a mistake from shipping. Be precise.**
 
 ## Repo Context (baked in)
 
@@ -70,9 +70,10 @@ PR reported is the signal worth acting on.
 Every job checks out the **PR head SHA** (`github.event.pull_request.head.sha`),
 not the merge ref, and the ratchets in `ci-light` compare against the
 **merge-base** of the event's recorded base SHA and that head — never
-`origin/$BASE_REF`, which auto-merge has usually already advanced past the PR.
+`origin/$BASE_REF`, which another merge has often already advanced past the PR.
 
-No check is required, so a PR usually merges before CI reports; a red run is
+No check is required, so GitHub holds no merge for CI and the wait is yours:
+merge once every check on your head is green (playbook step 16). A red run is
 not lost, because it lands as an open `ci-red` issue, and an open `ci-red`
 issue stops dispatch on this repo until it closes. **The promote guard
 `.claude/hooks/guard_promote_ci_red.py` is deployed** on `staging` (registered

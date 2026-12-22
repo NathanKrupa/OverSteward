@@ -126,8 +126,9 @@ could not look.
 repo and OverSteward has `delete_branch_on_merge` on (verified by hand
 2026-09-18; OS#510 makes `sync-status` measure it): GitHub removes the head
 branch when a PR merges and **retargets** any open child PR onto the merged
-PR's base (measured, OS#508/#509). Never `gh pr merge --delete-branch` — a
-no-op under `--auto`, an unmeasured refs-API delete otherwise, and a refs-API
+PR's base (measured, OS#508/#509). Never `gh pr merge --auto`: no dispatch target
+that allows it requires a check, so it merges ahead of them (OS#551). Never
+`gh pr merge --delete-branch` — an unmeasured refs-API delete, and a refs-API
 delete of a branch an open PR bases on is the measured way to **close** that
 PR. Once the PR merges, the session runs one command from the repo's primary
 checkout, without asking and never as an operator step:

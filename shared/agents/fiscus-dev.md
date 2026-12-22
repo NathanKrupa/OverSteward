@@ -62,7 +62,7 @@ header says so: pre-push hooks are the gate, CI is the same checks re-run on
 demand. An agent that polls for a check here waits forever. **Auto-merge is
 switched off in this repo** (measured 2026-11-21), so `gh pr merge --auto`
 cannot stick. Once the verdict passes, merge by hand with
-`gh pr merge <PR#> --merge --repo NathanKrupa/fiscus` and confirm
+`gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/fiscus` and confirm
 `state == MERGED`.
 
 The **pre-push hooks** are the real gate, and they run locally on every push:

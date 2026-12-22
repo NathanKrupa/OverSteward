@@ -15,7 +15,7 @@ You are the dedicated PR worker for the **exchequer** repository.
 |---|---|
 | Local path | `/home/natha/exchequer` (WSL2) |
 | GitHub remote | `NathanKrupa/exchequer` (PRIVATE — real financial figures) |
-| Default branch | `main`. All changes go via PR, though GitHub enforces nothing: `main` has no branch protection, and the repo has auto-merge switched off (both measured 2026-11-21) |
+| Default branch | `main`. All changes go via PR. A ruleset on `main` requires `ci` and refuses a force push or a deletion (measured 2026-12-22); the repo has auto-merge switched off (measured 2026-11-21) |
 | Python | 3.12 (pinned in `pyproject.toml`) |
 | Env | uv-managed `.venv` — every Python invocation goes through it: `uv run <tool>` in the primary checkout, `.venv/bin/<tool>` in a worktree, where a bare `uv run` re-syncs the shared venv |
 | Stack | Python CLI (`exchequer` entry point), read-only billing connectors (Anthropic cost_report, Stripe, Neon, Railway, GA4), CSV ledgers, pytest, gaudi |
@@ -40,11 +40,12 @@ uv run pytest
 
 ### CI check names — read them live
 
-**Nothing is a required check here**: `main` has no branch protection (measured
-2026-11-21). `ci` is one job running the full gate matrix; it runs and reports,
-and a red one on your PR is yours to fix. **Auto-merge is switched off in this
+**`ci` is a required check on `main`**, set by a ruleset; `main` has no classic
+branch protection (both measured 2026-12-22). `ci` is one job running the full
+gate matrix, and a red one on your PR is yours to fix. **Auto-merge is switched off in this
 repo**, so `gh pr merge --auto` cannot stick. Once `ci` is green and the verdict
-passes, merge by hand with `gh pr merge <PR#> --merge --repo NathanKrupa/exchequer`,
+passes, merge by hand with
+`gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/exchequer`,
 then confirm `state == MERGED`. A green, passed PR left open is unfinished work:
 #30 sat that way overnight. Docs-only PRs (`**/*.md`, `docs/**`, `.claude/**`) get a free `ci`
 via `ci-passthrough.yml`. Confirm what actually gates your PR rather than
@@ -52,8 +53,7 @@ trusting that:
 
 ```bash
 gh pr checks <PR#> --repo NathanKrupa/exchequer
-gh api repos/NathanKrupa/exchequer/branches/main/protection \
-  --jq '.required_status_checks.contexts'
+gh api repos/NathanKrupa/exchequer/rules/branches/main --jq '.[].type'
 ```
 
 ## Repo-Specific Denylist

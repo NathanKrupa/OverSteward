@@ -497,11 +497,13 @@ def test_no_dispatch_document_says_to_leave_the_background_flag_out(doc: Path) -
 
 
 #: Cards whose repo has auto-merge switched off, with the hand merge each states.
-#: Step 16's `--auto` cannot stick there, so the card must carry the manual path.
+#: Each pins the commit whose checks were read (OS#551).
 MANUAL_MERGE_CARDS = {
-    "exchequer-dev.md": "gh pr merge <PR#> --merge --repo NathanKrupa/exchequer",
-    "marketing-manager-dev.md": "gh pr merge <PR#> --merge --repo NathanKrupa/marketing-manager",
-    "oversteward-dev.md": "gh pr merge <PR#> --merge",
+    "exchequer-dev.md": "gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/exchequer",
+    "marketing-manager-dev.md": (
+        "gh pr merge <PR#> --merge --match-head-commit <sha> --repo NathanKrupa/marketing-manager"
+    ),
+    "oversteward-dev.md": "gh pr merge <PR#> --merge --match-head-commit <sha>",
 }
 AUTO_MERGE_OFF = "**Auto-merge is switched off in this repo**"
 

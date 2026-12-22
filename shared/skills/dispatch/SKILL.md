@@ -1,11 +1,11 @@
 ---
 name: dispatch
-description: "Work a GitHub issue with a scoped repo agent in-session, foreground (implement → test → PR → auto-merge). Runs on the Max subscription, not metered API. Use when the user says \"dispatch issue N on REPO\" or \"work issue N on REPO\" where REPO is any repo marked `dispatch_target` in registry.yaml (currently aigranthelper, grantspider, wphelper, ai-assistants, fiscus, exchequer, marketing-manager)."
+description: "Work a GitHub issue with a scoped repo agent in-session, foreground (implement → test → PR → merge on green). Runs on the Max subscription, not metered API. Use when the user says \"dispatch issue N on REPO\" or \"work issue N on REPO\" where REPO is any repo marked `dispatch_target` in registry.yaml (currently aigranthelper, grantspider, wphelper, ai-assistants, fiscus, exchequer, marketing-manager)."
 ---
 
 # /dispatch — in-session scoped agent PR worker
 
-Runs a repo-scoped agent (`<repo>-dev`) on a single GitHub issue end-to-end: implement, test, lint, open PR, enable auto-merge, poll to terminal state, return a structured YAML report. The agent works in an isolated worktree so Nathan's live tree is never touched.
+Runs a repo-scoped agent (`<repo>-dev`) on a single GitHub issue end-to-end: implement, test, lint, open PR, merge it once its checks are green, return a structured YAML report. The agent works in an isolated worktree so Nathan's live tree is never touched.
 
 ## Billing & reliability — why this runs foreground (read once)
 
@@ -226,7 +226,7 @@ When the agent returns, read its YAML report and relay the terminal state direct
 
 - `final_state: MERGED` → "✅ PR merged: <url>", then the cleanup below — standing-authorized, in the same turn, never an operator step.
 - `final_state: CI_FAILED` → "❌ CI failed on <url> — check the Actions tab"
-- `final_state: STILL_RUNNING` → "⏱ PR open, CI pending: <url>. Will merge when green." Hand it to `watch` with one `pr` subject rather than re-polling `gh pr view` by hand — repeated by-hand polling is the shape §3.5 forbids.
+- `final_state: STILL_RUNNING` → "⏱ PR open, CI pending: <url>." Nothing merges it by itself: this session does, by playbook step 16, once its checks are green. Hand it to `watch` with one `pr` subject rather than re-polling `gh pr view` by hand — repeated by-hand polling is the shape §3.5 forbids.
 - `final_state: STOPPED_FOR_INPUT` → "❓ Agent stopped with a question on issue #<n>. See comments. Answer with `/answer <repo> <n>`."
 - `final_state: REFUSED_PREFLIGHT` → "🚫 Agent refused: <reason>"
 
