@@ -5,6 +5,7 @@ branch: feat/issue-573-with-ancestors
 issues:
   - oversteward#573
 session_kind: in-session-pickup
+reviewer: PASS findings=0 tokens=90000
 duration: "60min"
 ---
 
