@@ -6,6 +6,7 @@ issues:
   - oversteward#770
 session_kind: in-session-pickup
 duration: "1h"
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory: ci_red rerun names the jobs a dispatch may start, and stops
