@@ -111,6 +111,45 @@ def gate_over_raw_arguments(tmp_path):
     return _Arguments
 
 
+class TestAPythonFileGaudiCannotRead:
+    """pre-commit's ``types: [python]`` also matches a script by its shebang (OS#464)."""
+
+    @pytest.fixture
+    def script(self, tmp_path):
+        path = tmp_path / "tool"
+        path.write_text("#!/usr/bin/env python3\nVALUE = 1\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def test_an_extensionless_script_is_refused_as_unread_not_as_absent(
+        self, gate_over_raw_arguments, script
+    ):
+        result = gate_over_raw_arguments.check(str(script))
+        assert result.returncode == 2
+        assert f"{script} — not named *.py, the only name gaudi reads" in result.stderr
+        assert "no such file" not in result.stderr and "Traceback" not in result.stderr
+
+    def test_an_absent_file_and_a_directory_are_called_that(self, gate_over_raw_arguments):
+        gone = gate_over_raw_arguments.absent("gone.py")
+        (gate_over_raw_arguments.root / "pkg.py").mkdir()
+        result = gate_over_raw_arguments.check(gone, str(gate_over_raw_arguments.root / "pkg.py"))
+        assert result.returncode == 2
+        assert result.stderr.count("— no such file") == 2
+        assert "not named *.py" not in result.stderr
+
+    def test_the_real_gaudi_still_cannot_read_one(self, script):
+        """Why it is refused. When this fails, gaudi has learned to: examine them instead."""
+        gaudi = Path(sys.executable).with_name("gaudi")
+        if not gaudi.is_file():
+            pytest.skip("no gaudi beside this interpreter")
+        result = subprocess.run(
+            [str(gaudi), "check", "--severity", "error", "--exit-code", str(script)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2 and "nothing was examined" in result.stdout + result.stderr
+
+
 class TestExitCodePropagation:
     def test_an_incomplete_run_exits_2_not_1(self, gate_with_stub_gaudi):
         """The defect: a skipped file read as a finding."""
