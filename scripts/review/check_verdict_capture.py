@@ -16,6 +16,8 @@ Exit codes:
   from HEAD and torn down through the doctor. Relaunch once on the same input,
   capturing to ``.review-verdict-<N>-relaunch.md``.
 * ``4`` — stop: the relaunch was blind too. Its copy was still cleared.
+* ``5`` — the reviewer launched by ``review_run.py`` is still running. Nothing
+  was recorded or removed: wait for it, then capture and check again.
 
 ``1`` is never returned on purpose: it is what an uncaught exception exits
 with, so a crash can never read as "relaunch".
@@ -35,6 +37,7 @@ sys.path.insert(  # noqa: STRUCT-010
 
 from oversteward.review_capture import (  # noqa: E402
     EXIT_BLIND,
+    EXIT_STILL_RUNNING,
     EXIT_VERDICT,
     check_capture,
 )
@@ -50,6 +53,8 @@ def main(argv: list[str]) -> int:
         sys.stdout.write(f"{GATE} verdict captured — {outcome.message}\n")
     elif outcome.code == EXIT_BLIND:
         sys.stderr.write(f"{GATE} BLIND ROUND — {outcome.message}\n")
+    elif outcome.code == EXIT_STILL_RUNNING:
+        sys.stderr.write(f"{GATE} STILL RUNNING — {outcome.message}\n")
     else:
         sys.stderr.write(f"{GATE} STOP — {outcome.message}\n")
     return outcome.code
