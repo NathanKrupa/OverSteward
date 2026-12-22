@@ -14,12 +14,20 @@ untriaged. Subtracting recorded verdicts is what turns a permanently-red list
 into a queue that reaches zero, and what makes a future cron backstop (OS#339)
 a safe no-op rather than a nightly re-notification.
 
+**Why ``filed`` lapses.** The repo issue is what will get the bug fixed, so the
+verdict holds only while that issue is open (OS#856), as in the stage-health and
+ci-red sweeps. Once it closes, or if it never existed, a Sentry issue that is
+still unresolved comes back for a ``fixed`` or a fresh ruling. ``fixed`` and
+``noise-resolved`` do not lapse.
+
 **Why "nothing new" and "could not look" must differ.** A sweep that could not
 reach Sentry has found nothing *and knows nothing*. Rendering it like a clean
 sweep converts an outage into a false all-clear — the same doctrine the
 worktree doctor's ``sweep`` verb follows. The service raises
 :class:`~oversteward.sentry.client.SentryUnavailableError` rather than returning
-an empty result, so the two can never share an exit path.
+an empty result, so the two can never share an exit path. A filed issue whose
+state GitHub would not give raises
+:class:`~oversteward.stage_health.sources.IssueStateUnavailableError` the same way.
 
 There are no LLM calls here, by design: this decides what is *unread*, never
 what the fix should be.
@@ -28,17 +36,29 @@ what the fix should be.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
+from oversteward.stage_health.sources import STATE_MISSING, IssueStateUnavailableError
+from oversteward.stage_health.triage import REF_REPOS, STATE_CLOSED, STATE_OPEN
+
 from .models import SentryIssue, SentryProject
 
-#: The three ways an issue leaves the queue. All are terminal — there is no
-#: "later", because "later" is how an inbox stops being zero.
-VERDICTS: tuple[str, ...] = ("fixed", "filed", "noise-resolved")
+VERDICT_FILED = "filed"
+#: The three ways an issue leaves the queue. There is no "later", because
+#: "later" is how an inbox stops being zero.
+VERDICTS: tuple[str, ...] = ("fixed", VERDICT_FILED, "noise-resolved")
+
+#: The issue a ref opens with, ``GS#12`` or ``owner/name#12``. Refs carry a note
+#: after it ("GS#12 — the slow query"), and only the first issue is read.
+_REF = re.compile(
+    r"\s*(?P<written>(?:(?P<full>[\w.-]+/[\w.-]+)|(?P<prefix>[A-Z]+))#(?P<number>[1-9][0-9]*))\b"
+)
 
 #: On-disk keys, shared by the ledger and the pending snapshot. Sentry's own
 #: camelCase spelling is kept so a line reads the same as the API response it
@@ -48,6 +68,10 @@ KEY_ID = "id"
 KEY_PROJECT = "project"
 KEY_TITLE = "title"
 KEY_FIRST_SEEN = "firstSeen"
+
+
+#: ``(repo, number) -> "open" | "closed" | "missing"``.
+IssueStates = Callable[[str, int], str]
 
 
 class TriageError(RuntimeError):
@@ -96,6 +120,8 @@ class SweepResult:
     new_issues: tuple[SentryIssue, ...]
     unresolved_count: int
     recorded_count: int
+    #: Why each queued issue already ruled on is back, by short id.
+    lapsed: Mapping[str, str]
 
     @property
     def is_current(self) -> bool:
@@ -198,24 +224,62 @@ def _entry_from_line(line: str) -> LedgerEntry | None:
     )
 
 
-def sweep(source: IssueSource, store: TriageStore) -> SweepResult:
+def sweep(source: IssueSource, store: TriageStore, issue_states: IssueStates) -> SweepResult:
     """Unresolved issues across every project, minus the ones already ruled on.
 
-    Raises rather than returning an empty result when Sentry cannot be reached —
-    see the module docstring on why the two outcomes must never converge.
+    A ``filed`` verdict counts only while the issue it names is open, and only the
+    refs of issues still unresolved in Sentry are read, each once.
+
+    Raises rather than returning an empty result when Sentry, or the state of an
+    issue a verdict names, cannot be read — see the module docstring on why the
+    two outcomes must never converge.
     """
     ruled = store.recorded()
     projects = list(source.list_projects())
     issues: list[SentryIssue] = []
     for project in projects:
         issues.extend(source.list_unresolved_issues(project.slug))
-    new = tuple(issue for issue in issues if issue.short_id not in ruled)
+    read_once = lru_cache(maxsize=None)(issue_states)
+    lapsed = {
+        issue.short_id: reason
+        for issue in issues
+        if issue.short_id in ruled and (reason := _lapse_reason(ruled[issue.short_id], read_once))
+    }
+    new = tuple(i for i in issues if i.short_id not in ruled or i.short_id in lapsed)
     return SweepResult(
         projects=tuple(project.slug for project in projects),
         new_issues=new,
         unresolved_count=len(issues),
         recorded_count=len(ruled),
+        lapsed=lapsed,
     )
+
+
+def filed_issue(ref: str) -> tuple[str, int, str] | None:
+    """``(repo, number, as written)`` for the issue ``ref`` opens with; None when it names none."""
+    match = _REF.match(ref)
+    if match is None:
+        return None
+    repo = match["full"] or REF_REPOS.get(match["prefix"])
+    return (repo, int(match["number"]), match["written"]) if repo else None
+
+
+def _lapse_reason(entry: LedgerEntry, issue_states: IssueStates) -> str:
+    """Why ``entry`` no longer keeps its issue out of the queue, or ``""`` while it does."""
+    if entry.verdict != VERDICT_FILED:
+        return ""
+    issue = filed_issue(entry.ref)
+    if issue is None:
+        return f"ruled filed with a ref that names no issue: {entry.ref!r}"
+    repo, number, written = issue
+    state = issue_states(repo, number)
+    if state == STATE_OPEN:
+        return ""
+    if state == STATE_CLOSED:
+        return f"ruled filed → {written}, and {written} is closed"
+    if state == STATE_MISSING:
+        return f"ruled filed → {written}, and {written} does not exist"
+    raise IssueStateUnavailableError(f"{repo}#{number}: unexpected issue state {state!r}")
 
 
 def record(
@@ -225,7 +289,7 @@ def record(
     ref: str,
     when: datetime,
 ) -> LedgerEntry:
-    """Rule on one issue, so the next sweep no longer offers it.
+    """Rule on one issue. The next sweep leaves it out, unless a ``filed`` ref names no open issue.
 
     The issue's metadata comes from the pending snapshot rather than a fresh
     fetch, so a verdict can still be recorded after the issue was resolved in

@@ -49,6 +49,9 @@ def _load_script():
 
 script = _load_script()
 
+#: The heading over the merged PRs whose line matches no scorecard row.
+UNMATCHED = "of them carry a North star line that matches no scorecard row"
+
 
 def scorecard_doc(**values: object) -> str:
     rows = [
@@ -375,6 +378,78 @@ def test_mostly_unnamed_is_silent_at_exactly_half(tmp_path, capsys):
     pulls = Pulls(pull(1), pull(2, "North star: Match quality"))
     code, out, *_ = run_sweep(tmp_path, capsys, pulls=pulls)
     assert "name no scorecard row" not in out
+
+
+ROWS = Scorecards(0, scorecard_doc(match_quality=3, **{"Funder pages, live": 1, "p@10 0.85": 2}))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Match Quality",
+        "match quality — the ranking reads past grants",
+        "MATCH-QUALITY – the ranking",
+        "Match Quality - the ranking",
+        "match quality -the ranking",
+        "match quality- the ranking",
+        "Match quality.",
+        "match_quality--the ranking",
+        "Match  Quality (the ranking)",
+        "match quality, by way of the ranking",
+        "Match quality. The ranking reads past grants",
+        "`match_quality` — the ranking",
+        "match_quality` (the ranking)",
+        "**Match quality** — the ranking",
+        "Funder pages, live",
+        "funder-pages, live",
+        "P@10 0.85",
+        "p@10 0.85 — the ranking",
+    ],
+)
+def test_a_line_naming_a_row_in_the_docs_words_names_it(tmp_path, capsys, line):
+    pulls = Pulls(pull(1, f"North star: {line}"))
+    code, out, *_ = run_sweep(tmp_path, capsys, scorecards=ROWS, pulls=pulls)
+    assert code == 0
+    assert "merged PRs name no scorecard row" not in out
+    assert UNMATCHED not in out
+
+
+@pytest.mark.parametrize(
+    "line", ["hygiene", "ops", "none", "Hygiene — a tidy-up", "ops (a timer)", "`none`"]
+)
+def test_a_line_declaring_no_row_names_none_and_is_not_unmatched(tmp_path, capsys, line):
+    pulls = Pulls(pull(1, f"North star: {line}"))
+    _, out, *_ = run_sweep(tmp_path, capsys, scorecards=ROWS, pulls=pulls)
+    assert "FLAG: 1 of 1 merged PRs name no scorecard row" in out
+    assert UNMATCHED not in out
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["funder matching quality", "match", "match quality index", "the ranking — match quality",
+     "opsec", "matchquality"],
+)
+def test_a_line_matching_no_row_is_unmatched_and_still_names_none(tmp_path, capsys, line):
+    pulls = Pulls(pull(1, f"North star: {line}"))
+    _, out, *_ = run_sweep(tmp_path, capsys, scorecards=ROWS, pulls=pulls)
+    assert "FLAG: 1 of 1 merged PRs name no scorecard row" in out
+    assert f"  1 {UNMATCHED}:\n    #1 Invented PR 1 — North star: {line}\n" in out
+
+
+def test_unmatched_lines_are_listed_after_the_others_and_only_there(tmp_path, capsys):
+    pulls = Pulls(
+        pull(1, "North star: a paraphrase"), pull(2), pull(3, "North star: hygiene"),
+        pull(4, "North star: match quality"), pull(5, "North star: another"),
+    )
+    _, out, *_ = run_sweep(tmp_path, capsys, scorecards=ROWS, pulls=pulls)
+    lines = out.splitlines()
+    first = next(n for n, line in enumerate(lines) if "PR(s) merged to staging" in line)
+    assert lines[first].startswith("  5 PR(s) merged")
+    assert [line.split()[0] for line in lines[first + 1 : first + 7]] == [
+        "#2", "#3", "#4", "2", "#1", "#5"
+    ]
+    assert lines[first + 4] == f"  2 {UNMATCHED}:"
+    assert "FLAG: 4 of 5 merged PRs name no scorecard row" in out
 
 
 # --- the ledger ------------------------------------------------------------------

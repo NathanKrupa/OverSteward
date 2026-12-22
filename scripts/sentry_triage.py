@@ -15,15 +15,24 @@ from oversteward.sentry.client import (
     client_from_env,
 )
 from oversteward.sentry.render import render_record, render_sweep
-from oversteward.sentry.triage import VERDICTS, TriageError, TriageStore, record, sweep
+from oversteward.sentry.triage import (
+    VERDICTS,
+    IssueStates,
+    TriageError,
+    TriageStore,
+    record,
+    sweep,
+)
+from oversteward.stage_health.sources import GithubIssueStates, IssueStateUnavailableError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LEDGER_PATH = REPO_ROOT / "data" / "sentry" / "ledger.jsonl"
 PENDING_PATH = REPO_ROOT / "data" / "sentry" / "pending.json"
 
 #: Exit codes carry meaning and must not be collapsed: 0 is a measured answer
-#: (a queue, or an honest "nothing to triage"); 1 means Sentry could not be
-#: read; 2 means we were not configured to look, or were asked the impossible.
+#: (a queue, or an honest "nothing to triage"); 1 means Sentry, or an issue a
+#: `filed` verdict names, could not be read; 2 means we were not configured to
+#: look, or were asked the impossible.
 EXIT_OK = 0
 EXIT_COULD_NOT_LOOK = 1
 EXIT_MISCONFIGURED = 2
@@ -38,15 +47,20 @@ def _fail(message: str, code: int) -> int:
     return code
 
 
-def _cmd_sweep(_args: argparse.Namespace, client_factory: Callable, store: TriageStore) -> int:
+def _cmd_sweep(
+    _args: argparse.Namespace,
+    client_factory: Callable,
+    store: TriageStore,
+    issue_states: IssueStates,
+) -> int:
     try:
         client = client_factory()
     except SentryConfigError as exc:
         return _fail(f"could not look — {exc}", EXIT_MISCONFIGURED)
 
     try:
-        result = sweep(client, store)
-    except SentryUnavailableError as exc:
+        result = sweep(client, store, issue_states)
+    except (SentryUnavailableError, IssueStateUnavailableError) as exc:
         return _fail(f"could not look — {exc}", EXIT_COULD_NOT_LOOK)
 
     store.save_pending(result.new_issues)
@@ -54,7 +68,12 @@ def _cmd_sweep(_args: argparse.Namespace, client_factory: Callable, store: Triag
     return EXIT_OK
 
 
-def _cmd_record(args: argparse.Namespace, client_factory: Callable, store: TriageStore) -> int:
+def _cmd_record(
+    args: argparse.Namespace,
+    client_factory: Callable,
+    store: TriageStore,
+    _issue_states: IssueStates,
+) -> int:
     if args.resolve:
         code = _resolve_in_sentry(args, client_factory, store)
         if code != EXIT_OK:
@@ -109,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser(
-        "sweep", help="Unresolved Sentry issues with no recorded verdict."
+        "sweep", help="Unresolved Sentry issues with no verdict, or whose filed issue closed."
     ).set_defaults(func=_cmd_sweep)
     _add_record_command(sub)
     return parser
@@ -120,9 +139,15 @@ def main(
     *,
     client_factory: Callable = client_from_env,
     store: TriageStore | None = None,
+    issue_states: IssueStates | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args, client_factory, store if store is not None else default_store())
+    return args.func(
+        args,
+        client_factory,
+        store if store is not None else default_store(),
+        issue_states if issue_states is not None else GithubIssueStates(),
+    )
 
 
 if __name__ == "__main__":

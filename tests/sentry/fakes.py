@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from oversteward.sentry.client import SentryUnavailableError
 from oversteward.sentry.models import SentryIssue, SentryProject
+from oversteward.stage_health.sources import IssueStateUnavailableError
 
 TOKEN = "sntrys-not-a-real-token"
 
@@ -86,3 +87,18 @@ class FakeSentry:
     def _check(self) -> None:
         if self._fail_with:
             raise SentryUnavailableError(self._fail_with)
+
+
+class FakeIssueStates:
+    """GitHub issue states by ``owner/name#n``, recording each read; an unlisted issue is unreadable."""
+
+    def __init__(self, states: dict[str, str] | None = None) -> None:
+        self._states = {f"NathanKrupa/{key}": state for key, state in (states or {}).items()}
+        self.read: list[str] = []
+
+    def __call__(self, repo: str, number: int) -> str:
+        key = f"{repo}#{number}"
+        self.read.append(key)
+        if key not in self._states:
+            raise IssueStateUnavailableError(f"{key}: gh exited 1")
+        return self._states[key]

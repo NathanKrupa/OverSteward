@@ -1,6 +1,6 @@
 ---
 name: sentry-triage
-description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
+description: "Drain the Sentry queue to inbox zero on *issues* — sweep every unresolved Sentry issue with no recorded verdict, or whose filed issue has closed, then fix it, file it, or resolve it with a reason. Deterministic and zero-LLM. Invoke at the START of a session, when Nathan says \"sentry\" / \"/sentry-triage\", or when asked what production errors are outstanding."
 ---
 
 # /sentry-triage — every Sentry issue read, none left unread
@@ -30,12 +30,14 @@ $TRIAGE sweep
 
 It enumerates the org's projects at runtime (no hardcoded slugs — GS#2187
 renames `python` to `grantspider`), lists every unresolved issue, and subtracts
-everything already ruled on.
+everything already ruled on. A `filed` verdict counts only while its repo issue is
+open: once that closes, a Sentry issue still unresolved is listed again, with
+`back in the queue: …` under it saying why (OS#856).
 
 **Exit codes carry meaning — do not collapse them.**
 
 - **0** — a measured answer. Either a queue, or `Sentry ledger current — nothing to triage.`
-- **1** — Sentry could not be read (auth, network, a 5xx). **Not** a clean sweep.
+- **1** — Sentry (auth, network, a 5xx), or the state of an issue a `filed` verdict names, could not be read. **Not** a clean sweep.
 - **2** — not configured to look (`SENTRY_API_TOKEN` missing), or an impossible request.
 
 "I found nothing" and "I could not look" print differently on purpose. A red
@@ -43,8 +45,8 @@ exit here is a finding to report, never a quiet morning.
 
 ## Step 2 — give every swept issue a verdict
 
-One of three, all terminal. There is no "later" — "later" is how an inbox stops
-being zero.
+One of three. There is no "later" — "later" is how an inbox stops being zero.
+`fixed` and `noise-resolved` are final; `filed` lasts as long as its issue is open.
 
 | verdict | when | what else to do |
 |---|---|---|
@@ -55,12 +57,16 @@ being zero.
 ```bash
 # filed — the repo issue is the durable record; the ledger just remembers the ruling
 gh issue create --repo NathanKrupa/grantspider --label agent-finding --title "..." --body "..."
+# start --ref with the issue itself (GS#, AG#, OS# or owner/name#): the sweep reads its state
 $TRIAGE record PYTHON-9 filed --ref "GS#2166"
 
 # fixed or noise — resolve in Sentry too
 $TRIAGE record AIGRANTHELPER-2A fixed --ref "AG#1527" --resolve
 $TRIAGE record AIGRANTHELPER-1W noise-resolved --ref "retired B2 cron, endpoint gone" --resolve
 ```
+
+**When a filed issue comes back**, its repo issue has closed. If the fix shipped,
+record `fixed` with `--resolve`; if the error still happens, file it again.
 
 **Resolved, never ignored.** Ignoring silences a regression; resolving means the
 issue reopens loudly if it happens again. `--resolve` posts the `--ref` text as a

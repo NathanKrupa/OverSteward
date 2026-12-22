@@ -24,14 +24,15 @@ tool itself makes zero LLM calls.
 ## Safe no-op
 
 `sweep` lists every unresolved Sentry issue and subtracts everything already
-ruled on in `data/sentry/ledger.jsonl`. When the session-start pass already
+ruled on in `data/sentry/ledger.jsonl`. A `filed` ruling counts only while the repo
+issue it names is open, which the sweep reads through `gh`. When the session-start pass already
 drained the queue, the backstop finds nothing, prints `Sentry ledger current —
 nothing to triage.`, and exits **0** — so a weekly tick on top of an already-clean
 queue costs one short headless session and writes nothing.
 
 **The exit codes carry meaning and the backstop must not collapse them:** `0` is
-a measured answer (a queue, or the drained message), `1` means Sentry could not
-be read, `2` means it was not configured to look. A failed unit is a finding —
+a measured answer (a queue, or the drained message), `1` means Sentry, or an issue
+a `filed` ruling names, could not be read, `2` means it was not configured to look. A failed unit is a finding —
 `journalctl` it rather than assuming a quiet week.
 
 ## What the unattended run may do
@@ -94,7 +95,7 @@ PYTHONPATH=$PWD/src claude -p "Run the Sentry triage sweep: follow the /sentry-t
 ```
 
 Or drive the deterministic step directly (what the skill calls — no LLM, no
-network beyond Sentry's API):
+network beyond Sentry's API and GitHub's):
 
 ```bash
 .venv/bin/python scripts/sentry_triage.py sweep
