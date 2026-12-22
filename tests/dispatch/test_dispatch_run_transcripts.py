@@ -110,6 +110,11 @@ def test_a_turn_waiting_on_a_nested_agent_is_not_held(tool):
     assert _held([_turn(0, "m1", (tool, "t1"))], 300) == []
 
 
+def test_a_call_held_ahead_of_a_nested_agent_in_its_turn_is_held():
+    batch = [_turn(0, "m1", ("Bash", "t1")), _turn(0, "m1", ("Agent", "t2"))]
+    assert _held(batch, 60) == ["t1"]
+
+
 def test_a_message_sent_to_a_held_agent_does_not_restart_the_clock():
     note = {"type": "user", "timestamp": _at(80), "message": {"content": "are you there?"}}
     assert _held([*HELD, _queued(80), note], 2 + 90) == ["t2"]
@@ -220,6 +225,11 @@ def test_a_second_report_extends_the_span_to_itself():
 
 def test_an_agent_with_no_hand_back_is_measured_to_its_last_turn():
     assert dispatch_run.transcript_span_s([*RUN[:2], _turn(40, "m2"), _queued(90)]) == 40 * 60
+
+
+def test_only_a_hand_back_ends_the_span():
+    draft = _turn(5, "m2", ("Write", "t1"), content="duration_seconds: 2400")
+    assert dispatch_run.transcript_span_s([_turn(0, "m1"), draft, _turn(40, "m3")]) == 2400
 
 
 @pytest.mark.parametrize("wrong", [5700 - 301, 5700 + 301])

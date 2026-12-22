@@ -8,7 +8,7 @@ issues:
   - oversteward#886
   - oversteward#860
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 ---
 
 # Trajectory — The dispatch watchers see a split run, a silent hold and the agent's own span
@@ -48,6 +48,11 @@ agent moved on, and the existing command already takes the next issue's number.
 The AG#2736 fixture had been trimmed to its hold, and the trim had dropped the
 agent's first turn. One made-up entry stands in for it, so no expected figure
 changed.
+
+**Review.** One round. The new test modules import from `tests.dispatch`, which
+had no `__init__.py`, so a run scoped to that directory stopped at collection
+while the full run stayed green. Two conditions had no test that measured them.
+All three are fixed.
 
 ## What worked
 
