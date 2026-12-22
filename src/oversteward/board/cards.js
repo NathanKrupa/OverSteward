@@ -3,13 +3,16 @@
 
 /*
  * A ruling is one comment carrying the decision plus one state change, made
- * with the viewer's own GitHub connector. The page holds no state of its own:
+ * with the viewer's own GitHub connector. A ruling on an epic makes the same
+ * pair on each open child first and on the epic last, so one that stops midway
+ * leaves an open epic with fewer children, never a closed one over open ones. The page holds no state of its own:
  * it reads the issue before writing (labels may have moved since the board
  * was built), writes, then reads again and reports only what GitHub shows.
  *
  * Every comment carries an idempotency marker. A write that fails ambiguously
  * (the connector did not answer) is resolved by looking for that marker on the
- * issue rather than by writing again.
+ * issue rather than by writing again. One ruling has one marker on every issue it
+ * touches; tapping again after it stopped midway sends the same one.
  */
 
 const SERVER = "GitHub";
@@ -43,6 +46,14 @@ const VERBS = {
   shelve: {
     heading: "[board ruling: shelved]",
     requires: "open",
+    change: () => ({ state: "closed", state_reason: "not_planned" }),
+    settled: (issue) => issue.state === "closed",
+  },
+  "close-children": {
+    heading: "[board ruling: closed with the epic]",
+    requires: "closed",
+    // The epic is closed already: only its children are written to.
+    childrenOnly: true,
     change: () => ({ state: "closed", state_reason: "not_planned" }),
     settled: (issue) => issue.state === "closed",
   },
@@ -108,39 +119,19 @@ async function findComment(mcp, target, text) {
   return null;
 }
 
-/**
- * Make one ruling. Resolves `{key, commentUrl}` once GitHub shows the change;
- * rejects with an error carrying `code` — the connector's codes pass through,
- * plus `note_required`, `already_settled`, `bad_payload` and `unconfirmed`.
- */
-async function rule(mcp, request, deps) {
-  const { owner, repo, number, verb, noteRequired } = request;
-  const note = (request.note || "").trim();
-  const spec = VERBS[verb];
-  if (!spec) throw fail("bad_verb", `No such ruling: ${verb}`);
-  if (noteRequired && !note) throw fail("note_required", "This ruling needs its reason on the record.");
-  const target = { owner, repo, number };
-  const uuid = (deps && deps.uuid) || (() => crypto.randomUUID());
-
-  const before = await readIssue(mcp, target, { cache: false });
-  if (before.state !== spec.requires) {
-    throw fail("already_settled", `The issue is already ${before.state} on GitHub.`);
-  }
-  if (spec.requiresLabel && !before.labels.includes(spec.requiresLabel)) {
-    throw fail("already_settled", `The issue no longer carries ${spec.requiresLabel} — it was answered elsewhere.`);
-  }
-
-  const key = uuid();
-  const mark = marker(verb, key);
-  const body = [spec.heading, note, mark].filter(Boolean).join("\n\n");
-  const args = { owner, repo, issue_number: number };
-  let comment;
-  try {
-    comment = (await mcp.callTool(SERVER, TOOLS.comment, { ...args, body })).payload;
-  } catch (err) {
-    if (!AMBIGUOUS.has(err && err.code)) throw err;
-    comment = await findComment(mcp, target, mark);
-    if (!comment) throw err;
+/* One issue's share of a ruling: the comment, the change, and the read that confirms it. */
+async function writeOne(mcp, target, before, ruling) {
+  const { spec, body, mark, resuming } = ruling;
+  const args = { owner: target.owner, repo: target.repo, issue_number: target.number };
+  let comment = resuming ? await findComment(mcp, target, mark) : null;
+  if (!comment) {
+    try {
+      comment = (await mcp.callTool(SERVER, TOOLS.comment, { ...args, body })).payload;
+    } catch (err) {
+      if (!AMBIGUOUS.has(err && err.code)) throw err;
+      comment = await findComment(mcp, target, mark);
+      if (!comment) throw err;
+    }
   }
 
   try {
@@ -161,11 +152,80 @@ async function rule(mcp, request, deps) {
       commentUrl: commentUrl(comment),
     });
   }
-  return { key, commentUrl: commentUrl(comment) };
+  return comment;
+}
+
+/* Rule on each issue in turn. The error that stops it says where, and carries the key to go on with. */
+async function writeEach(mcp, targets, ruling, key) {
+  let comment = null;
+  for (const [done, target] of targets.entries()) {
+    try {
+      const before = await readIssue(mcp, target, { cache: false });
+      // Closed since the board was built, or by this ruling before it stopped.
+      if (ruling.spec.settled(before)) continue;
+      comment = await writeOne(mcp, target, before, ruling);
+    } catch (err) {
+      const stopped = { number: target.number, done, total: targets.length };
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { key, stopped });
+    }
+  }
+  return comment;
+}
+
+/**
+ * Make one ruling. Resolves `{key, commentUrl}` once GitHub shows the change;
+ * rejects with an error carrying `code` — the connector's codes pass through,
+ * plus `note_required`, `already_settled`, `bad_payload` and `unconfirmed`.
+ *
+ * `request.children` are the epic's open children, ruled on before the epic.
+ * A ruling with children that stops midway rejects with `key` and `stopped`;
+ * the same request with that `key` carries on and comments on nothing twice.
+ */
+async function rule(mcp, request, deps) {
+  const { owner, repo, number, verb, noteRequired } = request;
+  const children = request.children || [];
+  const resuming = Boolean(request.key);
+  const note = (request.note || "").trim();
+  const spec = VERBS[verb];
+  if (!spec) throw fail("bad_verb", `No such ruling: ${verb}`);
+  if (noteRequired && !note) throw fail("note_required", "This ruling needs its reason on the record.");
+  const target = { owner, repo, number };
+  const uuid = (deps && deps.uuid) || (() => crypto.randomUUID());
+
+  const before = await readIssue(mcp, target, { cache: false });
+  if (before.state !== spec.requires && !(resuming && spec.settled(before))) {
+    throw fail("already_settled", `The issue is already ${before.state} on GitHub.`);
+  }
+  if (spec.requiresLabel && !before.labels.includes(spec.requiresLabel)) {
+    throw fail("already_settled", `The issue no longer carries ${spec.requiresLabel} — it was answered elsewhere.`);
+  }
+
+  const key = request.key || uuid();
+  const mark = marker(verb, key);
+  const body = [spec.heading, note, mark].filter(Boolean).join("\n\n");
+  const ruling = { spec, body, mark, resuming };
+  if (!children.length && !spec.childrenOnly) {
+    return { key, commentUrl: commentUrl(await writeOne(mcp, target, before, ruling)) };
+  }
+  const targets = children.map((child) => ({ owner, repo, number: child }));
+  if (!spec.childrenOnly) targets.push(target);
+  return { key, commentUrl: commentUrl(await writeEach(mcp, targets, ruling, key)) };
 }
 
 /* What to tell the viewer for each failure — and whether the card may be tapped again. */
 function copyFor(err) {
+  const copy = copyForCode(err);
+  if (!(err && err.stopped)) return copy;
+  // Each issue's comment is looked up before it is written, so going on is always safe.
+  const { number, done, total } = err.stopped;
+  const why = copy.again ? copy.text : (err.message || copy.text);
+  return {
+    text: `Stopped at #${number}, with ${done} of ${total} issues settled. ${why} Tap again to carry on; nothing is posted twice.`,
+    again: true,
+  };
+}
+
+function copyForCode(err) {
   const code = (err && err.code) || "upstream_error";
   const message = (err && err.message) || "";
   switch (code) {
@@ -226,6 +286,8 @@ function wire(root, use) {
         verb: button.dataset.verb,
         noteRequired: button.dataset.noteRequired === "1",
         note: form.querySelector("textarea").value,
+        children: (button.dataset.children || "").split(",").filter(Boolean).map(Number),
+        key: form.dataset.key,
       };
       form.classList.add("pending");
       for (const el of form.elements) el.disabled = true;
@@ -251,6 +313,7 @@ function wire(root, use) {
         }
       } catch (err) {
         const copy = copyFor(err);
+        if (err && err.stopped) form.dataset.key = err.key;
         form.classList.remove("pending");
         form.classList.add("failed");
         status.textContent = copy.text + " ";
@@ -267,7 +330,7 @@ function wire(root, use) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { rule, copyFor, VERBS, SERVER, TOOLS, AMBIGUOUS, marker, commentUrl };
+  module.exports = { rule, copyFor, wire, VERBS, SERVER, TOOLS, AMBIGUOUS, marker, commentUrl };
 } else if (typeof document !== "undefined") {
   wire(document, (name) => (window.claude && window.claude.use ? window.claude.use(name) : Promise.resolve(null)));
 }

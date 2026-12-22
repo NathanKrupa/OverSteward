@@ -229,3 +229,194 @@ test("copy: each failure the viewer can fix names the fix and whether to tap aga
   assert.match(cards.copyFor({ code: "server_unavailable" }).text, /Tap again/);
   assert.match(cards.copyFor({ code: "something_new", message: "m" }).text, /something_new/);
 });
+
+// --- a ruling on an epic and its open children (OS#516) ---
+
+const EPIC = { owner: "NathanKrupa", repo: "grantspider", number: 7, verb: "shelve", note: "Superseded.", noteRequired: true, children: [8, 9] };
+
+/* A connector over several issues. `failures` throw before the write lands; `lost` throw after it. */
+function fakeRepo({ states, failures = [], lost = [] }) {
+  const issues = new Map(Object.entries(states).map(([n, state]) => [Number(n), { state, labels: [], comments: [] }]));
+  const calls = [];
+  const writes = [];
+  const take = (list, tool, number) => {
+    const at = list.findIndex((f) => f.tool === tool && f.number === number);
+    return at < 0 ? null : list.splice(at, 1)[0];
+  };
+  const raise = (failure) => {
+    if (failure) throw Object.assign(new Error(failure.message || "boom"), { code: failure.code });
+  };
+  return {
+    calls,
+    writes,
+    issue: (n) => issues.get(n),
+    async callTool(server, tool, input) {
+      const number = input.issue_number;
+      const issue = issues.get(number);
+      calls.push({ tool, number, input });
+      if (tool === "issue_read") {
+        raise(take(failures, tool, number));
+        const { comments, ...rest } = issue;
+        return { payload: input.method === "get" ? { ...rest } : [...comments] };
+      }
+      raise(take(failures, tool, number));
+      writes.push(`${tool === "issue_write" ? "close" : "comment"} ${number}`);
+      const url = `https://github.com/x/y/issues/${number}#issuecomment-1`;
+      if (tool === "add_issue_comment") issue.comments.push({ id: 1, body: input.body, html_url: url });
+      else if (!take(lost, "ignored", number)) Object.assign(issue, { state: input.state, reason: input.state_reason });
+      raise(take(lost, tool, number));
+      return { payload: { id: 1, url } };
+    },
+  };
+}
+
+function counted() {
+  let n = 0;
+  return { uuid: () => `k-${(n += 1)}` };
+}
+
+test("shelve closes each open child, then the epic, under one marker", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "open", 9: "open" } });
+
+  const done = await cards.rule(repo, EPIC, counted());
+
+  assert.deepEqual(repo.writes, ["comment 8", "close 8", "comment 9", "close 9", "comment 7", "close 7"]);
+  for (const n of [7, 8, 9]) {
+    assert.equal(repo.issue(n).reason, "not_planned");
+    assert.deepEqual(repo.issue(n).comments.map((c) => c.body), [
+      "[board ruling: shelved]\n\nSuperseded.\n\n<!-- estate-board shelve k-1 -->",
+    ]);
+  }
+  assert.equal(done.commentUrl, "https://github.com/x/y/issues/7#issuecomment-1");
+});
+
+test("a child closed since the board was built is left alone", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "closed", 9: "open" } });
+
+  await cards.rule(repo, EPIC, counted());
+
+  assert.deepEqual(repo.writes, ["comment 9", "close 9", "comment 7", "close 7"]);
+});
+
+test("a ruling that stops midway leaves the epic open, and resumes without commenting twice", async () => {
+  const repo = fakeRepo({
+    states: { 7: "open", 8: "open", 9: "open" },
+    failures: [{ tool: "issue_write", number: 9, code: "tool_error", message: "502" }],
+  });
+  const deps = counted();
+
+  const err = await cards.rule(repo, EPIC, deps).then(() => assert.fail("it stopped"), (e) => e);
+
+  assert.equal(repo.issue(7).state, "open");
+  assert.deepEqual(err.stopped, { number: 9, done: 1, total: 3 });
+  const copy = cards.copyFor(err);
+  assert.equal(copy.again, true);
+  assert.match(copy.text, /Stopped at #9, with 1 of 3 issues settled\. 502 Tap again/);
+
+  await cards.rule(repo, { ...EPIC, key: err.key }, deps);
+
+  for (const n of [7, 8, 9]) {
+    assert.equal(repo.issue(n).state, "closed");
+    assert.equal(repo.issue(n).comments.length, 1);
+    assert.match(repo.issue(n).comments[0].body, /shelve k-1 -->$/);
+  }
+});
+
+test("a comment that landed though the connector did not answer is found, not repeated", async () => {
+  const repo = fakeRepo({
+    states: { 7: "open", 8: "open", 9: "open" },
+    lost: [{ tool: "add_issue_comment", number: 9, code: "server_unavailable" }],
+  });
+
+  await cards.rule(repo, EPIC, counted());
+
+  assert.equal(repo.issue(9).comments.length, 1);
+  assert.equal(repo.issue(7).state, "closed");
+});
+
+test("a child GitHub does not show closed stops the ruling before the epic", async () => {
+  const repo = fakeRepo({
+    states: { 7: "open", 8: "open", 9: "open" },
+    lost: [{ tool: "ignored", number: 9 }],
+  });
+
+  await assert.rejects(cards.rule(repo, EPIC, counted()), (err) => {
+    assert.equal(err.code, "unconfirmed");
+    assert.equal(err.stopped.number, 9);
+    return true;
+  });
+  assert.equal(repo.issue(7).state, "open");
+  assert.equal(repo.issue(7).comments.length, 0);
+});
+
+test("a resumed ruling whose epic did close is done, not already settled", async () => {
+  const repo = fakeRepo({
+    states: { 7: "open", 8: "open", 9: "open" },
+    lost: [{ tool: "issue_write", number: 7, code: "tool_error" }],
+  });
+  const deps = counted();
+  const err = await cards.rule(repo, EPIC, deps).then(() => assert.fail("it stopped"), (e) => e);
+
+  await cards.rule(repo, { ...EPIC, key: err.key }, deps);
+
+  assert.equal(repo.issue(7).comments.length, 1);
+});
+
+test("close-children closes the open children of a closed epic and never writes to the epic", async () => {
+  const repo = fakeRepo({ states: { 7: "closed", 8: "open", 9: "open" } });
+
+  await cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false }, counted());
+
+  assert.deepEqual(repo.writes, ["comment 8", "close 8", "comment 9", "close 9"]);
+  assert.equal(repo.issue(8).comments[0].body, "[board ruling: closed with the epic]\n\n<!-- estate-board close-children k-1 -->");
+});
+
+test("close-children with no child named writes nothing, the epic included", async () => {
+  const repo = fakeRepo({ states: { 7: "closed" } });
+
+  await cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false, children: [] }, counted());
+
+  assert.deepEqual(repo.writes, []);
+});
+
+test("close-children on an epic that was reopened writes nothing", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "open", 9: "open" } });
+
+  await assert.rejects(
+    cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false }, counted()),
+    { code: "already_settled" },
+  );
+  assert.deepEqual(repo.writes, []);
+});
+
+test("the card sends its children, and a second tap sends the key of the ruling it resumes", async () => {
+  const repo = fakeRepo({
+    states: { 7: "open", 8: "open", 9: "open" },
+    failures: [{ tool: "issue_write", number: 9, code: "tool_error" }],
+  });
+  const button = { dataset: { verb: "shelve", noteRequired: "1", children: "8,9" } };
+  const status = { textContent: "", appendChild() {} };
+  const parts = { button, ".status": status, textarea: { value: "Superseded." } };
+  let submit;
+  const form = {
+    dataset: {},
+    elements: [button],
+    classList: { add() {}, remove() {} },
+    closest: () => ({ dataset: { owner: "NathanKrupa", repo: "grantspider", number: "7" } }),
+    querySelector: (selector) => parts[selector],
+    addEventListener: (_name, handler) => { submit = handler; },
+  };
+  const restore = globalThis.document;
+  globalThis.document = { createElement: () => ({}) };
+  try {
+    cards.wire({ querySelectorAll: () => [form] }, async () => repo);
+    await submit({ preventDefault() {} });
+    assert.match(status.textContent, /Stopped at #9/);
+    assert.equal(button.disabled, false);
+    await submit({ preventDefault() {} });
+  } finally {
+    globalThis.document = restore;
+  }
+  assert.match(status.textContent, /Done/);
+  assert.deepEqual([7, 8, 9].map((n) => repo.issue(n).comments.length), [1, 1, 1]);
+});

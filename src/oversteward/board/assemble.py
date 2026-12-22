@@ -59,13 +59,20 @@ class Verb(Enum):
     Each verb is one comment carrying the ruling plus one state change:
     ``ANSWER`` swaps ``needs-input`` for ``ready-for-agent`` in the exact form
     ``/answer`` uses, so the re-dispatch reads it alike; ``CLOSE`` closes as
-    completed; ``SHELVE`` closes as not planned; ``REOPEN`` reopens.
+    completed; ``SHELVE`` closes as not planned, the epic's open children first;
+    ``CLOSE_CHILDREN`` closes the open children of an epic already closed;
+    ``REOPEN`` reopens.
     """
 
     ANSWER = "answer"
     CLOSE = "close"
     SHELVE = "shelve"
+    CLOSE_CHILDREN = "close-children"
     REOPEN = "reopen"
+
+
+#: The verbs that also write to each of the epic's open children.
+VERBS_ON_CHILDREN = frozenset({Verb.SHELVE, Verb.CLOSE_CHILDREN})
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +117,12 @@ _EPIC_ACTIONS: dict[EpicHealth, tuple[Action, ...]] = {
     ),
     EpicHealth.PARENT_CLOSED: (
         Action(Verb.REOPEN, "Reopen the epic", "Why it reopens (optional)", note_required=False),
+        Action(
+            Verb.CLOSE_CHILDREN,
+            "Close the open children",
+            "Why they close with it (optional)",
+            note_required=False,
+        ),
     ),
     EpicHealth.STALLED: (
         Action(Verb.SHELVE, "Shelve", "Why this line of inquiry is shelved", note_required=True),
@@ -138,6 +151,8 @@ class Decision:
     #: The issue the verbs write to; ``None`` when there is no issue (label-only epic).
     target: Target | None = None
     actions: tuple[Action, ...] = ()
+    #: The epic's open children, which :data:`VERBS_ON_CHILDREN` close with it.
+    open_children: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,13 +213,20 @@ def _label_search_url(child: Issue, key: str) -> str:
     return f"{repo_url}/issues?q=" + quote(f'is:open label:"{key}"', safe="")
 
 
+def _children(count: int) -> str:
+    return f"{count} open {'child' if count == 1 else 'children'}"
+
+
 def _epic_ask(epic: Epic, health: EpicHealth, now: datetime) -> str:
     if health is EpicHealth.PARENT_CLOSED:
         return f"Epic closed with {epic.open_children} children open — reopen it, or close them"
     if health is EpicHealth.DONE_OPEN:
         return f"Every child is closed ({epic.closed_children}) — close the epic"
     if health is EpicHealth.STALLED:
-        return f"No child has moved in {epic.days_quiet(now)} days — revive or shelve"
+        return (
+            f"No child has moved in {epic.days_quiet(now)} days — revive, or shelve"
+            f" (also closes {_children(epic.open_children)})"
+        )
     if health is EpicHealth.LABEL_ONLY:
         return f"{epic.open_children} open issues carry {epic.key} but no epic holds them — file one, or retire the label"
     return "Epic with no children — break it into issues, or close it"
@@ -228,6 +250,7 @@ def _epic_decision(epic: Epic, now: datetime) -> Decision:
         age_days=quiet if quiet is not None else _days(epic.parent.created_at, now),
         target=None if parent is None else Target.from_url(parent.url),
         actions=_EPIC_ACTIONS[health],
+        open_children=tuple(child.number for child in epic.children if child.is_open),
     )
 
 
@@ -269,6 +292,7 @@ def assemble(issues_by_repo: Mapping[str, Sequence[Issue]], *, now: datetime) ->
 
 __all__ = [
     "STALE_ANSWER_HOURS",
+    "VERBS_ON_CHILDREN",
     "Action",
     "BoardReport",
     "Decision",

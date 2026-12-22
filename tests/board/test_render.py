@@ -220,3 +220,24 @@ def test_an_agent_question_alone_is_not_an_empty_queue():
 
     assert "Nothing waits on you" not in html
     assert "Agents waiting on an answer" in html
+
+
+def test_only_a_verb_that_closes_children_is_given_them():
+    actions = (
+        Action(Verb.REOPEN, "Reopen", "Why", note_required=False),
+        Action(Verb.CLOSE_CHILDREN, "Close them", "Why", note_required=False),
+        Action(Verb.SHELVE, "Shelve", "Why", note_required=True),
+    )
+    html = render(_report_with(_decision(actions=actions, open_children=(8, 9))))
+
+    buttons = {b.split('"', 1)[0]: b.split(">", 1)[0] for b in html.split('data-verb="')[1:]}
+    assert 'data-children="8,9"' in buttons["shelve"]
+    assert 'data-children="8,9"' in buttons["close-children"]
+    assert "data-children" not in buttons["reopen"]
+
+
+def test_every_verb_the_board_offers_is_one_the_page_script_knows():
+    script = (Path(__file__).parents[2] / "src/oversteward/board/cards.js").read_text(encoding="utf-8")
+    table = script[script.index("const VERBS = {") : script.index("function fail(")]
+    for verb in Verb:
+        assert f"\n  {verb.value}: {{" in table or f'\n  "{verb.value}": {{' in table, verb

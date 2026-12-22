@@ -230,7 +230,7 @@ def test_epic_verbs_follow_the_health_verdict():
     verbs = {ref: [a.verb for a in d.actions] for ref, d in by_ref.items()}
     assert verbs["epic:finished"] == [Verb.CLOSE]
     assert by_ref["epic:finished"].actions[0].note_required is False
-    assert verbs["epic:abandoned"] == [Verb.REOPEN]
+    assert verbs["epic:abandoned"] == [Verb.REOPEN, Verb.CLOSE_CHILDREN]
     assert verbs["epic:dropped"] == [Verb.SHELVE]
     assert by_ref["epic:dropped"].actions[0].note_required is True
     assert verbs["#40"] == [Verb.SHELVE]
@@ -250,3 +250,39 @@ def test_epic_verbs_aim_at_the_parent_issue_never_a_child():
         }
     )
     assert by_ref["epic:abandoned"].target.number == 20
+
+
+def _stalled_epic(*children: Issue) -> dict[str, tuple[Issue, ...]]:
+    return {"grantspider": (issue(30, "Epic: dropped", labels=("epic:dropped",)), *children)}
+
+
+def _stalled_child(number: int, **changes) -> Issue:
+    return issue(
+        number, labels=("epic:dropped",), updated_days_ago=STALLED_AFTER_DAYS + 5, **changes
+    )
+
+
+def test_a_stalled_epics_decision_names_the_open_children_it_would_close():
+    closed = _stalled_child(33, state="CLOSED", closed_days_ago=STALLED_AFTER_DAYS + 9)
+    by_ref = _decisions_by_ref(_stalled_epic(_stalled_child(31), _stalled_child(32), closed))
+
+    decision = by_ref["epic:dropped"]
+
+    assert decision.open_children == (31, 32)
+    assert decision.ask.endswith("revive, or shelve (also closes 2 open children)")
+
+
+def test_one_child_is_counted_in_the_singular():
+    decision = _decisions_by_ref(_stalled_epic(_stalled_child(31)))["epic:dropped"]
+    assert decision.ask.endswith("(also closes 1 open child)")
+
+
+def test_a_shelved_epic_whose_children_closed_with_it_leaves_no_decision():
+    shelved = {
+        "grantspider": (
+            issue(30, "Epic: dropped", labels=("epic:dropped",), state="CLOSED", closed_days_ago=0),
+            _stalled_child(31, state="CLOSED", closed_days_ago=0),
+            _stalled_child(32, state="CLOSED", closed_days_ago=0),
+        )
+    }
+    assert _decisions_by_ref(shelved) == {}
