@@ -8,6 +8,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
+
 
 def _load():
     rel = Path("scripts") / "dev" / "sync_repos.py"
@@ -36,6 +38,7 @@ def _state(**kw):
         ahead=0,
         behind=0,
         dirty=0,
+        untracked=0,
         unpushed=0,
     )
     base.update(kw)
@@ -92,6 +95,45 @@ def test_dirty_takes_priority_over_shallow():
     assert sr.plan_sync(_state(shallow=True, dirty=1)).action == "skip"
 
 
+# --- untracked files (OS#349) ---------------------------------------------
+
+
+@pytest.mark.parametrize("shallow, action", [(False, "ff"), (True, "unshallow_ff")])
+def test_untracked_files_do_not_block_a_fast_forward(shallow, action):
+    assert sr.plan_sync(_state(behind=7, untracked=3, shallow=shallow)).action == action
+
+
+def test_untracked_files_block_the_reset_repair():
+    """``reset --hard`` overwrites an untracked file the target commit carries."""
+    p = sr.plan_sync(_state(ahead=11, unpushed=0, untracked=2))
+    assert p.action == "skip"
+    assert "2 untracked file(s)" in p.reason
+
+
+def test_tracked_changes_still_block_with_untracked_beside_them():
+    p = sr.plan_sync(_state(behind=7, dirty=1, untracked=3))
+    assert p.action == "skip" and "1 uncommitted" in p.reason
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    [
+        dict(dirty=1),
+        dict(current_branch="feat/x"),
+        dict(ahead=2, unpushed=2),
+        dict(ahead=2, unpushed=0, untracked=1),
+    ],
+)
+def test_a_skip_says_how_far_behind_the_checkout_is(blocked):
+    """Day 300 of a skip must not print the same line as day 1."""
+    assert "39 behind origin/main" in sr.plan_sync(_state(behind=39, **blocked)).reason
+    assert "behind" not in sr.plan_sync(_state(behind=0, **blocked)).reason
+
+
+def test_a_shallow_skip_does_not_quote_a_count_it_cannot_trust():
+    assert "behind" not in sr.plan_sync(_state(behind=39, dirty=1, shallow=True)).reason
+
+
 # --- _parse_counts --------------------------------------------------------
 
 
@@ -133,7 +175,7 @@ def test_gather_state_parses_full_clone(tmp_path):
         if a[0] == "remote" or a[0] == "fetch":
             return _R()
         if a[0] == "status":
-            return _R(stdout=" M file.py\n?? new.txt\n")
+            return _R(stdout=" M file.py\n?? new.txt\nUU both.py\n?? notes/\nA  staged.py\n")
         if a[0] == "rev-list":
             # ``--count <branch> --not --remotes`` is the unpushed probe;
             # ``--left-right --count`` is the ahead/behind pair.
@@ -147,7 +189,7 @@ def test_gather_state_parses_full_clone(tmp_path):
     assert st.current_branch == "staging" and st.target_branch == "staging"
     assert st.on_target is True
     assert st.ahead == 0 and st.behind == 4
-    assert st.dirty == 2
+    assert st.dirty == 3 and st.untracked == 2
 
 
 
@@ -166,10 +208,10 @@ def _recording_runner(calls):
 def test_apply_ff_merges_ff_only():
     calls = []
     runner = _recording_runner(calls)
-    changed, note = sr.apply_plan(
+    outcome, note = sr.apply_plan(
         sr.SyncPlan("r", "ff", "4 behind"), "/p", runner=runner, target_branch="main"
     )
-    assert changed is True
+    assert outcome == "ff"
     assert ["git", "-C", "/p", "merge", "--ff-only", "origin/main"] in calls
 
 
@@ -185,13 +227,13 @@ def test_apply_unshallow_ff_runs_unshallow_then_merge():
 
 def test_apply_skip_is_noop():
     calls = []
-    changed, _ = sr.apply_plan(
+    outcome, _ = sr.apply_plan(
         sr.SyncPlan("r", "skip", "dirty"),
         "/p",
         runner=lambda c, **k: calls.append(c),
         target_branch="main",
     )
-    assert changed is False and calls == []
+    assert outcome == "skip" and calls == []
 
 
 def test_apply_ff_reports_failure_on_nonzero_merge():
@@ -200,10 +242,21 @@ def test_apply_ff_reports_failure_on_nonzero_merge():
             return _R(returncode=1, stderr="fatal: Not possible to fast-forward\n")
         return _R()
 
-    changed, note = sr.apply_plan(
+    outcome, note = sr.apply_plan(
         sr.SyncPlan("r", "ff", "x"), "/p", runner=runner, target_branch="main"
     )
-    assert changed is False and "ff-only merge failed" in note
+    assert outcome == sr.ACTION_FAILED and "ff-only merge failed" in note
+
+
+@pytest.mark.parametrize("action", ["ff", "unshallow_ff", "reset"])
+def test_every_action_git_refuses_is_reported_as_failed(action):
+    outcome, note = sr.apply_plan(
+        sr.SyncPlan("r", action, "x"),
+        "/p",
+        runner=lambda cmd, **kw: _R(returncode=128, stderr="fatal: index.lock exists\n"),
+        target_branch="main",
+    )
+    assert outcome == sr.ACTION_FAILED and "index.lock exists" in note
 
 
 # --- lossless strand repair (the 2026-08-11 grantspider incident) ---------
@@ -238,13 +291,13 @@ def test_dirty_tree_beats_lossless_reset():
 def test_apply_reset_hard_resets_to_target():
     calls = []
     runner = _recording_runner(calls)
-    changed, note = sr.apply_plan(
+    outcome, note = sr.apply_plan(
         sr.SyncPlan("r", "reset", "diverged, no unpushed commits"),
         "/repo",
         runner=runner,
         target_branch="main",
     )
-    assert changed is True
+    assert outcome == "reset"
     assert ["git", "-C", "/repo", "reset", "--hard", "origin/main"] in calls
 
 
@@ -262,6 +315,18 @@ def test_fast_forward_uses_given_branch_not_origin_head():
         "must not re-resolve origin/HEAD; act on the validated branch"
     )
     assert ["git", "-C", "/repo", "merge", "--ff-only", "origin/main"] in calls
+
+
+def test_git_is_asked_for_untranslated_messages():
+    """The collision is read from git's own words, which git translates by locale."""
+    envs = []
+
+    def runner(cmd, **kw):
+        envs.append(kw["env"])
+        return _R()
+
+    sr.apply_plan(sr.SyncPlan("r", "ff", "x"), "/repo", runner=runner, target_branch="main")
+    assert [env["LC_ALL"] for env in envs] == ["C"] and "PATH" in envs[0]
 
 
 def test_fast_forward_never_uses_git_pull():

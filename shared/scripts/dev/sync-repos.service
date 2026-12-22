@@ -13,10 +13,12 @@
 # reached 590 commits behind). A hygiene tool that depends on someone
 # remembering to run it is a tool that does not run. This is the caller.
 #
-# Safe to run unattended by construction: sync_repos never touches a dirty tree,
-# never touches a checkout sitting on a branch other than its target, and only
-# resets a diverged branch when every commit on it is already published on some
-# remote. Anything else it reports and leaves alone.
+# Safe to run unattended by construction: sync_repos never touches a tree with
+# tracked changes or a checkout sitting on a branch other than its target, and
+# only resets a diverged branch when every commit on it is already published on
+# some remote and no untracked file is present. Untracked files ride a
+# fast-forward, which git refuses if it would overwrite one. Anything else it
+# reports and leaves alone.
 
 [Unit]
 Description=Keep managed checkouts current with origin
@@ -27,6 +29,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/home/natha/OverSteward
 ExecStart=/home/natha/OverSteward/.venv/bin/python scripts/dev/sync_repos.py
-# A repo that cannot be reached must not fail the whole sweep; sync_repos
-# already reports per-repo and exits 0 on a partial result.
+# One repo's failure never stops the sweep: sync_repos reports per repo. It then
+# exits 1 if git refused an action and 2 if a checkout could not be read, so the
+# unit shows as failed.
 TimeoutStartSec=1800
