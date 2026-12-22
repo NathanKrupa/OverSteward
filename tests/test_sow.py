@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from oversteward.sow.apply import (
     UNREADABLE,
     Runners,
     SowReport,
+    _open_worktree,
     apply_plan,
     deploy_shared,
     exit_code,
@@ -55,6 +58,7 @@ from oversteward.sow.plan import (
 )
 from oversteward.sow.render import render_plan
 from oversteward.sow.runners import (
+    BenchDoctor,
     CommandResult,
     GitCommand,
     MakeCommand,
@@ -63,6 +67,9 @@ from oversteward.sow.runners import (
     VenvBuilder,
     names_no_verify_rule,
 )
+
+#: The real family: the doctor under test names and drops exactly as it does in production.
+FAMILY = Path(__file__).resolve().parents[1] / "shared" / "scripts" / "dev"
 
 TODAY = "2026-08-28"
 NOW = datetime(2026, 8, 28, 9, 0, tzinfo=UTC)
@@ -140,6 +147,68 @@ class FakeRuff:
     ) -> tuple[str, ...]:
         self.asked.append(relpaths)
         return self._objections
+
+
+class FakeDoctor:
+    """Removes the worktree and drops nothing: these targets have no bench."""
+
+    def tear_down(self, worktree: Path, remove: Callable[[Path], None]) -> CommandResult:
+        remove(worktree)
+        return CommandResult(True, "", "")
+
+
+class FakeBench:
+    """A docker that runs one Postgres, whose databases are this object's ``databases``."""
+
+    def __init__(self, checkout: Path, *databases: str, answers: bool = True) -> None:
+        self.checkout = checkout
+        self.databases = ["postgres", *databases]
+        self.answers = answers
+        self.confirms_drops = True
+
+    def __call__(self, args: list[str]) -> str | None:
+        if not self.answers:
+            return None
+        if args[0] == "ps":
+            return "" if "-a" in args else "bench\n"
+        if args[0] == "inspect":
+            return self._inspect(" ".join(args))
+        if "dropdb" in args:
+            return self._drop(args[-1])
+        return "\n".join(self.databases) + "\n"
+
+    def _inspect(self, query: str) -> str:
+        if "working_dir" in query:
+            return f"{self.checkout}\n"
+        return "POSTGRES_USER=test\n" if "Env" in query else ""
+
+    def _drop(self, database: str) -> str | None:
+        if not self.confirms_drops:
+            return None
+        self.databases.remove(database)
+        return ""
+
+
+class BenchVerify(FakeVerify):
+    """A ``make verify`` that creates its worktree's two test databases, named by the family."""
+
+    def __init__(self, bench: FakeBench, ok: bool = True) -> None:
+        super().__init__(ok=ok)
+        self.bench = bench
+
+    def verify(self, worktree: Path, log_path: Path) -> CommandResult:
+        (worktree / "verify-residue").write_text("x", encoding="utf-8")
+        name = subprocess.run(
+            [sys.executable, str(FAMILY / "worktree_db.py")],
+            cwd=worktree,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        slug = name.removeprefix("pickup_test")
+        assert slug, name
+        self.bench.databases += [name, f"test_research{slug}"]
+        return super().verify(worktree, log_path)
 
 
 # --------------------------------------------------------------------------
@@ -521,6 +590,7 @@ def _apply(canon_root: Path, pickup_root: Path, tmp_path: Path, **kwargs):
     git = kwargs.pop("git", None) or GitCommand()
     verify_runner = kwargs.pop("verify_runner", None) or FakeVerify()
     venv_builder = kwargs.pop("venv_builder", None) or VenvBuilder()
+    doctor = kwargs.pop("doctor", None) or FakeDoctor()
     apply_requested = kwargs.pop("apply_requested", True)
     observation = kwargs.pop("observation", None) or _observe(pickup_root)
     reports = tmp_path / "reports" / "sow"
@@ -528,7 +598,9 @@ def _apply(canon_root: Path, pickup_root: Path, tmp_path: Path, **kwargs):
     report = apply_plan(
         result,
         canonical_shared=canon_root / "shared",
-        runners=Runners(git=git, gh=gh, ruff=ruff, verify=verify_runner, venv=venv_builder),
+        runners=Runners(
+            git=git, gh=gh, ruff=ruff, doctor=doctor, verify=verify_runner, venv=venv_builder
+        ),
         reports_dir=reports,
         now=NOW,
         **kwargs,
@@ -949,6 +1021,80 @@ def test_an_abort_before_the_commit_registers_no_worktree(
     report, _gh, _ruff, _reports = _apply(canon, pickup, tmp_path, ruff=ruff)
     assert report.outcomes[0].action == ABORTED
     assert _registered_worktrees(pickup) == [pickup]
+
+
+# --------------------------------------------------------------------------
+# the bench databases a verify makes (OS#812)
+
+
+def _verified_on(bench: FakeBench, canon: Path, pickup: Path, tmp_path: Path, ok: bool = True):
+    report, gh, _ruff, _reports = _apply(
+        canon,
+        pickup,
+        tmp_path,
+        verify=True,
+        verify_runner=BenchVerify(bench, ok=ok),
+        doctor=BenchDoctor(FAMILY / "worktree_doctor.py", docker=bench),
+    )
+    assert _registered_worktrees(pickup) == [pickup]
+    assert list((pickup / ".claude" / "worktrees").iterdir()) == []
+    return report.outcomes[0], gh
+
+
+@pytest.mark.parametrize(("ok", "action"), [(True, DEPLOYED), (False, ABORTED)])
+def test_a_verified_run_leaves_no_database_of_its_worktree(
+    canon: Path, pickup: Path, tmp_path: Path, ok: bool, action: str
+):
+    others = ("pickup_test", "test_research", "pickup_test_other", "test_research_other")
+    bench = FakeBench(pickup, *others)
+
+    outcome, _gh = _verified_on(bench, canon, pickup, tmp_path, ok=ok)
+
+    assert outcome.action == action, outcome.detail
+    assert bench.databases == ["postgres", *others]
+    assert "sweep" not in outcome.detail
+
+
+def test_a_drop_docker_does_not_confirm_is_reported_on_a_context_that_still_deployed(
+    canon: Path, pickup: Path, tmp_path: Path
+):
+    bench = FakeBench(pickup)
+    bench.confirms_drops = False
+
+    outcome, gh = _verified_on(bench, canon, pickup, tmp_path)
+
+    assert outcome.action == DEPLOYED
+    assert outcome.pr_url == gh.url
+    assert "NOT dropped pickup_test_sow_pickup_" in outcome.detail
+    assert f"sweep --repo {pickup}" in outcome.detail
+
+
+def test_a_docker_that_cannot_answer_is_reported_and_the_worktree_still_goes(
+    canon: Path, pickup: Path, tmp_path: Path
+):
+    outcome, _gh = _verified_on(FakeBench(pickup, answers=False), canon, pickup, tmp_path)
+
+    assert outcome.action == DEPLOYED
+    assert "did not confirm dropping" in outcome.detail
+    assert "docker did not answer" in outcome.detail
+
+
+def test_a_doctor_that_cannot_be_loaded_is_reported(canon: Path, pickup: Path, tmp_path: Path):
+    doctor = BenchDoctor(tmp_path / "gone" / "worktree_doctor.py", docker=FakeBench(pickup))
+    report, *_ = _apply(canon, pickup, tmp_path, doctor=doctor)
+    assert report.outcomes[0].action == DEPLOYED
+    assert "did not confirm dropping" in report.outcomes[0].detail
+    assert _registered_worktrees(pickup) == [pickup]
+
+
+def test_two_runs_never_share_a_worktree_name(canon: Path, pickup: Path):
+    ctx = _plan(_observe(pickup), canon).contexts[0]
+    names = set()
+    for _ in range(2):
+        worktree = _open_worktree(FakeGit(), pickup, ctx)
+        assert worktree.parent == pickup / ".claude" / "worktrees"
+        names.add(worktree.name)
+    assert len(names) == 2
 
 
 def _abort_before_commit(pickup_root: Path) -> dict:

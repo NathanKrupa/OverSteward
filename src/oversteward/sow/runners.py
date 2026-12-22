@@ -1,15 +1,20 @@
-# ABOUTME: INNER connectors — one class per external system: git, gh, the target's ruff, make, uv, the lock.
+# ABOUTME: INNER connectors, one class per external system: git, gh, ruff, make, uv, the worktree doctor, the lock.
 # ABOUTME: No decisions here; each maps a command's exit status onto a CommandResult the service reads.
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
 import subprocess
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import TracebackType
+from types import ModuleType, TracebackType
 
 #: Every command is argv, never a shell string — a repo path with a space in it
 #: must not become two arguments, and nothing sow runs is ever concatenated.
@@ -205,6 +210,44 @@ _NO_VERIFY_RULE = re.compile(
 def names_no_verify_rule(text: str) -> bool:
     """Whether make's output says there is no rule for the `verify` goal."""
     return _NO_VERIFY_RULE.search(text) is not None
+
+
+class BenchDoctor:
+    """OverSteward's own ``worktree_doctor.py``, asked to tear down one worktree.
+
+    Its teardown names the worktree's databases before the removal and drops them
+    after it; once the directory is gone nothing can name them (OS#812).
+    ``docker`` replaces the module's own docker reader, so a test reaches none.
+    """
+
+    def __init__(self, script: Path, docker: Callable[[list[str]], str | None] | None = None):
+        self._script = Path(script)
+        self._docker = docker
+
+    def _module(self) -> ModuleType:
+        spec = importlib.util.spec_from_file_location("sow_worktree_doctor", self._script)
+        if spec is None or spec.loader is None:
+            raise SowError(f"{self._script} cannot be loaded")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module  # its dataclasses look their own module up here
+        spec.loader.exec_module(module)
+        return module
+
+    def tear_down(self, worktree: Path, remove: Callable[[Path], None]) -> CommandResult:
+        """Not ok unless every database the worktree owns is confirmed dropped.
+
+        ``remove`` is called only once the databases have been named, so a doctor
+        that refuses or cannot look leaves the worktree standing for the caller.
+        """
+        said = io.StringIO()
+        try:
+            doctor = self._module()
+            docker = self._docker or doctor.docker_output
+            with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                code = doctor.teardown(worktree, [], docker=docker, remove=remove)
+        except Exception as failure:  # the doctor's CouldNotLook is known only once it is loaded
+            return CommandResult(False, said.getvalue(), str(failure))
+        return CommandResult(code == 0, said.getvalue(), "")
 
 
 class SowLock:

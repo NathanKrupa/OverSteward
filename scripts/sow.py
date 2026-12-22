@@ -25,7 +25,14 @@ from oversteward.sow.plan import (
     plan,
 )
 from oversteward.sow.render import render_plan, render_report
-from oversteward.sow.runners import GhCommand, GitCommand, RuffCommand, SowError, SowLock
+from oversteward.sow.runners import (
+    BenchDoctor,
+    GhCommand,
+    GitCommand,
+    RuffCommand,
+    SowError,
+    SowLock,
+)
 
 LOCK_NAME = ".sow.lock"
 
@@ -87,7 +94,12 @@ def _run(paths: dict, args: argparse.Namespace, registry: dict) -> int:
     report = apply_plan(
         sow_plan,
         canonical_shared=paths["canonical_shared"],
-        runners=Runners(git=GitCommand(), gh=GhCommand(), ruff=RuffCommand()),
+        runners=Runners(
+            git=GitCommand(),
+            gh=GhCommand(),
+            ruff=RuffCommand(),
+            doctor=BenchDoctor(paths["canonical_shared"] / "scripts" / "dev" / "worktree_doctor.py"),
+        ),
         reports_dir=paths["repo_root"] / "reports" / "sow",
         now=datetime.now(tz=UTC),
         verify=args.verify,

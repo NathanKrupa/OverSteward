@@ -455,6 +455,11 @@ checkouts.
 - Never push to a trunk — a throwaway worktree off `origin/<branch>`, branch
   `oversteward/sync-YYYY-MM-DD`, and a hard refusal to push the registry
   `branch:` or any branch not matching `oversteward/sync-*`.
+- The worktree stands in the target's `.claude/worktrees/` for the run and is
+  removed at its end through OverSteward's own `worktree_doctor.py`, which drops
+  the test databases `--verify` made there (OS#812). A drop it cannot confirm, or
+  a docker that does not answer, is named in the context's outcome with the
+  `sweep` command that finds what is left; it never undoes a sync that shipped.
 - No stacking (G2), registered contexts only (G3), `skip_sow` refused (G4),
   `.sow.lock` held for the run (G7).
 - **G9 — the target repo's own `ruff` must accept the copied bytes** before the
