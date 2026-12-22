@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Mapping
 from typing import Any
 
 from oversteward.intake.github import GhError, gh, gh_json
@@ -85,11 +86,19 @@ class GithubWorkflows:
     def delete_ref(self, full_name: str, branch: str) -> None:
         self._write(["-X", "DELETE", f"repos/{full_name}/git/refs/heads/{branch}"])
 
-    def dispatch(self, full_name: str, workflow_id: int, branch: str) -> None:
+    def dispatch(
+        self, full_name: str, workflow_id: int, branch: str, inputs: Mapping[str, str]
+    ) -> None:
+        """Dispatch on ``branch``. GitHub answers 422 to an input the workflow does not declare."""
+        words = [
+            word
+            for name, value in sorted(inputs.items())
+            for word in ("-f", f"inputs[{name}]={value}")
+        ]
         self._write(
             [
                 "-X", "POST", f"repos/{full_name}/actions/workflows/{workflow_id}/dispatches",
-                "-f", f"ref={branch}",
+                "-f", f"ref={branch}", *words,
             ]
         )
 
