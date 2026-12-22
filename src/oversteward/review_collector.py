@@ -17,6 +17,7 @@ every issue read a silent could-not-look.
 from __future__ import annotations
 
 import json
+import posixpath
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,9 @@ _GIT = "git"
 _GH = "gh"
 _HEAD = "HEAD"
 _DIFF = "diff"
+
+#: The mode git records for a symlink.
+_SYMLINK = "120000"
 
 #: `git merge-tree` exits 0 on a clean merge and 1 on a conflicted one; both
 #: name a tree. Any other code is git failing to answer.
@@ -108,7 +112,52 @@ class ShellCollector:
         point = self._merge_base(base)
         if point is None:
             return None
-        return _run([_GIT, _DIFF, "--no-color", point, _HEAD], self._root)
+        return self._diff_to_head(point)
+
+    def _linked_copies(self, start: str) -> dict[str, str] | None:
+        """Each path that was a file and is now a link to that file's bytes, with the link's target.
+
+        A link whose target holds other bytes, or none, is left out: there the
+        deletion is a change of content, and the reviewer has to read it.
+        """
+        raw = _run(
+            [_GIT, _DIFF, "--raw", "-z", "--no-abbrev", "--diff-filter=T", start, _HEAD], self._root
+        )
+        if raw is None:
+            return None
+        fields = raw.split("\0")
+        links = {}
+        for meta, path in zip(fields[::2], fields[1::2], strict=False):
+            _, mode, old, new, _ = meta.split(" ")
+            if mode != _SYMLINK:
+                continue
+            target = _run([_GIT, "cat-file", "blob", new], self._root)
+            if target is None:
+                return None
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+            held = _run([_GIT, "rev-parse", "--verify", "--quiet", f"{_HEAD}:{resolved}"], self._root)
+            if held is not None and held.strip() == old:
+                links[path] = target
+        return links
+
+    def _diff_to_head(self, start: str) -> str | None:
+        """The diff from ``start`` to HEAD, a copy replaced by its link shown as one line.
+
+        In full, 35 such links were 13.6k deleted lines of a 900 KB review input (OS#578).
+        """
+        links = self._linked_copies(start)
+        if links is None:
+            return None
+        without = [f":(top,exclude,literal){path}" for path in links]
+        scope = ["--", ":(top)", *without] if without else []
+        diff = _run([_GIT, _DIFF, "--no-color", start, _HEAD, *scope], self._root)
+        if diff is None:
+            return None
+        lines = [
+            f"{path}: regular file -> symlink to {target} (the same bytes)\n"
+            for path, target in links.items()
+        ]
+        return diff + "".join(lines)
 
     def delta(self, since: str, base: str) -> str | None:
         """What the author changed since ``since``, without what a back-merge of ``base`` brought.
@@ -135,7 +184,7 @@ class ShellCollector:
         if merged is None or merged.returncode not in _MERGED:
             return None
         tree, _, conflicts = merged.stdout.partition("\n")
-        diff = _run([_GIT, _DIFF, "--no-color", tree, _HEAD], self._root)
+        diff = self._diff_to_head(tree)
         if diff is None or merged.returncode == 0:
             return diff
         return f"{_CONFLICT_NOTE}{conflicts.strip()}\n\n{diff}"

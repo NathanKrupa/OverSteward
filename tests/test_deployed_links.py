@@ -34,13 +34,6 @@ from oversteward.dev_family import canonical_family, deployed_relpath
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHARED = REPO_ROOT / "shared"
 
-# Deployed copies that are ahead of their shared/ source. Linking them would roll
-# them back; reconcile the pair first. Each must still differ, or it should be a link.
-DRIFTED_COPIES = {
-    ".claude/skills/answer/SKILL.md": "shared/skills/answer/SKILL.md",
-    ".claude/skills/questions/SKILL.md": "shared/skills/questions/SKILL.md",
-}
-
 # Byte-identical copies kept as regular files on purpose.
 KEPT_AS_COPIES = {
     # gitleaks reads its config from the scan root, and the canonical, estate-wide
@@ -78,11 +71,10 @@ def expected_links() -> dict[str, str]:
         rel = source.relative_to(SHARED / "skills")
         if source.is_file() and len(rel.parts) > 1:
             links[f".claude/skills/{rel.as_posix()}"] = f"shared/skills/{rel.as_posix()}"
-    excluded = DRIFTED_COPIES.keys() | KEPT_AS_COPIES.keys()
     return {
         deployed: canonical
         for deployed, canonical in links.items()
-        if deployed not in excluded and _present(deployed)
+        if deployed not in KEPT_AS_COPIES and _present(deployed)
     }
 
 
@@ -156,14 +148,21 @@ def test_every_card_named_as_not_deployed_still_exists() -> None:
     assert not stale, f"CARDS_NOT_DEPLOYED_HERE names cards shared/agents/ lacks: {stale}"
 
 
-@pytest.mark.parametrize("deployed", sorted(DRIFTED_COPIES))
-def test_a_drifted_copy_is_still_drifted(deployed: str) -> None:
-    """Once the pair is reconciled, the copy should become a link instead."""
-    copy, canonical = REPO_ROOT / deployed, REPO_ROOT / DRIFTED_COPIES[deployed]
-    assert not copy.is_symlink()
-    assert copy.read_bytes() != canonical.read_bytes(), (
-        f"{deployed} now matches {DRIFTED_COPIES[deployed]}: drop it from DRIFTED_COPIES and link it."
-    )
+def _tracked(directory: str) -> set[str]:
+    listed = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "--", directory],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    return {path.removeprefix(f"{directory}/") for path in listed}
+
+
+def test_a_shared_skill_is_deployed_here_file_for_file() -> None:
+    """Neither side may gain a file the other lacks: each once drifted that way unseen (OS#211)."""
+    shared = {rel for rel in _tracked("shared/skills") if "/" in rel}
+    skills = {rel.split("/")[0] for rel in shared}
+    assert skills, "shared/skills/ holds no skill, so nothing was compared"
+    deployed = {rel for rel in _tracked(".claude/skills") if rel.split("/")[0] in skills}
+    assert deployed == shared
 
 
 @pytest.mark.parametrize("deployed", sorted(KEPT_AS_COPIES))

@@ -14,6 +14,8 @@ from oversteward.review_collector import ShellCollector
 from oversteward.review_input import GAUDI_SECTION, assemble
 from oversteward.reviewed_gaudi import ReviewedGaudi, assemblers_gaudi
 
+COPY = "print('copy')\n"
+
 #: Python 3.14's parenthesis-free multi-except (PEP 758) — the AG PR #2335 shape.
 PEP758_SOURCE = (
     "def to_cents(value):\n"
@@ -137,6 +139,70 @@ class TestDiffProbes:
 
     def test_changed_files_lists_the_branch_additions(self, repo):
         assert ShellCollector(repo).changed_files("master") == ["tests/test_new.py"]
+
+    def test_a_copy_replaced_by_a_link_to_the_same_bytes_is_one_line(self, linked):
+        diff = linked({"shared/tool.py": COPY}, "../shared/tool.py")
+        assert "deployed/tool.py: regular file -> symlink to ../shared/tool.py (the same bytes)" in diff
+        assert "-print('copy')" not in diff
+        assert "+++ b/other.py" in diff, "the rest of the change must still be there"
+
+    @pytest.mark.parametrize(
+        ("canonical", "target"),
+        [({"shared/tool.py": "print('another')\n"}, "../shared/tool.py"), ({}, "../shared/gone.py")],
+        ids=["other-bytes", "dangling"],
+    )
+    def test_a_link_that_changes_the_content_shows_what_was_deleted(self, linked, canonical, target):
+        diff = linked(canonical, target)
+        assert "-print('copy')" in diff
+        assert f"+{target}" in diff
+        assert "the same bytes" not in diff
+
+    def test_a_link_replaced_by_a_file_is_shown_in_full(self, linked, repo):
+        linked({"shared/tool.py": COPY}, "../shared/tool.py")
+        self._git(repo, "branch", "-f", "master", "feature")
+        (repo / "deployed" / "tool.py").unlink()
+        (repo / "deployed" / "tool.py").write_text(COPY, encoding="utf-8")
+        self._git(repo, "commit", "-qam", "unlink")
+        diff = ShellCollector(repo).diff("master")
+        assert "+print('copy')" in diff and "regular file -> symlink" not in diff
+
+    def test_a_link_replaced_by_a_binary_file_is_not_read_as_a_path(self, linked, repo):
+        linked({"shared/tool.py": COPY}, "../shared/tool.py")
+        self._git(repo, "branch", "-f", "master", "feature")
+        (repo / "deployed" / "tool.py").unlink()
+        (repo / "deployed" / "tool.py").write_bytes(b"a\0b")
+        self._git(repo, "commit", "-qam", "unlink")
+        assert "Binary files" in ShellCollector(repo).diff("master")
+
+    def test_a_delta_shows_the_link_as_one_line_too(self, linked, repo):
+        linked({"shared/tool.py": COPY}, "../shared/tool.py")
+        diff = ShellCollector(repo).delta("feature~1", "master")
+        assert "deployed/tool.py: regular file -> symlink" in diff
+        assert "-print('copy')" not in diff
+
+    @staticmethod
+    def _git(repo, *args):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    @pytest.fixture
+    def linked(self, repo):
+        """Give the base a copy at deployed/tool.py, replace it by a link, and return the diff."""
+
+        def build(canonical, target):
+            for rel, text in {**canonical, "deployed/tool.py": COPY}.items():
+                (repo / rel).parent.mkdir(exist_ok=True)
+                (repo / rel).write_text(text, encoding="utf-8")
+            self._git(repo, "add", "-A")
+            self._git(repo, "commit", "-qm", "the copy")
+            self._git(repo, "branch", "-f", "master", "feature")
+            (repo / "deployed" / "tool.py").unlink()
+            (repo / "deployed" / "tool.py").symlink_to(target)
+            (repo / "other.py").write_text("z = 3\n", encoding="utf-8")
+            self._git(repo, "add", "-A")
+            self._git(repo, "commit", "-qm", "the link")
+            return ShellCollector(repo).diff("master")
+
+        return build
 
     def test_an_unknown_base_ref_answers_none_not_an_empty_diff(self, repo):
         collector = ShellCollector(repo)

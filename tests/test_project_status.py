@@ -106,3 +106,35 @@ def test_the_full_render_carries_the_dispatch_queue_block(ps):
     out = ps.render(results, now, False, now, ps.compute_metrics(results, now))
     assert "pantry draft" in out
     assert "tribe first" in out
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [FileNotFoundError("no gh"), RuntimeError("gh exited 1"), ValueError("not JSON")],
+    ids=lambda failure: type(failure).__name__,
+)
+def test_a_repo_that_cannot_be_read_is_named_with_its_reason(ps, monkeypatch, capsys, failure):
+    broken = ps.REPOS[0]
+
+    def fetch(repo, since_iso, window_iso):
+        if repo == broken:
+            raise failure
+        return {"repo": repo}
+
+    monkeypatch.setattr(ps, "fetch_repo", fetch)
+
+    results = ps.fetch_all("s", "w")
+
+    assert [r["repo"] for r in results] == list(ps.REPOS)
+    assert [r["repo"] for r in results if "error" in r] == [broken]
+    assert capsys.readouterr().err == f"ERROR: {broken}: {failure}\n"
+
+
+def test_a_defect_in_the_script_is_not_reported_as_an_unreadable_repo(ps, monkeypatch):
+    def fetch(repo, since_iso, window_iso):
+        raise KeyError("open_issues")
+
+    monkeypatch.setattr(ps, "fetch_repo", fetch)
+
+    with pytest.raises(KeyError):
+        ps.fetch_all("s", "w")
