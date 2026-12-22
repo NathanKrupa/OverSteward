@@ -6,6 +6,7 @@ issues:
   - oversteward#955
 session_kind: in-session-pickup
 duration: "30min"
+reviewer: PASS findings=0 tokens=unknown
 ---
 
 # Trajectory: new-session.sh falls back to origin/main, and refuses the name @
