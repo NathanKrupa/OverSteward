@@ -7,6 +7,7 @@ issues:
   - oversteward#455
   - oversteward#865
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness: 132850 cache-write, 720031 cache-read, 10957 output)
 ---
 
 # Trajectory — Two shared tools refuse what they used to guess at
@@ -29,7 +30,12 @@ subcommands is still a plain answer.
 
 **The copies.** Every repo's copy had drifted from this one. The document already
 calls this file the source, copied by hand, so that stays; it now says no check
-compares them.
+compares the other repos' copies.
+
+**The review.** It found groups whose commands were still dropped with exit 0: argparse
+commands with no `help=`, a group with a `metavar`, a wrapped or indented Click usage
+line. The usage line now decides what is a group. The first version of that fix listed
+a positional's `choices` as commands; a test written to catch a mutant showed it.
 
 ## What worked
 

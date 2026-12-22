@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,7 @@ COMMITTED = "# the registry as committed\n"
 
 CLICK = "Usage: toolbox [OPTIONS] COMMAND [ARGS]...\n\nCommands:\n  {0}  Does it.\n"
 ARGPARSE = "usage: toolbox [-h] {alpha,beta} ...\n\npositional arguments:\n  {alpha,beta}\n    alpha  Do alpha.\n"
+BOTH = ["toolbox alpha / Do alpha.", "toolbox beta / Do beta."]
 NO_COMMANDS = "Usage: toolbox [OPTIONS]\n\nOptions:\n  --help  Show this message.\n"
 
 
@@ -136,3 +139,98 @@ def test_a_help_that_never_answers_is_refused(project: Project) -> None:
     generator.write_text(text.replace(limit, "_HELP_TIMEOUT_SECONDS = 0.5"), encoding="utf-8")
     _script(project.venv_bin, CLICK.format("crawl"), then="exec sleep 20")
     _refused(project, "--help timed out after 0.5s")
+
+
+def _rows(body: str) -> list[str]:
+    """The rows of toolbox's own subcommand table, cells stripped."""
+    section = body.split("### `toolbox`\n", 1)[1].split("\n---\n", 1)[0]
+    cells = [[c.strip(" `") for c in line.strip("|").split("|")] for line in section.splitlines() if line.startswith("|")]
+    return [" / ".join(row) for row in cells[2:]]
+
+
+def _argparse_help(build: Callable[[argparse._SubParsersAction], None], **group: str) -> str:
+    """What argparse itself prints for a script with this subparser group, and an example below it."""
+    parser = argparse.ArgumentParser(
+        prog="toolbox", epilog="example:\n    toolbox  alpha", formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    build(parser.add_subparsers(**group))
+    return parser.format_help()
+
+
+def _alpha_beta(subparsers: argparse._SubParsersAction) -> None:
+    subparsers.add_parser("alpha", help="Do alpha.")
+    subparsers.add_parser("beta", help="Do beta.")
+
+
+def _no_help(subparsers: argparse._SubParsersAction) -> None:
+    subparsers.add_parser("alpha")
+    subparsers.add_parser("beta")
+
+
+def _some_help(subparsers: argparse._SubParsersAction) -> None:
+    subparsers.add_parser("alpha", help="Do alpha.")
+    subparsers.add_parser("beta")
+
+
+def _long_name(subparsers: argparse._SubParsersAction) -> None:
+    subparsers.add_parser("a-name-too-long-for-its-column", help="Wrapped.")
+
+
+def _alias(subparsers: argparse._SubParsersAction) -> None:
+    subparsers.add_parser("alpha", aliases=["al", "a"], help="Do alpha.")
+    subparsers.add_parser("beta", help="Do beta.")
+
+
+@pytest.mark.parametrize(
+    ("build", "group", "rows"),
+    [
+        pytest.param(_no_help, {}, ["toolbox alpha / —", "toolbox beta / —"], id="no-command-has-help"),
+        pytest.param(_some_help, {}, ["toolbox alpha / Do alpha.", "toolbox beta / —"], id="one-command-has-help"),
+        pytest.param(_alpha_beta, {"help": "what to do"}, BOTH, id="group-help"),
+        pytest.param(_alpha_beta, {"metavar": "COMMAND"}, BOTH, id="metavar"),
+        pytest.param(
+            _long_name, {"metavar": "COMMAND"}, ["toolbox a-name-too-long-for-its-column / —"], id="help-on-the-next-line"
+        ),
+        pytest.param(_alias, {}, BOTH, id="aliases"),
+    ],
+)
+def test_every_argparse_subcommand_is_listed(
+    project: Project, build: Callable[[argparse._SubParsersAction], None], group: dict[str, str], rows: list[str]
+) -> None:
+    _script(project.venv_bin, _argparse_help(build, **group))
+    assert _rows(_written(project)) == rows
+
+
+def test_a_choice_of_values_is_no_group(project: Project) -> None:
+    parser = argparse.ArgumentParser(prog="toolbox")
+    parser.add_argument("colour", choices=["red", "blue"])
+    _script(project.venv_bin, parser.format_help())
+    assert "Console Script Subcommands" not in _written(project)
+
+
+def test_a_group_under_a_usage_of_its_own_is_still_read(project: Project) -> None:
+    _script(project.venv_bin, ARGPARSE.replace("{alpha,beta} ...", "<command>", 1))
+    assert _rows(_written(project)) == ["toolbox alpha / Do alpha."]
+
+
+def test_argparse_arguments_that_are_no_group_are_not_listed(project: Project) -> None:
+    parser = argparse.ArgumentParser(prog="toolbox")
+    parser.add_argument("--format", choices=["json", "text"])
+    parser.add_argument("colour", choices=["red", "blue"])
+    parser.add_argument("command")
+    parser.add_argument("rest", nargs=argparse.REMAINDER, help="passed on")
+    _script(project.venv_bin, parser.format_help())
+    assert "Console Script Subcommands" not in _written(project)
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        pytest.param(f"Usage: {'t' * 60} [OPTIONS] COMMAND\n       [ARGS]...\n", id="wrapped"),
+        pytest.param(" Usage: toolbox [OPTIONS] COMMAND [ARGS]...\n", id="indented"),
+        pytest.param("Usage: toolbox [OPTIONS] COMMAND1 [ARGS]... [COMMAND2 [ARGS]...]...\n", id="chained"),
+    ],
+)
+def test_a_click_group_is_known_however_its_usage_is_laid_out(project: Project, usage: str) -> None:
+    _script(project.venv_bin, usage + "\n+- Commands -+\n| crawl      |\n")
+    _refused(project, "listed no parseable commands")

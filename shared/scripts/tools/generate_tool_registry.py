@@ -32,8 +32,9 @@ block (Click) or ``{a,b,c}`` subparsers block (argparse) is parsed. The script i
 looked up in the running interpreter's own ``bin`` directory first, then on PATH.
 A declared script that cannot be looked at — not found, not runnable, ``--help``
 timing out or exiting non-zero, or a Click group whose commands do not parse —
-stops the run with exit 2 and no registry written, so "could not look" never
-writes the same file as "has no subcommands".
+stops the run with exit 2 and no registry written, so that "could not look" does not
+write the same file as "has no subcommands". ``discover_subcommands`` names the two
+shapes of group that still can.
 
 Project-specific category names live in an optional sidecar at
 ``data/tool_registry.toml``:
@@ -354,11 +355,14 @@ def tracked_python_files() -> list[Path]:
 _CLICK_COMMANDS_HEADER = re.compile(r"^Commands:\s*$")
 _CLICK_COMMAND_LINE = re.compile(r"^\s{2,}(\S+)(?:\s{2,}(.*))?$")
 _ARGPARSE_SUBPARSERS_BLOCK = re.compile(r"^\s{2,}\{([^}]+)\}\s*$", re.MULTILINE)
-_OPTIONAL_HEADER = re.compile(r"^(options:|optional arguments:)\s*$", re.IGNORECASE)
-
+# argparse ends its usage with the group's heading and `` ...``. Other arguments can come
+# before the dots too, but no commands are listed beneath those.
+_ARGPARSE_GROUP_USAGE = re.compile(r"(\{[^{}]+\}|\S+) \.\.\.$")
+_ARGPARSE_COMMAND_LINE = re.compile(r"^ {4}(\S+)(?: \(([^)]*)\))?(?:\s{2,}(.*))?$")
+_USAGE_PARAGRAPH = re.compile(r"^[ \t]*usage:.*(?:\n[ \t]*\S.*)*", re.IGNORECASE | re.MULTILINE)
 
 # Click prints this usage tail only for a group, which must list its commands.
-_CLICK_GROUP_USAGE = re.compile(r"^Usage:.*\bCOMMAND \[ARGS\]\.\.\.", re.MULTILINE)
+_CLICK_GROUP_USAGE = re.compile(r"\bCOMMAND1? \[ARGS\]\.\.\.")
 
 
 class SubcommandDiscoveryError(Exception):
@@ -406,39 +410,58 @@ def parse_click_commands(help_text: str) -> list[Subcommand]:
     return out
 
 
+def _usage(help_text: str) -> str:
+    """The usage paragraph on one line, however the formatter wrapped or indented it."""
+    match = _USAGE_PARAGRAPH.search(help_text)
+    return " ".join(match.group(0).split()) if match else ""
+
+
+def _argparse_heading(help_text: str) -> tuple[str, bool]:
+    """The line that heads the subparser group, and whether the usage confirms it is one.
+
+    Unconfirmed, a ``{red,blue}`` heading may be a positional's ``choices``.
+    """
+    in_usage = _ARGPARSE_GROUP_USAGE.search(_usage(help_text))
+    if in_usage:
+        return in_usage.group(1), True
+    block = _ARGPARSE_SUBPARSERS_BLOCK.search(help_text)
+    return (block.group(0).strip() if block else ""), False
+
+
 def parse_argparse_subcommands(help_text: str) -> list[Subcommand]:
     """Parse argparse subparsers from ``--help`` output.
 
     argparse prints:
+        usage: tool [-h] {alpha,beta,b,gamma} ...
+
         positional arguments:
-          {alpha,beta}
+          {alpha,beta,b,gamma}
             alpha     Do alpha.
-            beta      Do beta.
+            beta (b)  Do beta.
+
+    A command declared without ``help=`` (gamma) is named only in the braces, and is
+    listed without a description. An alias (b) is not listed. When a ``metavar``
+    replaces the braces, only the commands with a line of their own can be read.
     """
-    match = _ARGPARSE_SUBPARSERS_BLOCK.search(help_text)
-    if not match:
+    heading, confirmed = _argparse_heading(help_text)
+    if not heading:
         return []
-    names = {n.strip() for n in match.group(1).split(",") if n.strip()}
-    out: list[Subcommand] = []
-    seen: set[str] = set()
-    lines = help_text.splitlines()
-    start = help_text[: match.start()].count("\n") + 1
-    for raw in lines[start:]:
-        if not raw.strip():
-            if out:
-                break
+    names = [name.strip() for name in heading[1:-1].split(",")] if heading.startswith("{") else []
+    described: dict[str, str] = {}
+    aliases: set[str] = set()
+    in_group = False
+    for raw in help_text.splitlines():
+        if not in_group:
+            in_group = raw.startswith("  ") and f"{raw.strip()}  ".startswith(f"{heading}  ")
             continue
-        if _OPTIONAL_HEADER.match(raw.strip()):
+        if raw.strip() and not raw.startswith("    "):
             break
-        m = re.match(r"^\s{4,}(\S+)(?:\s{2,}(.*))?$", raw)
-        if not m:
-            continue
-        name = m.group(1)
-        if name not in names or name in seen:
-            continue
-        out.append(Subcommand(name=name, description=(m.group(2) or "").strip()))
-        seen.add(name)
-    return out
+        match = _ARGPARSE_COMMAND_LINE.match(raw)
+        if match and (not names or match.group(1) in names):
+            described.setdefault(match.group(1), (match.group(3) or "").strip())
+            aliases.update((match.group(2) or "").split(", "))
+    listed = [name for name in (names if names and confirmed else described) if name not in aliases]
+    return [Subcommand(name=name, description=described.get(name, "")) for name in listed]
 
 
 def _resolve_command(command_name: str, bin_dir: Path, search_path: str | None) -> str:
@@ -479,14 +502,17 @@ def discover_subcommands(
 
     ``bin_dir`` defaults to the running interpreter's ``bin``, symlinks unresolved: a
     venv's ``python`` is a link to the base interpreter, whose directory holds none of
-    the project's scripts. An empty list is a measured answer, a script that ran and is
-    not a group; anything that could not be looked at raises
-    :class:`SubcommandDiscoveryError`.
+    the project's scripts. What could not be looked at raises
+    :class:`SubcommandDiscoveryError`. An empty list means a script that ran and shows
+    no group, with two shapes its help cannot tell apart from that: an argparse group
+    with a ``metavar`` and no ``help=`` on any command, which prints like a positional
+    before a REMAINDER argument, and a Click group with a ``subcommand_metavar`` of its
+    own whose commands do not parse.
     """
     executable = _resolve_command(command_name, bin_dir or Path(sys.executable).parent, search_path)
     output = _run_help(command_name, executable, timeout)
     subs = parse_click_commands(output) or parse_argparse_subcommands(output)
-    if not subs and _CLICK_GROUP_USAGE.search(output):
+    if not subs and _CLICK_GROUP_USAGE.search(_usage(output)):
         raise SubcommandDiscoveryError(
             command_name, f"is a Click group but {_HELP_FLAG} listed no parseable commands"
         )
