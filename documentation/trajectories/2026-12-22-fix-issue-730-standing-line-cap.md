@@ -6,6 +6,7 @@ issues:
   - oversteward#730
   - oversteward#501
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 ---
 
 # Trajectory — Standing Orders refuse at the loader's line cap and name what to demote
@@ -34,6 +35,11 @@ needs to act on them: the demoted note goes into `written_paths` or finalize doe
 not commit it, the reasons travel in `--message`, and a note another session is
 editing is passed over.
 
+The reviewer found that a standalone `supersede` refused by the new gate kept the
+run lock, and that a second try did not release it. I had written that down as an
+open thread; the line gate made it reachable on the live store, so it was fixed
+here. It also found the candidates' byte counts pinned only on ASCII text.
+
 ## What worked
 
 - [functional] Rendering the live store read-only through the changed code — it measured 24,986 bytes and 209 lines, so only the line gate would refuse the next run.
@@ -45,6 +51,7 @@ editing is passed over.
 ## What was learned
 
 - [design] A refusal that recommends an action must check the action works on each thing it lists — a Graveyard entry ignores the tier the message says to set → promote: none
+- [process] A leak a change makes newly reachable belongs to that change, even where the leaking lines are older → promote: none
 
 ## Tools
 
@@ -52,4 +59,4 @@ editing is passed over.
 
 ## Open threads
 
-- `dream.py supersede` that refuses after taking the run lock itself leaves the lock held, and running it again does not release it.
+- `cycle drain` still releases its lock only on success, so a drain that raises keeps it.

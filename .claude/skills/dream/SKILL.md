@@ -318,6 +318,8 @@ python scripts/dream.py supersede <slug> "<what to reach for instead>"
 python scripts/dream.py supersede <slug> "no successor — <why it was lifted>"
 ```
 
+Exit 1 with `dream: Standing Orders layer is …` means the note is marked but `MEMORY.md` was not rebuilt. Demote by rules 1 to 3 of **Standing Orders over budget**, then run the same `supersede` command again: it takes no `written_paths` and commits nothing.
+
 One named memory, one operator-supplied replacement, `MEMORY.md` rebuilt. Never a scan: the Graveyard is explicit-marker-only and retirement vocabulary alone must never drag a fact into it.
 
 ## Report

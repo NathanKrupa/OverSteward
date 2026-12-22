@@ -423,14 +423,14 @@ def test_candidates_rank_by_authority_then_kind_then_size() -> None:
                  tier="standing"),
             _mem("b_law", "an inferred law", type_="user"),
             _mem("c_small_habit", "tiny", tier="standing"),
-            _mem("d_big_habit", "a good deal longer", tier="standing"),
+            _mem("d_big_habit", "a good deal → long", tier="standing"),
             _mem("e_pointer", "see estate-map.yaml"),
             _mem("f_corpse", filler, superseded_by="the live path"),
         ]
     )
     assert _candidates(message) == [
         "pointer, 22 bytes, 1 line, e_pointer.md",
-        "habit, 21 bytes, 1 line, d_big_habit.md",
+        "habit, 23 bytes, 1 line, d_big_habit.md",
         "habit, 7 bytes, 1 line, c_small_habit.md",
         "law, 18 bytes, 1 line, b_law.md",
         "habit, 15 bytes, 1 line, a_stated_habit.md (nathan-stated)",

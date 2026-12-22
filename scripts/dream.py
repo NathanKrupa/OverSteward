@@ -351,11 +351,13 @@ def _cmd_drain(args: argparse.Namespace) -> int:
 def _cmd_supersede(args: argparse.Namespace) -> int:
     lock, holder, trigger = _run_lock(args)
     acquired = lock.ensure(holder, trigger)
-    store = MemoryStore(Path(args.store))
-    memory = supersede(store, args.memory, args.replacement)
-    index_path = store.regenerate_index()
-    if acquired:
-        lock.release(holder, runlock.ENDED, reason="supersede")
+    try:
+        store = MemoryStore(Path(args.store))
+        memory = supersede(store, args.memory, args.replacement)
+        index_path = store.regenerate_index()
+    finally:
+        if acquired:
+            lock.release(holder, runlock.ENDED, reason="supersede")
     return _emit(
         {
             "filename": memory.filename,

@@ -315,6 +315,29 @@ def test_a_failed_finalize_keeps_the_lock(paths, capsys, monkeypatch) -> None:
     assert [r["event"] for r in _rows(paths)] == ["started"]
 
 
+def _write_laws(store: Path, count: int) -> None:
+    """``count`` one-line laws; 191 fill the 200-line layer exactly."""
+    for i in range(count):
+        note = f"---\nname: law-{i}\ndescription: order {i}\nmetadata:\n  type: user\n---\nbody\n"
+        (store / f"law-{i:03d}.md").write_text(note)
+
+
+@pytest.mark.parametrize("inside_a_run", [False, True])
+def test_an_over_budget_supersede_releases_only_a_lock_it_took(paths, capsys, inside_a_run) -> None:
+    _write_laws(paths["store"], 195)
+    cli = _dream_cli()
+    if inside_a_run:
+        assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0
+    argv = ["supersede", "law-007", "no successor", "--store", str(paths["store"])]
+
+    assert cli.main([*argv, *_lock_args(paths)]) == 1
+
+    assert "dream: Standing Orders layer is " in capsys.readouterr().err
+    assert (paths["lock"].read_bytes() != b"") is inside_a_run
+    events = [r["event"] for r in _rows(paths)]
+    assert events == (["started"] if inside_a_run else ["started", "ended"])
+
+
 def test_an_over_budget_finalize_refuses_and_its_retry_commits_the_demotion(
     paths, capsys, monkeypatch
 ) -> None:
@@ -323,9 +346,7 @@ def test_an_over_budget_finalize_refuses_and_its_retry_commits_the_demotion(
     cli = _dream_cli()
     assert cli.main(["cycle", "begin", *_lock_args(paths)]) == 0
     held = paths["lock"].read_bytes()
-    for i in range(192):
-        note = f"---\nname: law-{i}\ndescription: order {i}\nmetadata:\n  type: user\n---\nbody\n"
-        (paths["store"] / f"law-{i:03d}.md").write_text(note)
+    _write_laws(paths["store"], 192)
     commit = mock.MagicMock(wraps=cycle.commit_store)
     monkeypatch.setattr(cycle, "commit_store", commit)
 
@@ -367,6 +388,8 @@ def test_the_skill_carries_the_over_budget_procedure() -> None:
                    "`written_paths`", "--message", "$DREAM end --reason"):
         assert phrase in section
     assert "Standing Orders over budget" in text.split("## Step 4")[1].split("###")[0]
+    retiring = text.split("## Retiring a dead law")[1].split("## Report")[0]
+    assert "Standing Orders over budget" in retiring
 
 
 def test_end_closes_the_run_with_its_reason(paths, capsys) -> None:
