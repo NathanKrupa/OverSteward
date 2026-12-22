@@ -128,8 +128,10 @@ is the primary checkout: the first `worktree` line of
 4. **Before you return — whatever the verdict, and also when you stop early
    because something failed** — remove the copy and its databases. Restore each
    file you mutated (`git -C <D>.review restore -- <path>`) and delete each file
-   you added; keep your own scripts and logs in your scratchpad, never in the
-   tree. When `git -C <D>.review status --porcelain` prints nothing, run
+   you added; keep your own scripts and logs in a directory of your scratchpad
+   named after `<D>.review`, never at its root and never in the tree. A mutation
+   script resolves each target path and refuses, before its first write, any
+   that is not inside `<D>.review` (OS#737). When `git -C <D>.review status --porcelain` prints nothing, run
    `<P>/scripts/dev/worktree_doctor.py teardown <D>.review`, which drops the
    databases after removing the tree. Never `git worktree remove`: it leaves the
    databases behind with nothing left to name them. If the doctor refuses, say

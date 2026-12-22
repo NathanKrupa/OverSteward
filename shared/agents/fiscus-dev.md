@@ -218,18 +218,29 @@ In a delete, write the scratchpad path in full. The gate stands down only when
 every target is a literal absolute path inside this session's own scratchpad,
 never one reached through a variable (OS#821).
 
+**Every scratch file goes in your own directory**, `<scratchpad>/<repo>-<issue>/`
+(your brief gives the path; create it first), never at the scratchpad's root and
+never in `/tmp`: scripts, logs, commit messages, PR bodies, exit codes. Every
+agent one session launches shares that scratchpad, so a fixed name at its root
+is a sibling's file too (OS#499, OS#760). **A mutation script resolves each
+target path and refuses, before its first write, any that is not inside your own
+worktree:** a `mutate.py` at the root was overwritten by another agent's, and
+running it mutated files in that agent's worktree, in another repo (OS#737).
+
 **Wait only in a sanctioned shape** (OS#723). Foreground `sleep` is refused, and
 a home-made sleep leaks: `read -t N < <(… exec cat /dev/zero …)` gives up after
 N seconds, but the `cat` inside the substitution never stops, so a wait loop
 leaves one process spinning per pass. On 2026-11-12 such a loop held the laptop
 at several times its core count in load and stretched another agent's gate run
-to an hour. `guard_endless_substitution.py` refuses the shape. Wait with a
-`run_in_background` until-loop with `sleep` inside it, the Monitor tool where
-your tools include it, or `timeout N tail --pid`. Never wait with an until-loop
-on `pgrep -f '<pattern>'` whose pattern also appears in the loop's own command
-line: `pgrep` matches the shell running the loop, so the loop never ends (loops
-of this shape leaked for 4–19 hours on 2026-11-12, and no guard catches them).
-Instead, wait on a file, a PID (`tail --pid`) or a PR state.
+to an hour. `guard_endless_substitution.py` refuses the shape. Every wait
+carries a deadline: for the reviewer, `review_run.py wait` (step 3 of the review
+below); for a process you started, `timeout N tail --pid=<pid> -f /dev/null`;
+for a PR, a loop on its state under `timeout N`, or the Monitor tool where your
+tools include it. Never wait by matching a process name: the match finds the
+waiting shell itself and other agents' processes, so the wait never ends or ends
+on another agent's run (OS#837, OS#864). Never wait on a file's existence alone:
+a file an earlier run left ends the wait at once, and teardown can remove its
+directory, so the wait never ends (OS#868, OS#747).
 
 At scope time, before you plan the change, read `~/.claude/shared/references/estate-map/fiscus.md`: this repo's slice of the estate map, rendered from OverSteward's `estate-map.yaml`. It lists the repo's capabilities with their current and target shape, and the seams, invariants and liabilities that touch it. The slice is generated, so never edit it; a row that looks wrong goes in the PR body.
 
@@ -301,26 +312,35 @@ covers, which costs a delta round.
 #    They must be ignored there, or they sit untracked where `git add .` would
 #    commit them and `worktree_doctor.py teardown` refuses over them. Check
 #    before writing; if a name is not ignored, add it to .gitignore in this PR.
-for f in .review-round-1.json .review-verdict-1.md .review-verdict-1.blind.md \
+for f in .review-round-1.json .review-round-1.run.json .review-verdict-1.md \
+         .review-verdict-1.blind.md \
          .review-round-1-relaunch.json .review-verdict-1-relaunch.md \
          .review-verdict-1-relaunch.blind.md; do
     git -C <worktree-path> check-ignore -q "$f" || echo "$f NOT IGNORED — add it to .gitignore first"
 done
 
-# 3. Launch the reviewer as a separate headless process. You are launched with
-#    `tools: Bash, Read, Edit, Write, Grep, Glob` and cannot start a subagent
-#    yourself. Run it from the OverSteward checkout, where the reviewer card is
-#    a project-level agent; the ONE instruction goes on stdin, so every round's
-#    launch reads the same, and --add-dir grants the reviewer your worktree.
-#    Pass nothing else — no summary, no rationale, no "here's what I was going
-#    for". CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 takes the background
-#    parameter off the reviewer's Bash tool, so its mutation loop cannot
-#    outlive the headless turn and leave a mutant behind (OS#682).
-( cd /home/natha/OverSteward && printf '%s\n' \
-    "Read <worktree-path>/.review-input.md and return your verdict." \
-    | CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 claude -p --agent adversarial-reviewer --model opus \
-        --add-dir /home/natha/fiscus --output-format json \
-    > <worktree-path>/.review-round-1.json )
+# 3. Launch the reviewer as a separate headless process, with
+#    `run_in_background: true` on this one Bash call: a review outlasts the
+#    Bash tool's ten-minute limit. (Your `tools:` cannot start a subagent.) The
+#    script gives it one fixed instruction and takes the background parameter
+#    off its Bash tool (OS#682); there is nowhere to add a summary or a
+#    rationale, and none is wanted. It writes the envelope to
+#    .review-round-1.json and, beside it, a run record of the processes and
+#    their exit code, which the wait and the check below both read. A launch
+#    that prints NOT LAUNCHED started nothing: act on the reason it gives
+#    before you wait, or the wait answers for an earlier launch.
+/home/natha/OverSteward/.venv/bin/python \
+    /home/natha/OverSteward/scripts/review/review_run.py launch \
+    --worktree <worktree-path> --primary /home/natha/fiscus --round 1
+
+#    Then wait for this launch and no other, in the foreground, with a Bash
+#    `timeout` of 600000. Exit 5 is the deadline with the reviewer still at
+#    work: run the same line again. 0 (it ended) and 3 (it was killed, or the
+#    machine restarted) go on to step 4. 2 (no launch to wait for) and 4 (no
+#    worktree) stop the pickup.
+/home/natha/OverSteward/.venv/bin/python \
+    /home/natha/OverSteward/scripts/review/review_run.py wait \
+    --worktree <worktree-path> --round 1
 
 # 4. Capture the verdict, then check it is one. The JSON envelope's `result`
 #    is the reviewer's text (its ```reviewer-verdict fence and the findings
@@ -338,12 +358,13 @@ jq -r .result <worktree-path>/.review-round-1.json > <worktree-path>/.review-ver
 Then:
 
 - **The check's exit code decides what comes next.** `0` is a verdict: read
-  on. `3` is a blind round, already recorded and cleared: put the blind
-  launch's `jq .usage` on the trajectory note, then relaunch once with the
-  same command on the same input, capturing to
-  `.review-round-<N>-relaunch.json` and `.review-verdict-<N>-relaunch.md`
-  (the `-relaunch` name is what makes a second blind round stop), and check
-  that capture. Any other code stops the pickup: `4` (the relaunch was
+  on. `5` means the reviewer is still running and nothing was touched: wait
+  again (step 3), then repeat step 4. `3` is a blind round, already recorded
+  and cleared: put the blind launch's `jq .usage` on the trajectory note, then
+  relaunch once on the same input, adding `--relaunch` to the step 3 launch and
+  wait, which writes `.review-round-<N>-relaunch.json`, and capture it to
+  `.review-verdict-<N>-relaunch.md` (the `-relaunch` name is what makes a second
+  blind round stop), and check that capture. Any other code stops the pickup: `4` (the relaunch was
   blind too), `2` (the check could not finish), or a crash. Emit
   `STOPPED_FOR_INPUT` and quote what it printed. A blind round is never a
   verdict, and the assembler is not re-run for it, so the round count is
@@ -355,7 +376,10 @@ Then:
 - **`BLOCK` means do not open the PR.** Fix every `hole`, then re-assemble
   **on the delta** — `--since <the sha the reviewer read> --previous-verdict
   <file holding its verdict block and findings, verbatim>` — and launch the
-  reviewer again with the same command, capturing to `.review-round-<N>.json`.
+  reviewer again. The launch, the wait and the step 4 file names all take the
+  new round: `--round <N>` on both commands, `.review-round-<N>.json` and
+  `.review-verdict-<N>.md` in the capture and its check. A wait left on
+  `--round 1` returns at once, on round 1's finished launch.
   The assembler counts rounds in `.review-rounds` beside its output and
   checks the file is a well-formed verdict. The loop is three rounds:
   each `BLOCK` earns one re-review on the delta, and a *third* `BLOCK` on the

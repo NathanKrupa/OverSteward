@@ -593,10 +593,9 @@ per call: 115 of them had the laptop at load ~127 (OS#723).
 
 Wait with a sanctioned shape instead:
 
-    a run_in_background until-loop with sleep inside it:
-        until [ -f <done-file> ]; do sleep 30; done
-    the Monitor tool
     timeout N tail --pid=<pid> -f /dev/null
+    the Monitor tool
+    a run_in_background loop on a state, under timeout N
 
 Deliberate one-off: set {var}=1 in the environment Claude Code runs in.
 """
