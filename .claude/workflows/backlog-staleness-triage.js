@@ -17,7 +17,7 @@
 // read-only classifier per issue, judged against its repo baseline) → Verify (adversarial
 // close-check on every CLOSE recommendation, so nothing with residual scope is closed).
 //
-// It throws rather than triage a worklist it cannot show to be whole.
+// It throws rather than triage a worklist it cannot show to be whole, or a repo with no baseline.
 // tests/workflows/test_backlog_staleness_triage.py runs this file with every agent stubbed.
 
 export const meta = {
@@ -142,6 +142,12 @@ function checkedWorklist(repo, wl) {
   return wl.issues.map((it) => ({ repo, number: it.number, title: it.title }))
 }
 
+// Throws unless the repo has a baseline: judged against a blank one, everything reads as unbuilt.
+function checkedBaseline(repo, text) {
+  if (!text || !text.trim()) throw new Error(`${repo}: the current-state baseline could not be built`)
+  return text
+}
+
 // An issue nothing judged. It carries no recommended action, so it can never read as KEEP.
 const unjudged = (it, why) => ({ ...it, verdict: 'ERROR', confidence: 'low', value: 'low', is_gem: false, recommended_action: null, rationale: why, evidence: '' })
 
@@ -169,14 +175,14 @@ const worklists = await parallel(repos.map((repo) => () =>
 const WORK = repos.flatMap((repo, i) => checkedWorklist(repo, worklists[i]))
 const baselineTexts = await parallel(repos.map((repo) => () =>
   agent(baselinePrompt(repo), { label: `baseline:${repo}`, phase: 'Discover', agentType: 'Explore' })))
-const baselines = Object.fromEntries(repos.map((repo, i) => [repo, baselineTexts[i]]))
+const baselines = Object.fromEntries(repos.map((repo, i) => [repo, checkedBaseline(repo, baselineTexts[i])]))
 log(`Discover done: ${WORK.length} issues across ${repos.length} repo(s)`)
 
 // ── Classify (read-only, vs baseline) → Verify (adversarial, every CLOSE recommendation) ──
 phase('Classify')
 const results = await pipeline(
   WORK,
-  (it) => agent(classifyPrompt(it, baselines[it.repo] || ''), { label: `classify:${it.repo}#${it.number}`, phase: 'Classify', model: 'sonnet', agentType: 'Explore', schema: CLASSIFY_SCHEMA })
+  (it) => agent(classifyPrompt(it, baselines[it.repo]), { label: `classify:${it.repo}#${it.number}`, phase: 'Classify', model: 'sonnet', agentType: 'Explore', schema: CLASSIFY_SCHEMA })
             .then((c) => (c ? { ...it, ...c } : unjudged(it, 'classifier returned nothing')))
             .catch(() => unjudged(it, 'classifier failed')),
   (c, it) => {

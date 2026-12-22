@@ -6,7 +6,7 @@ issues:
   - oversteward#413
   - oversteward#567
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown (harness: 96542 cache-write, 359803 cache-read, 7351 output)
 ---
 
 # Trajectory — The backlog triage verifies every close, buckets every issue, and refuses a cut list
@@ -39,6 +39,11 @@ with 400 as its limit, now returns none of them.
 **Buckets.** One switch on the recommended action. `gems` stays what callers had, a
 view that crosses buckets, and `prioritize` is the bucket that was missing.
 
+**Review.** One round. I had listed a failed baseline agent as an open thread; the
+review showed that my reordering had made it worse, since a baseline that threw used
+to lose the whole repo and now gave confident verdicts against a blank. It stops the
+run now. A half of the worklist check also had no fixture of its own.
+
 ## What worked
 
 - [tooling] Running the shipped file whole, with the tool's functions stubbed — it exercised the null-on-throw contract, which extracted functions would not have
@@ -46,6 +51,7 @@ view that crosses buckets, and `prioritize` is the bucket that was missing.
 ## What didn't  (cost: trivial)
 
 - [process][trivial] A guard on the `ERROR` verdict survived its mutant because the missing action already led to the same bucket → remedy: delete the redundant line, not the mutant
+- [functional][minutes] I noticed a failed baseline went unreported and wrote it down as out of scope without checking what my own change did to it → remedy: before deferring a gap near the diff, run it on the old code and the new
 
 ## What was learned
 
@@ -57,4 +63,4 @@ view that crosses buckets, and `prioritize` is the bucket that was missing.
 
 ## Open threads
 
-- A baseline agent that fails leaves its repo's classifiers with an empty baseline, and nothing says so.
+- none

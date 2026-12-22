@@ -185,10 +185,11 @@ def _worklist_command() -> str:
         (lambda: _worklist(2, fetched=_limit()), "filled its limit"),
         (lambda: _worklist(2, matched=3), "3 matched"),
         (lambda: _worklist(2, matched=2, issues=[{"number": 1, "title": "a"}] * 2), "1 distinct"),
+        (lambda: _worklist(1, matched=1, issues=[{"number": 1, "title": "a"}] * 2), "of 2 listed"),
         (lambda: None, "could not be read"),
         (lambda: FAILS, "could not be read"),
     ],
-    ids=["it filled its limit", "an issue was left out", "one listed twice", "nothing", "it threw"],
+    ids=["it filled its limit", "an issue was left out", "one listed twice for another", "one listed twice", "nothing", "it threw"],
 )
 def test_a_worklist_not_shown_to_be_whole_stops_the_run_before_it_spends(worklist, reason) -> None:
     replies = {f"worklist:{REPO}": worklist(), "worklist:other": _worklist(1)}
@@ -198,6 +199,17 @@ def test_a_worklist_not_shown_to_be_whole_stops_the_run_before_it_spends(worklis
     assert run["error"].startswith(f"{REPO}: ")
     assert reason in run["error"]
     assert {call["label"].split(":")[0] for call in run["calls"]} == {"worklist"}
+
+
+@pytest.mark.parametrize("baseline", [FAILS, None, " \n"], ids=["it threw", "nothing", "blank"])
+def test_a_repo_with_no_baseline_stops_the_run_before_anything_is_judged(baseline) -> None:
+    replies = {f"worklist:{REPO}": _worklist(1), "worklist:other": _worklist(1)}
+    run = _run(replies | {f"baseline:{REPO}": baseline}, repos=("other", REPO))
+
+    assert run["error"] is not None, "it judged issues against an empty baseline"
+    assert run["error"].startswith(f"{REPO}: ")
+    assert "baseline" in run["error"]
+    assert {call["label"].split(":")[0] for call in run["calls"]} == {"worklist", "baseline"}
 
 
 def test_an_empty_backlog_is_a_whole_worklist() -> None:
