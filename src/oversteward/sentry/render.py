@@ -43,7 +43,7 @@ def _intake_line(intake: Intake) -> str:
             "What it refuses is not in this queue."
         )
     span = f"{refused} from {intake.first_refused} to {intake.last_refused} ({counts})"
-    if intake.recent:
+    if intake.partial:
         return (
             f"Sentry REFUSED some {intake.noun}: {span}, last accepted {intake.last_accepted}. "
             "What it refused is not in this queue."

@@ -135,6 +135,16 @@ def test_a_partly_refused_period_is_reported_and_exits_one(run, refused) -> None
     assert CLEAN_LINE not in out
 
 
+def test_a_quota_spent_partway_through_a_day_is_not_over_until_something_is_accepted_later(run) -> None:
+    """The counts of one day cannot say which came last, and the quiet days after it say nothing."""
+    code, out, _ = run(stats_body({ACCEPTED: (5, 5, 0, 0), OVER_QUOTA: (0, 900, 0, 0)}, HEALTHY))
+
+    assert code == 1
+    assert "REFUSED some errors" in out.splitlines()[0]
+    assert "accepting again" not in out
+    assert CLEAN_LINE not in out
+
+
 def test_a_refusal_over_for_a_full_day_is_reported_and_exits_zero(run) -> None:
     code, out, _ = run(stats_body({ACCEPTED: (5, 0, 5, 5), OVER_QUOTA: (3, 4, 0, 0)}, HEALTHY))
 
@@ -187,6 +197,14 @@ def test_a_refusal_going_on_is_said_before_one_that_is_over(run) -> None:
     assert code == 1
     assert "REFUSING cron check-ins" in out.splitlines()[0]
     assert "accepting again" in out.splitlines()[1]
+
+
+def test_a_refusal_that_is_over_is_said_before_a_category_never_refused(run) -> None:
+    over = {ACCEPTED: (5, 5, 5, 5), UNKNOWN_MONITOR: (3, 0, 0, 0)}
+    code, out, _ = run(stats_body(HEALTHY, over))
+
+    assert code == 0
+    assert out.splitlines()[0].startswith("Sentry cron check-ins: 3 refused")
 
 
 # --- the stats themselves cannot be read ------------------------------------

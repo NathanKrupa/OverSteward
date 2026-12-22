@@ -5,7 +5,7 @@ branch: fix/issue-934-sentry-refusing
 issues:
   - oversteward#934
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown (harness: 111238 cache-write, 622890 cache-read, 10962 output)
 ---
 
 # Trajectory — The Sentry sweep says when Sentry is refusing events
@@ -30,7 +30,8 @@ check-in from that job at all.
 case looks at two days and not one, because a sweep run minutes after midnight UTC,
 which is evening in Nathan's zone, would otherwise read a new empty day as recovery.
 Partly refused exits 1, since the sweep is run daily and part of that day is missing.
-A refusal over for a full day exits 0 and is still said.
+A refusal over for a full day exits 0 and is still said, but only once something
+has been accepted on a later day.
 
 **Unreadable counts** do not throw the queue away: it was read, so it is printed
 and can be recorded, under a first line that says "could not look", with exit 1.
@@ -42,6 +43,11 @@ goes only to the configured host.
 sees the sweep's exit code. Its README said a failed unit is the signal; it now says
 the opposite is the case.
 
+**Review.** One round. It found that a quota spent partway through a day, followed
+by quiet days, read as "accepting again" and clean: my rule treated accepted and
+refused on one day as recovery, against the module's own sentence that quiet days
+prove nothing. Three constants or sort keys had no test. All fixed.
+
 ## What worked
 
 - [functional] Probing the live API for shapes and reason names before writing a rule — it turned up the back-off discards and the refused monitors, neither of which the issue had measured
@@ -50,6 +56,7 @@ the opposite is the case.
 ## What didn't  (cost: trivial)
 
 - [process][trivial] Three mutants survived the first pass, each because the fixture gave the same answer both ways: no refusal before the last accepted day, reasons already in order, and an empty-days body refused earlier by another check → remedy: none
+- [functional][trivial] I wrote the fixture for a quiet spell after a refusal on a later day than the last accepted one, and never the same-day tie, which daily counts cannot order → remedy: for any rule that compares two dates, write the fixture where they are equal
 
 ## What was learned
 

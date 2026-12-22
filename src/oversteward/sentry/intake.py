@@ -10,12 +10,13 @@ cron check-ins alike:
 - **Refusing**: events were refused, and none has been accepted on a later day or
   the same one. Days with no traffic after the refusal do not clear it, because
   nothing in them shows that Sentry is accepting again.
-- **Partly refusing**: refused on one of the last two UTC days, and accepted no
-  earlier than that. Two days, because "today" may be minutes old. Some of what
-  happened since the last daily sweep is missing from the queue.
-- **Over**: refused earlier in the window, and a full day has passed without it.
-  Worth saying, since what was refused is lost, but the queue is a measurement
-  again.
+- **Partly refusing**: accepted on the day of the last refusal, and on no later
+  day, so the counts cannot say which came last; or refused on one of the last two
+  UTC days. Two days, because "today" may be minutes old, and some of what happened
+  since the last daily sweep is missing from the queue.
+- **Over**: accepted on a day after the last refusal, which is itself at least a
+  full day old. Worth saying, since what was refused is lost, but the queue is a
+  measurement again.
 
 The first two make the sweep "could not look".
 
@@ -64,12 +65,12 @@ class Intake:
     #: Refused, by reason: from the last accepted day on while ``refusing``, else in the window.
     refused: Mapping[str, int]
     refusing: bool
-    recent: bool
+    partial: bool
 
     @property
     def is_blind(self) -> bool:
         """Whether events are missing from the queue this sweep read."""
-        return self.refusing or self.recent
+        return self.refusing or self.partial
 
 
 def judge(outcomes: Outcomes) -> tuple[Intake, ...]:
@@ -83,16 +84,18 @@ def _judge_one(outcomes: Outcomes, category: str) -> Intake:
     refusals = [row for row in rows if _is_refusal(row)]
     refused = _days_with(refusals)
     last_accepted = max(accepted, default=-1)
-    refusing = bool(refused) and max(refused) > last_accepted
+    last_refused = max(refused, default=-1)
+    refusing = last_refused > last_accepted
+    recent = last_refused >= len(outcomes.days) - RECENT_DAYS
     return Intake(
         noun=NOUNS[category],
         since=outcomes.days[0],
         last_accepted=outcomes.days[last_accepted] if accepted else "",
         first_refused=outcomes.days[min(refused)] if refused else "",
-        last_refused=outcomes.days[max(refused)] if refused else "",
+        last_refused=outcomes.days[last_refused] if refused else "",
         refused=_by_reason(refusals, max(last_accepted, 0) if refusing else 0),
         refusing=refusing,
-        recent=bool(refused) and max(refused) >= len(outcomes.days) - RECENT_DAYS,
+        partial=bool(refused) and not refusing and (recent or last_refused == last_accepted),
     )
 
 

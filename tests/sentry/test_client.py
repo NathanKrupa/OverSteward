@@ -111,6 +111,13 @@ def test_a_full_page_that_does_not_say_whether_more_follow_is_refused() -> None:
         _client(_Opener(full)).list_unresolved_issues(AG, limit=2)
 
 
+def test_a_full_page_of_projects_that_does_not_say_whether_more_follow_is_refused() -> None:
+    full = [{"slug": f"project-{n}"} for n in range(100)]
+
+    with pytest.raises(SentryUnavailableError, match="whether more follow"):
+        _client(_Opener(full)).list_projects()
+
+
 def test_every_page_of_projects_is_read() -> None:
     wire = SentryWire()
     pages = [[{"slug": AG}], [{"slug": GS}]]
@@ -146,6 +153,7 @@ def test_outcomes_are_asked_for_by_outcome_reason_and_category() -> None:
     assert query["category"] == ["error", "monitor"]
     assert query["field"] == ["sum(quantity)"]
     assert query["interval"] == ["1d"]
+    assert query["statsPeriod"] == ["30d"]
 
 
 # --- writes -----------------------------------------------------------------

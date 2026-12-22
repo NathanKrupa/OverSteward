@@ -44,8 +44,8 @@ error it refused was never stored, so it is in no queue:
 | first line | meaning | exit |
 |---|---|---|
 | `Sentry is REFUSING …` | refused, and nothing accepted since; names the last day one was accepted and the number refused from that day on | 1 |
-| `Sentry REFUSED some …` | refused today or yesterday (UTC), and accepted too | 1 |
-| `…, and accepting again` | refused earlier, then at least a full day without it | 0 |
+| `Sentry REFUSED some …` | accepted too, but refused today or yesterday (UTC), or on the last day one was accepted | 1 |
+| `…, and accepting again` | refused earlier, then a full day without it, and accepted on a later day | 0 |
 | `… none refused since …` | nothing was refused; a quiet period, with nothing accepted either, is no alarm | 0 |
 | `COULD NOT LOOK …` | the counts could not be read | 1 |
 
