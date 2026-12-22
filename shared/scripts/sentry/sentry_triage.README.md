@@ -33,8 +33,14 @@ queue costs one short headless session and writes nothing.
 
 **The exit codes carry meaning and the backstop must not collapse them:** `0` is
 a measured answer (a queue, or the drained message), `1` means Sentry, or an issue
-a `filed` ruling names, could not be read, `2` means it was not configured to look. A failed unit is a finding —
-`journalctl` it rather than assuming a quiet week.
+a `filed` ruling names, could not be read, or that Sentry is refusing events and
+the queue printed is not the whole answer, `2` means it was not configured to look.
+
+**The unit does not fail when the sweep does.** Its command is `claude -p`, which
+runs the sweep as one step, so systemd records the exit code of `claude`, not of
+the sweep. A sweep that exits 1 is said only in the run's own report: read it with
+`journalctl --user -u sentry-triage.service` rather than trusting a green unit. A
+unit that did fail is a finding too: `claude` itself did not finish.
 
 ## What the unattended run may do
 

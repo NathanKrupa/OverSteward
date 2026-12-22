@@ -178,7 +178,7 @@ def test_the_report_counts_what_came_back_and_gives_each_reason_under_its_issue(
     lines = render_sweep(
         sweep(two_project_sentry(), store, FakeIssueStates({"aigranthelper#10": "closed"}))
     ).splitlines()
-    assert lines[0] == (
+    assert lines[lines.index("") + 1] == (
         "3 Sentry issue(s) awaiting a verdict (3 unresolved across 2 project(s); 1 ruled on, "
         "1 of them back in the queue)."
     )
