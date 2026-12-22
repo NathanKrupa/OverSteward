@@ -40,9 +40,11 @@ def main(argv: list[str]) -> int:
     paths = default_paths()
     registry_text = (paths["repo_root"] / "registry.yaml").read_text(encoding="utf-8")
     registry = yaml.safe_load(registry_text)
-    snapshot = gather_state(registry, paths["canonical_shared"], paths["deploy_targets"])
     fetch = "--no-fetch" not in argv
     family_rows = gather_family_status(registry, paths["canonical_shared"], fetch=fetch)
+    snapshot = gather_state(
+        registry, paths["canonical_shared"], paths["deploy_targets"], family_rows, fetch
+    )
     hook_rows = gather_hook_registration(registry, family_rows, fetch_requested=fetch)
     findings = diff_state(
         snapshot,

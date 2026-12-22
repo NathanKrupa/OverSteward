@@ -250,6 +250,13 @@ def _diff_reachability(ctx: dict[str, Any]) -> Finding:
             f"local_path {ctx.get('local_path')} is not on disk — every sweep skipped this repo",
             ctx["id"],
         )
+    if ctx.get("unreachable_reason") == "origin-unread":
+        return _finding(
+            UNREADABLE,
+            "reachability",
+            f"{ctx.get('unread')} — CLAUDE.md, settings and .gitleaksignore not checked",
+            ctx["id"],
+        )
     return _finding("info", "reachability", "no local_path — not checked", ctx["id"])
 
 

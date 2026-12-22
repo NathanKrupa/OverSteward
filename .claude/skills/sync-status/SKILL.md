@@ -30,6 +30,9 @@ uv run python scripts/diff.py
 - Read-only: file reads, one local `git log` for the freshness check, and one
   `git fetch origin <branch>` per managed repo (refs only, never a working tree)
   unless `--no-fetch`, which reads the local origin refs as they stand. No writes.
+- Every repo-side surface (CLAUDE.md, settings, `.gitleaksignore`, the dev family,
+  hooks) is read from `origin/<branch>`, never the checkout's files, which lag it.
+  A ref that is absent or whose fetch failed is COULD NOT READ, never a clean repo.
 - Exit 0 = lockstep; exit 1 = drift found (expected most runs; not an error);
   exit 2 = something could not be read (the `COULD NOT READ` group). 2 outranks 1,
   and "In lockstep" never prints while anything went unread.
