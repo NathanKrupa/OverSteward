@@ -13,20 +13,25 @@ duration: "1h"
 ## Context
 
 OS#551: playbook step 16 told every agent to merge with `--auto`. GitHub holds such a merge only for
-required checks, and no dispatch target's base requires one, so it merged at once. One agent that
+required checks, and no dispatch target that allows it has any, so it merged at once. One agent that
 followed the step literally merged ahead of its checks.
 
 ## Trajectory
 
 The issue asked for a branch: `--auto` where checks are required, a wait where they are not. Read live,
-every dispatch target is in the second case, so the first would be text no agent ever follows. Step 16
-now has one path: wait for every check on the head, then merge that commit by its SHA. Two exceptions
-stay, and only a repo's card can grant them: no check runs on its pull requests, or Nathan has ruled
-that its CI reports after the merge.
+the one target that requires a check has auto-merge switched off, so the first path would be text no
+agent ever follows. Step 16 now has one: wait for every check on the head, then merge that commit by its
+SHA. Three exceptions stay, and only a repo's card can grant them: no check runs on its pull requests,
+none runs on the paths a PR changes, or Nathan has ruled that its CI reports after the merge.
 
 The same wording was in two cards, the skill, the PR workflow and OVERSTEWARD.md, so the test reads every
 document, not only the playbook. Step 15 also told agents to use `gh pr edit --body`, which fails in these
 repos; it now uses the REST call.
+
+The review found the first draft too strict and too loose. It judged superseded runs, which GitHub keeps
+in the list, so a green PR could read as failed. It gave a docs-only wphelper PR nothing to end its wait.
+And the wphelper card still said not to wait at all. It also found that branch protection alone does not
+show what a base requires: a ruleset can require a check too.
 
 ## What worked
 
@@ -39,6 +44,7 @@ repos; it now uses the REST call.
 ## What was learned
 
 - [process] When a brief keeps correcting a playbook step, change the step: the brief is not the control → promote: memory
+- [tooling] `branches/<b>/protection` does not show rulesets; read `rules/branches/<b>` too before saying that nothing is required → promote: memory
 
 ## Tools
 
