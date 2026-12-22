@@ -20,11 +20,18 @@ It moves a branch in two ways only, and never runs ``checkout``, ``switch``,
 
 - ``git merge --ff-only`` when the branch is behind. Untracked files do not block
   it: git refuses a merge that would overwrite one, changing nothing, and that
-  refusal is reported as ``collision``. (Git gives an *ignored* file no such
-  protection, and this tool does not count ignored files.)
+  refusal is reported as ``collision``.
 - ``git reset --hard`` when the branch is ahead of its remote but every commit on
   it is published on some remote ref. A hard reset may overwrite an untracked
   file the target carries, so any untracked file turns this repair into a skip.
+
+Git overwrites an *ignored* file in either move without a word, so this tool
+makes its own check before each (``_ignored_in_the_way``): an ignored file where
+the target adds a path is a ``collision`` too, and the branch does not move. A
+dry run plans the move without that check.
+
+A fetch that failed is ``unfetched``: ahead and behind would be measured against
+an old remote ref, so nothing is decided from them.
 
 The pure decision (``plan_sync``) is split from the git IO so the logic is
 unit-tested without a real repo or network, mirroring
@@ -39,12 +46,14 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import yaml
 
 REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "registry.yaml"
 _GIT_TIMEOUT_S = 300
+#: File names a collision prints before it counts the rest.
+_NAMED_FILES = 5
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -71,6 +80,9 @@ class RepoState:
     untracked: int = 0
     #: False when ``git status`` failed, so ``dirty`` and ``untracked`` are unknown.
     status_read: bool = True
+    #: Why ``git fetch`` failed, empty when it worked. ``ahead``, ``behind`` and
+    #: ``unpushed`` then describe a remote ref of unknown age.
+    fetch_error: str = ""
 
     @property
     def on_target(self) -> bool:
@@ -83,10 +95,11 @@ class RepoState:
 #: could-not-look gets filed as a deliberate skip (OS#384).
 ACTION_ABSENT = "absent"
 ACTION_UNREADABLE = "unreadable"
-_BLIND_ACTIONS = frozenset({ACTION_ABSENT, ACTION_UNREADABLE})
+ACTION_UNFETCHED = "unfetched"
+_BLIND_ACTIONS = frozenset({ACTION_ABSENT, ACTION_UNREADABLE, ACTION_UNFETCHED})
 
-#: Outcomes of an action git was asked for and refused: an incoming commit would
-#: overwrite an untracked file, or anything else.
+#: Outcomes of an action that was planned and refused: an incoming commit would
+#: overwrite an untracked or ignored file, or git failed for another reason.
 ACTION_COLLISION = "collision"
 ACTION_FAILED = "failed"
 #: Git's words for the first: a file in the way, or a directory holding one.
@@ -121,8 +134,8 @@ def plan_sync(state: RepoState) -> SyncPlan:
     """Decide the safe action from a repo's state.
 
     Order matters: the gates that are reliable even on a shallow clone (missing
-    checkout, tracked changes, wrong branch) come first; then a shallow clone is sent
-    to unshallow-then-ff because its ahead/behind counts can't be trusted yet;
+    checkout, failed fetch, tracked changes, wrong branch) come first; then a shallow
+    clone is sent to unshallow-then-ff because its ahead/behind counts can't be trusted yet;
     only on a full clone do we act on the ahead/behind counts.
     """
     rid = state.repo_id
@@ -130,6 +143,12 @@ def plan_sync(state: RepoState) -> SyncPlan:
         return SyncPlan(rid, ACTION_ABSENT, "no local checkout")
     if not state.target_branch:
         return SyncPlan(rid, ACTION_UNREADABLE, "could not determine origin default branch")
+    if state.fetch_error:
+        return SyncPlan(
+            rid,
+            ACTION_UNFETCHED,
+            f"git fetch of origin/{state.target_branch} failed: {state.fetch_error}",
+        )
     if not state.status_read:
         return SyncPlan(rid, ACTION_UNREADABLE, "git status failed — changes unknown")
     if state.dirty > 0:
@@ -163,18 +182,31 @@ def plan_sync(state: RepoState) -> SyncPlan:
 
 
 def _git(runner: Runner, path: str, *args: str) -> subprocess.CompletedProcess:
-    # LC_ALL=C: _fast_forward reads git's refusal text, which git translates.
-    return runner(
-        ["git", "-C", path, *args],
-        capture_output=True,
-        text=True,
-        timeout=_GIT_TIMEOUT_S,
-        env={**os.environ, "LC_ALL": "C"},
-    )
+    """Run one git command. One that outlives the timeout is a failed command."""
+    argv = ["git", "-C", path, *args]
+    try:
+        # LC_ALL=C: _fast_forward reads git's refusal text, which git translates.
+        # The decoding is explicit because ``-z`` prints file names as raw bytes.
+        return runner(
+            argv,
+            capture_output=True,
+            encoding="utf-8",
+            errors="backslashreplace",
+            timeout=_GIT_TIMEOUT_S,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"timed out after {_GIT_TIMEOUT_S}s")
 
 
 def _ok(result: subprocess.CompletedProcess) -> bool:
     return getattr(result, "returncode", 1) == 0
+
+
+def _why(result: subprocess.CompletedProcess) -> str:
+    """The first line git printed on a failure; the lines after it are advice."""
+    lines = result.stderr.strip().splitlines()
+    return lines[0] if lines else f"exit {result.returncode}, no reason given"
 
 
 def gather_state(
@@ -205,7 +237,7 @@ def gather_state(
     if not default:
         return RepoState(repo_id, True, shallow, current, "", 0, 0, 0)
 
-    _git(runner, path, "fetch", "origin", default)
+    fetch = _git(runner, path, "fetch", "origin", default)
     # The mode is explicit because ``status.showUntrackedFiles=no`` would hide
     # untracked files from the reset gate.
     status = _git(runner, path, "status", "--porcelain", "--untracked-files=normal")
@@ -221,7 +253,7 @@ def gather_state(
     unpushed = int(unpushed_out.stdout.strip() or 0) if _ok(unpushed_out) else ahead
     return RepoState(
         repo_id, True, shallow, current, default, ahead, behind, dirty, unpushed, untracked,
-        status_read=_ok(status),
+        status_read=_ok(status), fetch_error="" if _ok(fetch) else _why(fetch),
     )
 
 
@@ -241,8 +273,9 @@ def apply_plan(
 ) -> tuple[str, str]:
     """Carry out a plan's git action. Returns (outcome, note).
 
-    The outcome is the plan's own action when it happened, and
-    ``ACTION_COLLISION`` or ``ACTION_FAILED`` when git refused it.
+    The outcome is the plan's own action when it happened, ``ACTION_COLLISION``
+    or ``ACTION_FAILED`` when it was refused, and ``ACTION_UNREADABLE`` when the
+    check for ignored files in the way could not be made.
 
     ``target_branch`` is passed in rather than re-resolved here: this function
     must act on the branch :func:`plan_sync` actually validated. Re-reading
@@ -265,6 +298,46 @@ def apply_plan(
     return (plan.action, plan.reason)
 
 
+def _parents(path: str) -> set[str]:
+    return {str(parent) for parent in PurePosixPath(path).parents} - {"."}
+
+
+def _ignored_in_the_way(path: str, runner: Runner, branch: str) -> tuple[str, str]:
+    """Find ignored files that moving HEAD to the remote branch would destroy.
+
+    Returns (refusal, note), the refusal empty when none is in the way. An ignored
+    file is lost when an added file takes its path, when an added file replaces a
+    directory above it, or when it stands where an added file needs a directory.
+    """
+    diff = _git(
+        runner, path, "diff-tree", "-r", "-z", "--name-only", "--no-renames",
+        "--diff-filter=A", "HEAD", f"origin/{branch}",
+    )
+    if not _ok(diff):
+        return (ACTION_UNREADABLE, f"could not list the incoming files: {_why(diff)}")
+    added = {name for name in diff.stdout.split("\0") if name}
+    if not added:
+        return ("", "")
+    listing = _git(runner, path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    if not _ok(listing):
+        return (ACTION_UNREADABLE, f"could not list the ignored files: {_why(listing)}")
+    taken = added.union(*map(_parents, added))
+    # A nested repository is listed as its directory alone, with a trailing slash.
+    ignored = [name.rstrip("/") for name in listing.stdout.split("\0") if name]
+    lost = [name for name in ignored if name in taken or added & _parents(name)]
+    return (ACTION_COLLISION, _collision_note("ignored", lost)) if lost else ("", "")
+
+
+def _collision_note(kind: str, files: Sequence[str]) -> str:
+    shown = ", ".join(files[:_NAMED_FILES])
+    if len(files) > _NAMED_FILES:
+        shown += f" and {len(files) - _NAMED_FILES} more"
+    return (
+        f"an incoming commit would overwrite {kind} {shown} — nothing changed; "
+        "move them aside"
+    )
+
+
 def _fast_forward(path: str, runner: Runner, branch: str) -> tuple[str, str]:
     """Advance the checked-out branch to its remote, without ``git pull``.
 
@@ -274,18 +347,17 @@ def _fast_forward(path: str, runner: Runner, branch: str) -> tuple[str, str]:
     cannot do that; ``gather_state`` has already fetched. Returns (refusal,
     note), the refusal empty when git did as asked.
     """
+    refusal, note = _ignored_in_the_way(path, runner, branch)
+    if refusal:
+        return (refusal, note)
     merge = _git(runner, path, "merge", "--ff-only", f"origin/{branch}")
     if _ok(merge):
         return ("", f"fast-forwarded to origin/{branch}")
     lines = merge.stderr.strip().splitlines()
     if any(refusal in merge.stderr for refusal in _COLLISION_REFUSALS):
         # Git lists the paths one per line, each indented by a tab.
-        files = ", ".join(ln.strip() for ln in lines if ln.startswith("\t"))
-        return (
-            ACTION_COLLISION,
-            f"an incoming commit would overwrite untracked {files} — nothing changed; "
-            "move them aside",
-        )
+        files = [ln.strip() for ln in lines if ln.startswith("\t")]
+        return (ACTION_COLLISION, _collision_note("untracked", files))
     return (ACTION_FAILED, f"ff-only merge failed: {lines[-1] if lines else 'unknown'}")
 
 
@@ -295,6 +367,9 @@ def _reset_to_remote(path: str, runner: Runner, branch: str) -> tuple[str, str]:
     Only reached when no tracked change and no untracked file is present and no
     commit here is missing from every remote. Returns as ``_fast_forward`` does.
     """
+    refusal, note = _ignored_in_the_way(path, runner, branch)
+    if refusal:
+        return (refusal, note)
     reset = _git(runner, path, "reset", "--hard", f"origin/{branch}")
     if _ok(reset):
         return ("", f"reset to origin/{branch} (was diverged, nothing unpushed)")
