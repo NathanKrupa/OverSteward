@@ -1,5 +1,5 @@
 # ABOUTME: Runs CI's own gaudi commands on a small checkout holding an import cycle.
-# ABOUTME: One of them has to see it: a scan of the repo root resolves no import under src/ (OS#921).
+# ABOUTME: One of them has to see it: a scan of the repo root resolves no absolute import under src/ (OS#921).
 
 from __future__ import annotations
 
@@ -16,10 +16,15 @@ CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 CI_GAUDI = "uv run gaudi check "
 
 
-def _scans() -> list[list[str]]:
-    """The words after `gaudi` of each check CI's suite job runs, in order."""
+def _steps() -> list[dict]:
+    """The steps of CI's suite job that check with gaudi, in order."""
     steps = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]["check"]["steps"]
-    lines = [line.strip() for step in steps for line in step.get("run", "").splitlines()]
+    return [step for step in steps if CI_GAUDI in step.get("run", "")]
+
+
+def _scans() -> list[list[str]]:
+    """The words after `gaudi` of each check those steps run, in order."""
+    lines = [line.strip() for step in _steps() for line in step["run"].splitlines()]
     return [line.split()[3:] for line in lines if line.startswith(CI_GAUDI)]
 
 
@@ -44,12 +49,20 @@ def test_ci_scans_the_tree_and_then_src_each_on_a_line_that_can_fail_the_step():
     assert _scans() == [["check", ".", *gate], ["check", "src/", *gate]]
 
 
+def test_each_scan_ends_a_step_that_nothing_switches_off():
+    """The last command's exit code is the step's, unless a key overrides it."""
+    for step in _steps():
+        assert step.keys() == {"name", "run"}, step["name"]
+        assert step["run"].splitlines()[-1].startswith(CI_GAUDI), step["name"]
+        assert "set +e" not in step["run"], step["name"]
+
+
 @pytest.fixture
 def cycle(tmp_path):
     return _checkout(tmp_path, "from pkg import a")
 
 
-def test_only_the_scan_of_src_sees_an_import_cycle(cycle):
+def test_only_the_scan_of_src_sees_a_cycle_of_absolute_imports(cycle):
     root_scan, src_scan = (_run(cycle, scan) for scan in _scans())
     assert root_scan.returncode == 0, root_scan.stdout
     assert src_scan.returncode == 1, src_scan.stdout + src_scan.stderr

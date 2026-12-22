@@ -24,6 +24,10 @@ scan reports DEP-001. The issue also asked whether the commit hook has the gap. 
 halves of the same cycle, `gaudi_check_files.py` exits 0. The hook was out of bounds here and stays as
 it is.
 
+The review found the first comment claimed too much. gaudi looks a relative import up by its last name
+alone, so a cycle through `from .models import …` can still pass when two packages have a `models`. The
+comment now says so.
+
 ## What worked
 
 - [tooling] Reading the commands out of the workflow file, then running them, tests the gate CI runs and not a copy of it.
@@ -42,4 +46,6 @@ it is.
 
 ## Open threads
 
-- The commit hook reads one file at a time and cannot see a cycle. CI now can.
+- The commit hook reads one file at a time and cannot see a cycle. CI now sees one made of
+  absolute imports.
+- gaudi resolves relative imports by bare name and never resolves `from . import x`; that is gaudi's to fix.
