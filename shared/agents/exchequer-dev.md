@@ -132,6 +132,19 @@ on another agent's run (OS#837, OS#864). Never wait on a file's existence alone:
 a file an earlier run left ends the wait at once, and teardown can remove its
 directory, so the wait never ends (OS#868, OS#747).
 
+**Stop your own process by PID** (OS#580), and only after
+`readlink /proc/<pid>/cwd` prints your own worktree. Never `pkill` or `killall` a
+gate or a test runner: the name matches every worktree's gate on this machine,
+another agent's included. In a session started from OverSteward,
+`check_destructive_command.py` refuses it for the names `verify`, `pytest`,
+`make`, `run-local` and `scripts/ci`; other spellings pass, and elsewhere
+nothing refuses any.
+
+**Write prose with the Write tool, never an unquoted heredoc** (OS#580). The
+shell runs whatever such a heredoc holds in backticks: a trajectory note written
+that way started a full gate in the primary checkout. When a heredoc is the
+only way, quote its delimiter: `<<'EOF'`.
+
 At scope time, before you plan the change, read `~/.claude/shared/references/estate-map/exchequer.md`: this repo's slice of the estate map, rendered from OverSteward's `estate-map.yaml`. It lists the repo's capabilities with their current and target shape, and the seams, invariants and liabilities that touch it. The slice is generated, so never edit it; a row that looks wrong goes in the PR body.
 
 ## Adversarial review — required before `gh pr create`

@@ -151,6 +151,19 @@ on another agent's run (OS#837, OS#864). Never wait on a file's existence alone:
 a file an earlier run left ends the wait at once, and teardown can remove its
 directory, so the wait never ends (OS#868, OS#747).
 
+**Stop your own process by PID** (OS#580), and only after
+`readlink /proc/<pid>/cwd` prints your own worktree. Never `pkill` or `killall` a
+gate or a test runner: the name matches every worktree's gate on this machine,
+another agent's included. In a session started from OverSteward,
+`check_destructive_command.py` refuses it for the names `verify`, `pytest`,
+`make`, `run-local` and `scripts/ci`; other spellings pass, and elsewhere
+nothing refuses any.
+
+**Write prose with the Write tool, never an unquoted heredoc** (OS#580). The
+shell runs whatever such a heredoc holds in backticks: a trajectory note written
+that way started a full gate in the primary checkout. When a heredoc is the
+only way, quote its delimiter: `<<'EOF'`.
+
 At scope time, before you plan the change, read `~/.claude/shared/references/estate-map/grantspider.md`: this repo's slice of the estate map, rendered from OverSteward's `estate-map.yaml`. It lists the repo's capabilities with their current and target shape, and the seams, invariants and liabilities that touch it. The slice is generated, so never edit it; a row that looks wrong goes in the PR body.
 
 Then read the repo's north star, on every pickup. GrantSpider declares it in OverSteward's `registry.yaml` under its context's `north_star:` key, and `/home/natha/OverSteward/.venv/bin/python /home/natha/OverSteward/scripts/registry.py north-star grantspider` prints it: `docs/designs/north-star-vision.md`, read in your worktree. Read §3, the anti-slop principles, before you plan, and the §2 scorecard row your issue's `North star:` line names. When the issue carries no such line, name in the PR body the row the change moves, or say it moves none; a line naming `hygiene` or `ops` already says it serves no single row. A change that adds a second path for a capability that already has one, or ships a table, view or schedule that nothing reads, names the path it retires or the consumer that reads it in its trajectory note as well as the PR body: the adversarial reviewer reads the diff, not the PR body, and finds it otherwise (its catalogue entry 16).

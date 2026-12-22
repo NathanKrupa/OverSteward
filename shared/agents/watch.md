@@ -71,7 +71,7 @@ ledger_path: /home/natha/.claude/tmp/.../scratchpad/watch-pr-1853/ledger.jsonl
 subjects:
   - id: pr-1853                     # unique, short, [a-z0-9-]
     kind: pr                        # pr | branch | railway | log | command
-    probe: "gh pr view 1853 --repo NathanKrupa/aigranthelper"
+    probe: "gh pr view 1853 --repo NathanKrupa/aigranthelper --json state,mergeStateStatus,statusCheckRollup"
     terminal_when: "state == MERGED"
     escalate_when: "state == CLOSED, any check FAILURE, mergeStateStatus DIRTY"
 ```
@@ -407,7 +407,7 @@ ledger_path: /home/natha/.claude/tmp/claude-1000/-home-natha-OverSteward/<sessio
 subjects:
   - id: pr-1853
     kind: pr
-    probe: "gh pr view 1853 --repo NathanKrupa/aigranthelper"
+    probe: "gh pr view 1853 --repo NathanKrupa/aigranthelper --json state,mergeStateStatus,statusCheckRollup"
     terminal_when: "state == MERGED"
     escalate_when: "state == CLOSED; any statusCheckRollup conclusion FAILURE/TIMED_OUT/CANCELLED; mergeStateStatus DIRTY"
   - id: branch-issue-1853
