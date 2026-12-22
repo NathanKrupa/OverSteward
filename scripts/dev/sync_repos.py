@@ -78,8 +78,9 @@ class RepoState:
     #: Untracked entries (a wholly untracked directory counts once). They block
     #: the reset repair alone.
     untracked: int = 0
-    #: False when ``git status`` failed, so ``dirty`` and ``untracked`` are unknown.
-    status_read: bool = True
+    #: The first local read that failed and why, empty when all worked. The field
+    #: it feeds then holds a default, not a measurement.
+    unread: str = ""
     #: Why ``git fetch`` failed, empty when it worked. ``ahead``, ``behind`` and
     #: ``unpushed`` then describe a remote ref of unknown age.
     fetch_error: str = ""
@@ -134,9 +135,10 @@ def plan_sync(state: RepoState) -> SyncPlan:
     """Decide the safe action from a repo's state.
 
     Order matters: the gates that are reliable even on a shallow clone (missing
-    checkout, failed fetch, tracked changes, wrong branch) come first; then a shallow
-    clone is sent to unshallow-then-ff because its ahead/behind counts can't be trusted yet;
-    only on a full clone do we act on the ahead/behind counts.
+    checkout, failed fetch, failed local read, tracked changes, wrong branch) come
+    first; then a shallow clone is sent to unshallow-then-ff because its ahead/behind
+    counts can't be trusted yet; only on a full clone do we act on the ahead/behind
+    counts.
     """
     rid = state.repo_id
     if not state.present:
@@ -149,8 +151,8 @@ def plan_sync(state: RepoState) -> SyncPlan:
             ACTION_UNFETCHED,
             f"git fetch of origin/{state.target_branch} failed: {state.fetch_error}",
         )
-    if not state.status_read:
-        return SyncPlan(rid, ACTION_UNREADABLE, "git status failed — changes unknown")
+    if state.unread:
+        return SyncPlan(rid, ACTION_UNREADABLE, state.unread)
     if state.dirty > 0:
         return _skip(state, f"{state.dirty} uncommitted change(s) — left untouched")
     if not state.on_target:
@@ -228,8 +230,10 @@ def gather_state(
     if not Path(path, ".git").exists():
         return absent
 
-    shallow = _git(runner, path, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
-    current = _git(runner, path, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    depth = _git(runner, path, "rev-parse", "--is-shallow-repository")
+    shallow = depth.stdout.strip() == "true"
+    branch = _git(runner, path, "rev-parse", "--abbrev-ref", "HEAD")
+    current = branch.stdout.strip()
 
     _git(runner, path, "remote", "set-head", "origin", "--auto")
     head = _git(runner, path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
@@ -251,9 +255,17 @@ def gather_state(
     # branch's tip therefore scores zero, which is exactly the lossless case.
     unpushed_out = _git(runner, path, "rev-list", "--count", current, "--not", "--remotes")
     unpushed = int(unpushed_out.stdout.strip() or 0) if _ok(unpushed_out) else ahead
+    # A failed unpushed count needs no entry: it falls back to ``ahead``, which skips.
+    reads = {
+        "git rev-parse --is-shallow-repository": depth,
+        "git rev-parse --abbrev-ref": branch,
+        "git status": status,
+        "git rev-list --left-right": counts,
+    }
+    unread = [f"{name} failed: {_why(read)}" for name, read in reads.items() if not _ok(read)]
     return RepoState(
         repo_id, True, shallow, current, default, ahead, behind, dirty, unpushed, untracked,
-        status_read=_ok(status), fetch_error="" if _ok(fetch) else _why(fetch),
+        unread=unread[0] if unread else "", fetch_error="" if _ok(fetch) else _why(fetch),
     )
 
 
@@ -288,8 +300,7 @@ def apply_plan(
     if plan.action == "unshallow_ff":
         unshallow = _git(runner, path, "fetch", "--unshallow")
         if not _ok(unshallow):
-            # Already complete (or no shallow boundary) — fall through to ff.
-            pass
+            return (ACTION_FAILED, f"unshallow failed: {_why(unshallow)}")
         refusal, note = _fast_forward(path, runner, target_branch)
         return (refusal or plan.action, note)
     if plan.action == "reset":
@@ -308,6 +319,9 @@ def _ignored_in_the_way(path: str, runner: Runner, branch: str) -> tuple[str, st
     Returns (refusal, note), the refusal empty when none is in the way. An ignored
     file is lost when an added file takes its path, when an added file replaces a
     directory above it, or when it stands where an added file needs a directory.
+
+    Git lists a nested repository or worktree as its directory alone and never
+    names the files inside, so an added path anywhere under one is refused.
     """
     diff = _git(
         runner, path, "diff-tree", "-r", "-z", "--name-only", "--no-renames",
@@ -318,14 +332,24 @@ def _ignored_in_the_way(path: str, runner: Runner, branch: str) -> tuple[str, st
     added = {name for name in diff.stdout.split("\0") if name}
     if not added:
         return ("", "")
-    listing = _git(runner, path, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
-    if not _ok(listing):
-        return (ACTION_UNREADABLE, f"could not list the ignored files: {_why(listing)}")
     taken = added.union(*map(_parents, added))
-    # A nested repository is listed as its directory alone, with a trailing slash.
-    ignored = [name.rstrip("/") for name in listing.stdout.split("\0") if name]
-    lost = [name for name in ignored if name in taken or added & _parents(name)]
-    return (ACTION_COLLISION, _collision_note("ignored", lost)) if lost else ("", "")
+    for kind, ignored_only in (("ignored", ["--ignored"]), ("nested repository", [])):
+        listing = _git(
+            runner, path, "ls-files", "-z", "--others", "--exclude-standard", *ignored_only
+        )
+        if not _ok(listing):
+            return (ACTION_UNREADABLE, f"could not list the {kind} files: {_why(listing)}")
+        # Only a nested repository ends in a slash. The second listing is read for
+        # those alone: git itself refuses to overwrite its other files.
+        names = [
+            name.rstrip("/")
+            for name in listing.stdout.split("\0")
+            if name and (ignored_only or name.endswith("/"))
+        ]
+        lost = [name for name in names if name in taken or added & _parents(name)]
+        if lost:
+            return (ACTION_COLLISION, _collision_note(kind, lost))
+    return ("", "")
 
 
 def _collision_note(kind: str, files: Sequence[str]) -> str:
@@ -431,8 +455,8 @@ def _render(results: list[tuple[SyncPlan, str]], *, apply: bool) -> str:
 
 
 def exit_code_for(plans: list[SyncPlan]) -> int:
-    """0 when every checkout was measured, 1 when git refused an action, 2 when
-    any could not be looked at. 2 outranks 1.
+    """0 when every checkout was measured, 1 when a planned action was refused, by
+    git or by this tool's own check, 2 when any could not be looked at. 2 outranks 1.
 
     The deliberate skips — tracked changes, unpushed commits, off-target branch — are
     *measured answers* and stay green. Reddening the nightly timer for those

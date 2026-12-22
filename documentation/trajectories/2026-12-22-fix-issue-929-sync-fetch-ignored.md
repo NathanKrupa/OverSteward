@@ -5,7 +5,7 @@ branch: fix/issue-929-sync-fetch-ignored
 issues:
   - oversteward#929
 session_kind: in-session-pickup
-reviewer: PENDING
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory — The checkout sweep stops at a failed fetch and at an ignored file in the way
@@ -20,9 +20,7 @@ git protects untracked files and not ignored ones (OS#929).
 
 The fetch's exit code is now read. A failure is its own outcome, `unfetched`,
 decided before every other gate, since a skip quotes the behind count and that
-count is stale too. A git command that outlives its timeout used to end the whole
-sweep with a traceback; it is now a failed command, so a hung fetch is
-`unfetched` as well.
+count is stale too.
 
 For ignored files the tool makes its own check before it moves a branch. It lists
 the paths the target adds and the ignored files on disk, and compares them in
@@ -35,6 +33,17 @@ in front of it does not count ignored files.
 Listing about 60,000 ignored files took a second in the two largest checkouts,
 and the listing runs only when something is added, so no narrowing was built.
 
+A git command that outlived its timeout used to end the whole sweep with a
+traceback. I turned a timeout into a failed command so that a hung fetch would be
+named, and the reviewer showed what else that did: a timed-out `rev-list` now
+printed `already current`, where before it had been loud. Every local read the
+plan depends on is now checked, and a failed unshallow is reported instead of
+falling through.
+
+The reviewer also found that git names a nested repository by its directory
+alone, so an ignored file inside one was still overwritten. An added path under a
+nested repository is now refused.
+
 ## What worked
 
 - [functional] Asking how else git destroys the file, not only the same-path case — a file replacing a directory and the reverse both lose it, and each needed its own fixture
@@ -42,6 +51,7 @@ and the listing runs only when something is added, so no narrowing was built.
 
 ## What didn't  (cost: small)
 
+- [design][minutes] Catching the timeout in the shared git helper silenced it for every caller, not only the fetch → remedy: when a shared helper stops raising, check that each caller reads its return code
 - [tooling][trivial] An edit script in a heredoc was refused because its text named a hard reset → remedy: make such edits with the file tools
 
 ## What was learned
@@ -54,5 +64,4 @@ and the listing runs only when something is added, so no narrowing was built.
 
 ## Open threads
 
-- `rev-list --left-right --count` failing after a good fetch still parses as 0 ahead, 0 behind, so it prints `already current`. A clone that tracks one branch and declares another as `primary_branch` would reach it.
 - A dry run plans the move without the ignored-file check, as it already did for an untracked collision.

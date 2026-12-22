@@ -245,3 +245,71 @@ def test_a_long_list_of_ignored_files_is_cut_and_counted(author, checkout):
     _, note = _sync(checkout)
 
     assert "cache.local/f4 and 3 more" in note and "f5" not in note
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_nested_repository_that_is_not_ignored_is_not_written_into(author, checkout, linked):
+    """Git lists only ``nested/``, so the ignored file inside is never named."""
+    _ignore(author, checkout, "*.local")
+    nested = checkout / "nested"
+    if linked:
+        _git(checkout, "worktree", "add", "--quiet", "--detach", str(nested))
+    else:
+        subprocess.run(["git", "init", "--quiet", str(nested)], check=True)
+    (nested / "mine.local").write_bytes(STRAY)
+    _publish_ignored(author, "nested/mine.local")
+
+    plan, note = _sync(checkout)
+
+    assert plan.action == sr.ACTION_COLLISION and "nested repository nested " in note
+    assert (nested / "mine.local").read_bytes() == STRAY
+
+
+def test_a_nested_repository_no_incoming_path_enters_blocks_nothing(author, checkout):
+    subprocess.run(["git", "init", "--quiet", str(checkout / "nested")], check=True)
+    (checkout / "stray.txt").write_bytes(STRAY)
+    _publish(author, "incoming.txt", "new\n")
+
+    assert _sync(checkout)[0].action == "ff"
+
+
+# --- a local read that failed ------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", [_R(returncode=128), subprocess.TimeoutExpired(["git"], 300)])
+@pytest.mark.parametrize(
+    "words",
+    ["--is-shallow-repository", "--abbrev-ref", "status", "--left-right"],
+)
+def test_a_local_read_that_failed_is_could_not_look(author, checkout, words, failure):
+    """Unread, each of these left a default that planned a skip, a move or ``current``."""
+    before = _git(checkout, "rev-parse", "HEAD")
+    _publish(author, "incoming.txt", "new\n")
+
+    def runner(cmd, **kw):
+        if words not in cmd:
+            return subprocess.run(cmd, **kw)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    plan, note = _sync(checkout, runner)
+
+    assert plan.action == sr.ACTION_UNREADABLE and words in note and "failed" in note
+    assert _git(checkout, "rev-parse", "HEAD") == before
+
+
+def test_an_unshallow_that_failed_moves_nothing_and_says_so(tmp_path, author, origin):
+    shallow = _clone(origin, tmp_path / "shallow", "--depth=1")
+    before = _git(shallow, "rev-parse", "HEAD")
+    _publish(author, "incoming.txt", "new\n")
+
+    def runner(cmd, **kw):
+        if "--unshallow" in cmd:
+            return _R(returncode=128, stderr="fatal: the remote hung up\n")
+        return subprocess.run(cmd, **kw)
+
+    plan, note = _sync(shallow, runner)
+
+    assert plan.action == sr.ACTION_FAILED and "unshallow failed: fatal: the remote" in note
+    assert _git(shallow, "rev-parse", "HEAD") == before
