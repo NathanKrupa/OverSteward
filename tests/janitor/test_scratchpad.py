@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -590,6 +591,74 @@ class TestAProcessWithheldForAMoment:
         assert outcome.exit_code == EXIT_OK, _render(outcome)
         assert len(pauses.taken) == 1, "a process that is gone is not waited for"
         assert not cand.exists()
+
+    @pytest.mark.skipif(
+        not sys.platform.startswith("linux") or os.getuid() == 0,
+        reason="needs Linux /proc and a non-root uid for the kernel to withhold fd",
+    )
+    def test_a_real_process_whose_fd_root_owns_for_a_moment_is_not_blind(self, tmp_path):
+        """The shape the kernel mostly gives: this uid's process, root's ``fd``."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        code = (
+            "import ctypes; libc = ctypes.CDLL(None)\n"
+            "for dumpable in (0, 1):\n"
+            "    libc.prctl(4, dumpable, 0, 0, 0); print('ready', flush=True); input()\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as child:
+
+            def _dumpable_again() -> None:
+                child.stdin.write("\n")
+                child.stdin.flush()
+                assert child.stdout.readline() == "ready\n"
+
+            assert child.stdout.readline() == "ready\n"
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            assert (proc / str(child.pid) / "fd").stat().st_uid == 0
+            pauses = _Pauses(1, _dumpable_again)
+            outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert len(pauses.taken) == 1 and not cand.exists()
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux /proc")
+    def test_a_real_process_that_exited_and_was_not_reaped_holds_nothing(self, tmp_path):
+        """The kernel refuses its ``fd`` for as long as its parent leaves it unreaped."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        pauses = _Pauses()
+        with subprocess.Popen([sys.executable, "-c", ""]) as child:
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            outcome = _run(root, proc, apply=True, pause=pauses)
+        assert outcome.exit_code == EXIT_OK, _render(outcome)
+        assert pauses.taken == [] and not cand.exists()
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux /proc")
+    def test_a_real_process_whose_first_thread_left_is_not_taken_for_exited(self, tmp_path):
+        """It reads as a zombie, and its other thread still holds the files."""
+        root, proc = _root(tmp_path), _proc(tmp_path)
+        cand = _cand(root)
+        code = (
+            "import ctypes, sys, threading\n"
+            "def stay():\n    print('ready', flush=True); sys.stdin.read()\n"
+            "threading.Thread(target=stay).start()\n"
+            "ctypes.CDLL(None).pthread_exit(None)\n"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as child:
+            assert child.stdout.readline() == "ready\n"
+            stat = Path(f"/proc/{child.pid}/stat")
+            deadline = time.monotonic() + 10
+            while stat.read_text().rpartition(")")[2].split()[0] != "Z":
+                assert time.monotonic() < deadline, "the first thread never left"
+                time.sleep(0.01)
+            (proc / str(child.pid)).symlink_to(f"/proc/{child.pid}")
+            outcome = _run(root, proc, apply=True)
+        assert outcome.exit_code == EXIT_FAILED
+        assert cand.is_dir() and f"pid {child.pid}" in _render(outcome)
 
     @pytest.mark.parametrize("who", ["a session manager", "another uid"])
     def test_one_tolerated_anyway_is_never_waited_for(self, tmp_path, who):

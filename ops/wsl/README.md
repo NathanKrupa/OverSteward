@@ -280,7 +280,8 @@ It refuses, and deletes nothing, when it cannot see:
   withheld process (above), or a running `claude` holding nothing under the
   root makes the scan blind: it exits **1**, naming the process. A process of
   this uid that withholds its files is first read again, up to five times a
-  tenth of a second apart, since one can be withheld for a moment only (OS#602);
+  tenth of a second apart, since one can be withheld for a moment only, and one
+  that has exited but was not reaped holds nothing (OS#602);
 - a dir it cannot list is `UNREADABLE`, kept, and exits **1**, as is a dir
   whose pre-delete `/proc` re-check went blind; a delete that stops partway is
   `PARTIAL` and exits **1**;

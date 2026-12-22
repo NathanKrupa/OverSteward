@@ -85,7 +85,7 @@ def _partition(argv: list[str]) -> tuple[list[Path], list[str]]:
     Two kinds of argument cannot. A path that is no file means the caller and this
     gate disagree about what is there. A file not named ``*.py`` may be good
     Python: pre-commit's ``types: [python]`` also passes a script it knows by its
-    shebang, but gaudi examines nothing without that suffix. Dropping either one
+    shebang, but gaudi examines no Python without that suffix. Dropping either one
     would report it clean, so both are refused.
     """
     checkable: list[Path] = []
@@ -95,7 +95,7 @@ def _partition(argv: list[str]) -> tuple[list[Path], list[str]]:
         if not path.is_file():
             unexaminable.append(f"{arg} — no such file")
         elif not arg.endswith(".py"):
-            unexaminable.append(f"{arg} — not named *.py, the only name gaudi reads")
+            unexaminable.append(f"{arg} — not named *.py, the only Python gaudi reads")
         else:
             checkable.append(path)
     return checkable, unexaminable

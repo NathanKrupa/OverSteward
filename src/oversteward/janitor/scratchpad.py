@@ -24,7 +24,8 @@ A candidate is pruned only when all of these hold:
   unseen; any other withheld process makes the scan blind. The first live run
   met processes withheld only for a moment, most likely mid-exec (OS#602; the
   cause is inferred, not measured), so such a process is read again up to
-  ``REREADS`` times, a short pause apart, before it counts as withheld.
+  ``REREADS`` times, a short pause apart, before it counts as withheld. One
+  that has exited holds nothing, reaped by its parent or not.
   It cannot see processes of other uids (root daemons,
   ``sudo``), processes in other WSL distros (Docker Desktop's containers), or
   Windows-side access over 9p.
@@ -373,8 +374,26 @@ class _Reading:
         return uid in (self.pid_owner, self.fd_owner) and None in (self.targets, self.mapped)
 
 
+def _exited(entry: Path) -> bool:
+    """Whether ``entry`` is a process that has exited and is only waiting to be reaped.
+
+    The kernel refuses its files for as long as its parent leaves it there, and it
+    holds none. A process whose first thread left while another runs has the same
+    state and still holds them, so the thread count decides between the two.
+    """
+    try:
+        stat_line = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    # The command name is in parentheses and may hold spaces or a ")".
+    fields = stat_line.rpartition(")")[2].split()
+    return fields[0] in ("Z", "X") and int(fields[17]) <= 1
+
+
 def _read(entry: Path) -> _Reading | None:
     """What ``entry`` holds, or None when the process has exited."""
+    if _exited(entry):
+        return None
     try:
         pid_owner, fd_owner = _owners(entry)
     except FileNotFoundError:

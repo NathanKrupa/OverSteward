@@ -126,7 +126,7 @@ class TestAPythonFileGaudiCannotRead:
     ):
         result = gate_over_raw_arguments.check(str(script))
         assert result.returncode == 2
-        assert f"{script} — not named *.py, the only name gaudi reads" in result.stderr
+        assert f"{script} — not named *.py, the only Python gaudi reads" in result.stderr
         assert "no such file" not in result.stderr and "Traceback" not in result.stderr
 
     def test_an_absent_file_and_a_directory_are_called_that(self, gate_over_raw_arguments):

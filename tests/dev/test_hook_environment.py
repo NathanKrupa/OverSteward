@@ -39,20 +39,27 @@ def _state(root: Path) -> dict[str, bytes]:
     }
 
 
-def _as_a_hook(root: Path, basetemp: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run pytest with the location variables a hook in ``root`` can export."""
-    inherited = {
-        "GIT_DIR": str(root / ".git"),
+def _locations(root: Path) -> dict[str, str]:
+    gitdir = root / ".git"
+    return {
+        "GIT_DIR": str(gitdir),
         "GIT_WORK_TREE": str(root),
-        "GIT_INDEX_FILE": str(root / ".git/index"),
+        "GIT_INDEX_FILE": str(gitdir / "index"),
+        "GIT_COMMON_DIR": str(gitdir),
+        "GIT_OBJECT_DIRECTORY": str(gitdir / "objects"),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(gitdir / "objects"),
     }
+
+
+def _as_a_hook(root: Path, basetemp: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run pytest with every variable that can point git at ``root``."""
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
         + [f"--basetemp={basetemp}", *args],
         cwd=TESTS.parent,
         capture_output=True,
         text=True,
-        env={**os.environ, **inherited},
+        env={**os.environ, **_locations(root)},
     )
 
 
@@ -63,6 +70,20 @@ def test_a_hooks_repository_is_untouched_by_the_scratch_repos(hooks_repo, tmp_pa
     assert done.returncode == 0, done.stdout[-3000:]
     assert " passed" in done.stdout
     assert _state(hooks_repo) == before
+
+
+def test_the_conftest_leaves_no_git_variable_of_any_name(hooks_repo) -> None:
+    code = (
+        "import os, runpy, sys; runpy.run_path(sys.argv[1]); "
+        "print(sorted(name for name in os.environ if name.startswith('GIT_')))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(TESTS / "conftest.py")],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **_locations(hooks_repo), "GIT_PREFIX": "tests/"},
+    )
+    assert (done.stdout, done.stderr) == ("[]\n", "")
 
 
 def test_the_variables_are_gone_before_a_module_is_collected(hooks_repo, tmp_path) -> None:

@@ -11,8 +11,8 @@ replaced a worktree's index, and the next commit deleted most of ``master``
 
 It runs at import, before any test module, because some modules call git while
 they are collected and no fixture runs that early. ``shared/scripts/dev/`` is
-not under this file: its test files are deployed to other repos and each clears
-the variables itself.
+not under this file: its test files are deployed to other repos, and only the ones
+that build repositories clear the variables, each for itself.
 """
 
 from __future__ import annotations
