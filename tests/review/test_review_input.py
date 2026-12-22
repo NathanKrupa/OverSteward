@@ -21,6 +21,7 @@ from oversteward.review_input import (
     VISIBILITY_UNREAD,
     AssembledInput,
     CouldNotLookError,
+    UnusableInputError,
     RoundCapError,
     Section,
     assemble,
@@ -546,7 +547,8 @@ class TestSection:
 
 
 _BLOCK_VERDICT = (
-    "```reviewer-verdict\nverdict: BLOCK\nfindings: 2\ntokens: 1\n```\n1. [hole] x — y\n"
+    "```reviewer-verdict\nverdict: BLOCK\nfindings: 2\ntokens: 1\n```\n"
+    "1. [hole] x — y\n2. [pin] z — w\n"
 )
 _PASS_VERDICT = "```reviewer-verdict\nverdict: PASS\nfindings: 0\ntokens: 1\n```\n"
 
@@ -651,6 +653,65 @@ class TestARoundIsBookkeptNotAssumed:
 
         assert [section.name for section in assembled.sections] == list(SECTION_ORDER)
         assert SECTION_ORDER[-1] == PREVIOUS_VERDICT_SECTION
+
+
+class TestAPreviousVerdictCarriesItsFindings:
+    """OS#531: a re-review handed a count and no list has nothing to verify."""
+
+    FENCE_ONLY = "```reviewer-verdict\nverdict: BLOCK\nfindings: 3\ntokens: 1\n```\n"
+
+    @pytest.mark.parametrize(
+        ("listed", "count"),
+        [
+            ("", 0),
+            ("1. [hole] x\n2. [pin] y\n", 2),
+            ("1. Ran the suite.\n2. Ran the mutants.\n3. Tore the copy down.\n", 0),
+        ],
+    )
+    def test_fewer_findings_than_the_fence_claims_is_refused_by_name(self, listed, count):
+        with pytest.raises(
+            UnusableInputError, match=rf"claims findings: 3 but lists {count} numbered"
+        ):
+            _assemble(round_number=2, previous_verdict=self.FENCE_ONLY + listed)
+
+    def test_a_passing_verdict_is_held_to_its_count_too(self):
+        fence = self.FENCE_ONLY.replace("BLOCK", "PASS-WITH-FINDINGS")
+        with pytest.raises(UnusableInputError, match="lists 0 numbered"):
+            _assemble(round_number=2, since="abc123", previous_verdict=fence)
+
+    def test_the_whole_list_assembles_and_reaches_the_reviewer(self):
+        listed = "1. [hole] first\n2. [pin] second\n3. [doc] third\n"
+        rendered = render(_assemble(round_number=2, previous_verdict=self.FENCE_ONLY + listed))
+        assert listed in rendered
+
+    def test_more_entries_than_the_count_is_not_a_missing_list(self):
+        listed = "".join(f"{n}. [pin] x\n" for n in range(1, 5))
+        assert _assemble(round_number=2, previous_verdict=self.FENCE_ONLY + listed)
+
+
+class TestAnEmptySectionIsItsOwnState:
+    """OS#531: "the file is blank" is neither measured nor could-not-look."""
+
+    def test_a_blank_input_is_not_reported_as_measured(self):
+        document = render(_assemble(collector=_Collector(claude_md=" \n")))
+        header = _header(document)
+        assert "EMPTY INPUTS: repo-doctrine" in header
+        assert "Every input above was measured." not in header
+        assert "UNMEASURED INPUTS" not in header
+
+    def test_a_blank_input_exits_two(self):
+        assembled = _assemble(collector=_Collector(claude_md=""))
+        assert assembled.empty == ("repo-doctrine",)
+        assert assembled.unmeasured == ()
+        assert exit_code_for(assembled) == EXIT_COULD_NOT_LOOK
+
+    def test_an_unavailable_input_is_unmeasured_and_not_also_empty(self):
+        assembled = _assemble(collector=_Collector(claude_md=None))
+        assert assembled.empty == ()
+        assert assembled.unmeasured == ("repo-doctrine",)
+
+    def test_a_full_assembly_has_no_empty_section(self):
+        assert _assemble().empty == ()
 
 
 _PASS_WITH_FINDINGS_VERDICT = (

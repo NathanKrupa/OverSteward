@@ -230,6 +230,47 @@ class TestTheRoundIsCountedByTheLedgerAndCappedByTheScript:
         assert "review-input:" in result.stderr and "could not be read" in result.stderr
         assert "Traceback" not in result.stderr
 
+    def test_a_verdict_claiming_findings_it_does_not_list_exits_two_and_is_not_a_round(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        _assemble_with(repo_deleting_a_test, tmp_path / "r1.md")
+        before = (repo_deleting_a_test / ".review-rounds").read_text(encoding="utf-8")
+        fence_only = repo_deleting_a_test / ".review-verdict.md"
+        fence_only.write_text(BLOCK_VERDICT.split("1. [hole]")[0], encoding="utf-8")
+
+        result = _re_review(repo_deleting_a_test, tmp_path / "r2.md", fence_only)
+
+        assert result.returncode == EXIT_COULD_NOT_LOOK
+        assert "claims findings: 1 but lists 0 numbered" in result.stderr
+        assert "Traceback" not in result.stderr and "measured" not in result.stderr
+        assert not (tmp_path / "r2.md").exists()
+        assert (repo_deleting_a_test / ".review-rounds").read_text(encoding="utf-8") == before
+
+    def test_an_annotated_token_line_assembles_as_a_previous_verdict(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        _assemble_with(repo_deleting_a_test, tmp_path / "r1.md")
+        verdict = repo_deleting_a_test / ".review-verdict.md"
+        verdict.write_text(
+            BLOCK_VERDICT.replace("tokens: 1", "tokens: unknown (self-estimate ~75000)"),
+            encoding="utf-8",
+        )
+
+        result = _re_review(repo_deleting_a_test, tmp_path / "r2.md", verdict)
+
+        assert result.returncode == 0, result.stderr
+
+    def test_an_empty_doctrine_file_is_never_reported_as_measured(
+        self, repo_deleting_a_test, tmp_path
+    ):
+        (repo_deleting_a_test / "CLAUDE.md").write_text("", encoding="utf-8")
+
+        result = _assemble_with(repo_deleting_a_test, tmp_path / "r1.md")
+
+        assert result.returncode == EXIT_COULD_NOT_LOOK
+        assert "EMPTY: repo-doctrine" in result.stderr
+        assert "inputs measured" not in result.stderr
+
     def test_a_verdict_file_outside_the_checkout_is_refused(self, repo_deleting_a_test, tmp_path):
         _assemble_with(repo_deleting_a_test, tmp_path / "r1.md")
         outside = tmp_path / "elsewhere.md"

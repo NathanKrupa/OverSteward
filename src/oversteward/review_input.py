@@ -32,8 +32,10 @@ from typing import Protocol
 
 from oversteward.review_verdict import (
     BLOCK,
+    BRIEF,
     MalformedVerdictError,
     MissingVerdictError,
+    numbered_findings,
     parse_verdict,
 )
 
@@ -127,6 +129,10 @@ class CouldNotLookError(RuntimeError):
     """A required input was unavailable, so no review input can honestly be built."""
 
 
+class UnusableInputError(CouldNotLookError):
+    """An input was supplied but holds nothing the review can use; the assembler exits 2."""
+
+
 class RoundCapError(RuntimeError):
     """The change has used its review rounds; the loop stops here unless overridden."""
 
@@ -144,11 +150,16 @@ class Section:
     reason: str = ""
 
     @property
+    def empty(self) -> bool:
+        """The probe answered, and its answer was blank — not measured, and not unavailable."""
+        return self.measured and not self.body.strip()
+
+    @property
     def rendered_body(self) -> str:
         """The body, or an explicit statement of absence — never a blank that reads as clean."""
         if not self.measured:
             return f"{COULD_NOT_LOOK}\n\n{self.reason}" if self.reason else COULD_NOT_LOOK
-        return self.body if self.body.strip() else "(empty — the probe answered with nothing)"
+        return "(empty — the probe answered with nothing)" if self.empty else self.body
 
 
 @dataclass(frozen=True)
@@ -172,6 +183,10 @@ class AssembledInput:
     @property
     def unmeasured(self) -> tuple[str, ...]:
         return tuple(section.name for section in self.sections if not section.measured)
+
+    @property
+    def empty(self) -> tuple[str, ...]:
+        return tuple(section.name for section in self.sections if section.empty)
 
 
 class Collector(Protocol):
@@ -274,17 +289,24 @@ def _previous_verdict_section(
             "see what the last round found re-derives it at full price."
         )
     # The file is the operator's, so it is the one input a caller could
-    # compose. It must at least BE a verdict — a well-formed block whose
-    # findings count the parser checks for consistency. What it cannot prove
-    # is that the block is the whole of what the reviewer said; the PR body
-    # carries every round's block, and the gate reads that.
+    # compose. It must be a well-formed verdict that lists the findings it
+    # counts. What this cannot prove is that the listed findings are the
+    # reviewer's own words.
     try:
         parsed = parse_verdict(previous_verdict)
     except (MissingVerdictError, MalformedVerdictError) as exc:
         raise CouldNotLookError(
-            f"--previous-verdict is not a reviewer verdict: {exc}. Pass the file holding the "
+            f"--previous-verdict is not a reviewer verdict: {exc} Pass the file holding the "
             "last round's ```reviewer-verdict block and its findings, verbatim."
         ) from exc
+    listed = numbered_findings(previous_verdict)
+    if listed < parsed.findings:
+        raise UnusableInputError(
+            f"--previous-verdict claims findings: {parsed.findings} but lists {listed} numbered "
+            "finding(s), so the re-review would have nothing to verify the rest against. Pass the "
+            "reviewer's whole answer, verbatim: the ```reviewer-verdict block and every finding, "
+            f"each opening `N. [hole|defect|pin|doc]` ({BRIEF} § Your output)."
+        )
     if parsed.verdict == BLOCK:
         return Section(name=PREVIOUS_VERDICT_SECTION, body=previous_verdict, measured=True)
     # A passing verdict certifies the SHA it read. A commit after it that the
@@ -669,8 +691,8 @@ def _visibility_lines(visibility: str | None) -> list[str]:
 
 
 def exit_code_for(assembled: AssembledInput) -> int:
-    """0 when every input was measured, 2 when any could only be guessed at."""
-    return EXIT_COULD_NOT_LOOK if assembled.unmeasured else EXIT_OK
+    """0 when every input was measured, 2 when any was unavailable or blank."""
+    return EXIT_COULD_NOT_LOOK if assembled.unmeasured or assembled.empty else EXIT_OK
 
 
 def render(assembled: AssembledInput) -> str:
@@ -704,7 +726,13 @@ def render(assembled: AssembledInput) -> str:
             "At least one input could not be gathered. Say so in the verdict block; "
             "do not review as if it were clean."
         )
-    else:
+    if assembled.empty:
+        header.append(f"EMPTY INPUTS: {', '.join(assembled.empty)}")
+        header.append(
+            "The probe answered with nothing at all. Say so in your findings; "
+            "a blank input is not a clean one."
+        )
+    if not unmeasured and not assembled.empty:
         header.append("Every input above was measured.")
     parts = ["\n".join(header)]
     for section in assembled.sections:

@@ -281,8 +281,10 @@ tokens: 44900
 - `verdict` — one of `BLOCK`, `PASS-WITH-FINDINGS`, `PASS`.
 - `findings` — the count. **`PASS` means zero**; `PASS-WITH-FINDINGS` means at
   least one; `BLOCK` means at least one. An inconsistent block is rejected by
-  `scripts/lint/require_review_verdict.py`.
-- `tokens` — your token cost, or `unknown`. It funds the 4-week
+  `scripts/lint/require_review_verdict.py`, and the assembler refuses it as a
+  previous verdict.
+- `tokens` — your token cost as a whole number, or `unknown`, or
+  `unknown (<note>)` when you have an estimate. Nothing else parses. It funds the 4-week
   cost comparison against the ratchet (OS#428 § Instrumentation); do not omit it
   as a matter of course. The operator records the harness's own count beside it
   in the PR body — on GS#2540 the self-report ran 40% under the harness.
@@ -293,6 +295,10 @@ Then, for each finding:
 N. [hole|defect|pin|doc] `<path>:<line>` — <what is wrong, in one sentence>
    proof: <the mutation or command that demonstrates it, and what it printed>
 ```
+
+Keep the number and the bracketed class on the entry's first line. The assembler
+counts those entries, and refuses a previous verdict that lists fewer than its
+`findings:` line claims.
 
 **Every finding carries a proof.** A finding without a command or mutation
 behind it is a suspicion, and suspicions are how a reviewer becomes a taste
@@ -335,9 +341,9 @@ text beneath it), is where that shows.
 - **A `BLOCK` gets one re-review, on the delta.** The author fixes, then
   assembles with `--since <the sha you reviewed> --previous-verdict <the file
   holding your verdict block and findings, verbatim>`; the round number comes
-  from the ledger. The assembler checks the file is a well-formed verdict,
-  but it cannot check that the file is *all* you said, so compare its findings count with your own
-  memory of the round if anything reads short. You read the fix commits and the
+  from the ledger. The assembler checks the file is a well-formed verdict that
+  lists as many numbered findings as it claims; it cannot check that they are
+  worded as the last round wrote them, so say so if one reads short. You read the fix commits and the
   whole test files: confirm each `hole` is closed by running its pin red against
   the reviewed commit and green now, then look at what the fixes touched. Do not
   re-derive round 1.

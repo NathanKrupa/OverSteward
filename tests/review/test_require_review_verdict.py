@@ -63,6 +63,24 @@ def test_gate_exit_code_for_fixture(name: str, expected: int) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("tokens", "expected"),
+    [("unknown (self-estimate ~75000)", 0), ("unknown ~75000", 1), ("n/a", 1)],
+)
+def test_the_gate_reads_the_token_line_as_the_assembler_does(
+    tmp_path: Path, tokens: str, expected: int
+) -> None:
+    """OS#655: a verdict the assembler takes as a previous one passes the gate unedited."""
+    body = (FIXTURES / "pass.md").read_text(encoding="utf-8")
+    assert body.count("tokens: 38400") == 1
+    (tmp_path / "body.md").write_text(
+        body.replace("tokens: 38400", f"tokens: {tokens}"), encoding="utf-8"
+    )
+    result = _run("--body-file", str(tmp_path / "body.md"))
+    assert result.returncode == expected, result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_a_failing_fixture_names_what_is_wrong_rather_than_exiting_quietly() -> None:
     result = _run("--body-file", str(FIXTURES / "missing.md"))
     assert "reviewer-verdict" in result.stderr

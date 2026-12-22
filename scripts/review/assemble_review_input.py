@@ -15,9 +15,11 @@ Exit codes are three-valued (`pr-workflow.md` § Inert controls):
 
 * ``0`` — every input measured. Safe to review.
 * ``1`` — usage: no diff to review, no base ref, no recorded decision on the issue.
-* ``2`` — could not look: an input was unavailable. The document is still written
-  (with the gap named in its header), because a reviewer told "gaudi did not run"
-  is useful and a reviewer silently handed no findings is not.
+* ``2`` — could not look: an input was unavailable or blank. The document is still
+  written (with the gap named in its header), because a reviewer told "gaudi did
+  not run" is useful and a reviewer silently handed no findings is not. The one
+  exception is a ``--previous-verdict`` file listing fewer findings than its fence
+  claims: nothing is written, because a re-review has nothing to verify.
 """
 
 from __future__ import annotations
@@ -38,11 +40,14 @@ sys.path.insert(  # noqa: STRUCT-010
 
 from oversteward.review_collector import ShellCollector
 from oversteward.review_input import (
+    EXIT_COULD_NOT_LOOK,
+    EXIT_OK,
     EXIT_USAGE,
     MAX_ROUNDS,
     ROUND_LEDGER,
     CouldNotLookError,
     RoundCapError,
+    UnusableInputError,
     assemble,
     derive_round,
     exit_code_for,
@@ -81,7 +86,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--previous-verdict",
         default=None,
-        help="re-review only: file inside the reviewed checkout holding the last round's verdict block and findings",
+        help="re-review only: file inside the reviewed checkout holding the last round's verdict block and numbered findings, both verbatim",
     )
     parser.add_argument(
         "--override-cap",
@@ -146,6 +151,9 @@ def main(argv: list[str]) -> int:
             previous_verdict=previous_verdict,
             cap_override=args.override_cap,
         )
+    except UnusableInputError as exc:
+        sys.stderr.write(f"{GATE} {exc}\n")
+        return EXIT_COULD_NOT_LOOK
     except (CouldNotLookError, RoundCapError) as exc:
         sys.stderr.write(f"{GATE} {exc}\n")
         return EXIT_USAGE
@@ -182,7 +190,11 @@ def main(argv: list[str]) -> int:
             f"{GATE} UNMEASURED: {', '.join(assembled.unmeasured)} — "
             "the reviewer must be told, not handed a clean-looking blank.\n"
         )
-    else:
+    if assembled.empty:
+        sys.stderr.write(
+            f"{GATE} EMPTY: {', '.join(assembled.empty)} — the probe answered with nothing.\n"
+        )
+    if code == EXIT_OK:
         sys.stderr.write(f"{GATE} all {len(assembled.sections)} inputs measured.\n")
     return code
 
