@@ -7,6 +7,7 @@ issues:
   - oversteward#652
 session_kind: in-session-pickup
 duration: "1h"
+reviewer: PASS-WITH-FINDINGS findings=3 tokens=unknown
 ---
 
 # Trajectory: the gaudi that reads a review's files is the reviewed checkout's own
