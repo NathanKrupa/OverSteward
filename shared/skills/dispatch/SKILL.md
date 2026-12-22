@@ -370,6 +370,8 @@ When Nathan wants several issues worked in one go, do NOT fire several backgroun
 1. **One issue per repo per batch.** The playbook's step-1 concurrency rule refuses to race a second agent PR on the same repo. So a batch targets *distinct* repos (e.g. GS #150 + AG #123 + WP #37), or sequences same-repo issues one after another. Do not put two grantspider issues in the same parallel batch.
 2. **Keep batches small (2–4).** Each agent maintains its own context window, so N agents burn Max quota ~N× faster. A runaway fan-out can torch a 5-hour window in one sitting. Small, deliberate batches over autopilot drains — Nathan is on a fixed envelope.
 
+Each agent's prompt in the `Workflow` is the full §3 brief for its issue, its own scratch directory `<scratchpad>/<repo>-<issue>/` included: these agents run at the same time in one scratchpad.
+
 Run each issue through its full preflight (§2) before adding it to the batch; a Workflow stage that fails preflight drops that issue and continues with the rest. Each agent follows the same playbook (its own worktree isolation, its own structured report). Relay a compact per-issue summary table when the batch returns.
 
 ## Limitations

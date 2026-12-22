@@ -263,7 +263,10 @@ Then:
 - **`BLOCK` means do not open the PR.** Fix every `hole`, then re-assemble
   **on the delta** — `--since <the sha the reviewer read> --previous-verdict
   <file holding its verdict block and findings, verbatim>` — and launch the
-  reviewer again with `--round <N>`, which writes `.review-round-<N>.json`.
+  reviewer again. The launch, the wait and the step 4 file names all take the
+  new round: `--round <N>` on both commands, `.review-round-<N>.json` and
+  `.review-verdict-<N>.md` in the capture and its check. A wait left on
+  `--round 1` returns at once, on round 1's finished launch.
   The assembler counts rounds in `.review-rounds` beside its output and
   checks the file is a well-formed verdict. The loop is three rounds:
   each `BLOCK` earns one re-review on the delta, and a *third* `BLOCK` on the

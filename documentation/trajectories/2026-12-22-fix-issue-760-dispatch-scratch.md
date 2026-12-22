@@ -12,6 +12,7 @@ issues:
   - oversteward#747
   - oversteward#605
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown
 ---
 
 # Trajectory — Every dispatch card launches and waits through one script, in its own scratch directory
@@ -46,6 +47,7 @@ leaving it out is what launches in the background. It now gives the value.
 ## What didn't  (cost: small)
 
 - [tooling][small] A regex with a careless alternative swallowed half a section out of eight cards → remedy: the pinned-text tests went red at once, and the cards were rebuilt from the commit
+- [process][small] The review found that a later round's launch moved to its own number and its wait did not, so the wait would have ended on round 1's launch → remedy: the cards name every place the round goes, and a test pins it
 
 ## What was learned
 

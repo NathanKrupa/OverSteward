@@ -347,7 +347,7 @@ MUTATION_STAYS_HOME = (
     " not inside"
 )
 #: A file placed directly at the scratchpad's root, or in `/tmp`, by a dispatch document.
-SHARED_SCRATCH_FILE = re.compile(r"(?<![\w`])/tmp/[\w<]|<scratchpad>/[\w<>.-]+[\s`)]")
+SHARED_SCRATCH_FILE = re.compile(r"(?<!\w)/tmp/[\w<]|<scratchpad>/[\w<>.-]+[\s`)]")
 
 
 @pytest.mark.parametrize(
@@ -359,7 +359,10 @@ def test_every_dispatch_document_gives_the_agent_its_own_scratch_directory(doc: 
     assert not SHARED_SCRATCH_FILE.findall(prose), f"{doc.name} writes where siblings write"
 
 
-@pytest.mark.parametrize("text", ["> /tmp/after.json )", "tee <scratchpad>/verify.txt `x`"])
+@pytest.mark.parametrize(
+    "text",
+    ["> /tmp/after.json )", "in `/tmp/after.json`", "tee <scratchpad>/verify.txt `x`"],
+)
 def test_a_scratch_file_siblings_would_share_is_found(text: str) -> None:
     assert SHARED_SCRATCH_FILE.search(text)
 
@@ -372,6 +375,20 @@ def test_a_scratch_file_siblings_would_share_is_found(text: str) -> None:
 def test_a_mutation_script_is_held_to_its_own_worktree(doc: Path) -> None:
     prose = _unwrapped(doc.read_text(encoding="utf-8"))
     assert MUTATION_STAYS_HOME in prose, f"{doc.name} lets a mutation script write anywhere"
+
+
+def test_the_reviewer_and_the_watcher_keep_their_files_off_the_shared_root() -> None:
+    reviewer = _unwrapped((CANONICAL_DIR / "adversarial-reviewer.md").read_text(encoding="utf-8"))
+    assert "named after `<D>.review`, never at its root" in reviewer
+    watch = (CANONICAL_DIR / "watch.md").read_text(encoding="utf-8")
+    ledgers = re.findall(r"scratchpad/(\S+\.jsonl)", watch)
+    assert ledgers and all("/" in ledger for ledger in ledgers), ledgers
+
+
+def test_the_batch_section_hands_each_parallel_agent_its_own_scratch_directory() -> None:
+    skill = DISPATCH_DOCS[1].read_text(encoding="utf-8")
+    batch = skill[skill.index("## Batch mode") : skill.index("## Limitations")]
+    assert "is the full §3 brief for its issue" in batch and OWN_SCRATCH_DIRECTORY in batch
 
 
 def test_the_dispatch_brief_carries_the_scratch_path_and_an_explicit_foreground_flag() -> None:
@@ -1089,6 +1106,22 @@ def _live_commands(text: str) -> list[str]:
     ]
 
 
+#: A relaunch or a later round is where a wait left on the first launch's flags
+#: ends at once, on that launch's finished record (OS#868).
+LATER_LAUNCHES = (
+    "adding `--relaunch` to the step 3 launch and wait",
+    "`--round <N>` on both commands, `.review-round-<N>.json` and `.review-verdict-<N>.md` in the"
+    " capture and its check",
+)
+
+
+@pytest.mark.parametrize("card", _dev_cards(), ids=_card_id)
+def test_every_dev_card_moves_the_wait_with_each_later_launch(card: Path) -> None:
+    prose = _unwrapped(card.read_text(encoding="utf-8"))
+    missing = [phrase for phrase in LATER_LAUNCHES if phrase not in prose]
+    assert not missing, f"{_card_id(card)} leaves the wait on an earlier launch: {missing}"
+
+
 @pytest.mark.parametrize("card", _dev_cards(), ids=_card_id)
 def test_every_dev_card_launches_waits_and_captures_in_that_order(card: Path) -> None:
     """A hand-written launch leaves no run record, so nothing could tell its end from another's."""
@@ -1563,10 +1596,14 @@ WAIT_DOCTRINE_DOCUMENTS = _dev_cards() + [
 ]
 
 
-#: A wait written as a command: on a process name, or on a file with no deadline.
-#: Neither may appear anywhere an agent is told what to run, a refusal's advice
-#: included, since a rule against a shape is inert beside a line prescribing it.
-FORBIDDEN_WAIT = re.compile(r"\bpgrep\b|\buntil\s+(?:\[|test\b)|until-loop")
+#: The common spellings of a wait on a process name, or on a file with no
+#: deadline. It is a list of known shapes, not a proof that no other wait is
+#: unbounded. None may appear where an agent is told what to run, a refusal's
+#: advice included: a rule against a shape is inert beside a line prescribing it.
+FORBIDDEN_WAIT = re.compile(
+    r"\bpgrep\b|\bps\s+[^|\n]*\|\s*grep\b"
+    r"|\b(?:until|while)\s+(?:!\s*)?(?:\[|test\b)|until-loop"
+)
 WAIT_ADVICE = [
     *sorted((REPO_ROOT / "shared" / "agents").glob("*.md")),
     *sorted((REPO_ROOT / "shared" / "skills").rglob("*.md")),
@@ -1580,7 +1617,10 @@ WAIT_ADVICE = [
     "text",
     [
         'while pgrep -f "make verify"; do sleep 5; done',
+        "while ps aux | grep -q reviewer; do sleep 5; done",
         "until [ -f $W/.review-round-1.rc ]; do sleep 20; done",
+        "while [ ! -f $W/x.done ]; do sleep 20; done",
+        "while ! test -f $W/x.done; do sleep 20; done",
         "a `run_in_background` until-loop with `sleep` inside it",
     ],
 )
