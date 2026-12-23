@@ -24,8 +24,11 @@ may claim. The doctor asks it and derives none itself, so the rule has one sourc
 A tree outside the home never claims its bare name.
 
 The same over-claim existed inside the home. `ci-lock`'s database ends with
-`_lock`, so tearing down a worktree named `lock` dropped it. Each name now goes to
-the live worktree that accounts for the most of it.
+`_lock`, so tearing down a worktree named `lock` dropped it. A database now belongs to
+a worktree when its name is exactly what that worktree derives on the repo's own
+stem, or when no other live worktree matches it. The doctor cannot know a second
+stem, so there a name two live worktrees match is left standing and said aloud, and
+the teardown of the last of them drops it.
 
 A worktree outside the home that made its database before this change still uses
 the bare name. Nothing claims that name now, so teardown leaves it; `sweep` keeps
@@ -38,11 +41,12 @@ it, and says why, while the tree stands, and calls it an orphan afterwards.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
+- [design][hours] The first rule gave a contested name to the longest match, and the reviewer showed it wrong in both directions: `test-lock` matches more of `repo_test_lock` than `lock`, its owner, does → remedy: settle on what is known exactly, and leave the rest rather than rank guesses.
 - [design][minutes] The first draft kept the former name in `sweep` but not in `teardown`, so a home worktree whose name ends the former name would still have dropped it → remedy: list every verb that destroys before calling a keep rule done.
 
 ## What was learned
 
-- [design] An ownership test by suffix needs every other claimant in hand, because one suffix can end another → promote: none
+- [design] A tiebreak between two matches is still a guess; before a drop, a tie should stop it → promote: none
 
 ## Tools
 
@@ -51,5 +55,5 @@ it, and says why, while the tree stands, and calls it an orphan afterwards.
 ## Open threads
 
 - `/home/natha/grantspider-crawl` stands outside the home. A report-only sweep found no database under its name, so the change costs it nothing; one it makes later carries the digest.
-- Two home worktrees whose names differ only in punctuation still fold to one database name.
+- Two home worktrees whose names differ only in punctuation still fold to one database name. While both stand, neither teardown drops it.
 - The pair reaches other repos by sow; until then a doctor run from OverSteward over a repo with an older `worktree_db.py` leaves an out-of-home database standing rather than dropping it.

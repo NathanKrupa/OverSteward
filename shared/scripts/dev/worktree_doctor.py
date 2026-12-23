@@ -543,7 +543,8 @@ class Ownership:
 
     ``worktree_db.owned_suffixes`` says which of them apply, so matching on the suffix finds
     every database it owns with no per-repo knowledge at all — on this
-    checkout's own bench. Anywhere else the ``_<slug>`` suffix is no evidence:
+    checkout's own bench. A match is a claim, not yet ownership: another live
+    worktree can match the same name, and :func:`_settled` decides. Anywhere else the ``_<slug>`` suffix is no evidence:
     another repo's worktree of the same name derives it too. So the suffix is
     only ever matched against a container :func:`bench_checkout` places in this
     checkout (OS#480).
@@ -554,14 +555,10 @@ class Ownership:
     #: The suffixes ``worktree_db.derive`` can append for this worktree.
     suffixes: tuple[str, ...] = ()
 
-    def match(self, database: str) -> int:
-        """How much of ``database`` this claim accounts for, in characters; 0 is no claim."""
+    def matches(self, database: str) -> bool:
         if self.exact is not None:
-            return len(database) if database == self.exact else 0
-        return max((len(s) for s in self.suffixes if database.endswith(s)), default=0)
-
-    def owns(self, database: str) -> bool:
-        return self.match(database) > 0
+            return database == self.exact
+        return any(database.endswith(suffix) for suffix in self.suffixes)
 
 
 #: A tree with no worktree-owned databases at all: a primary checkout, or a repo
@@ -710,20 +707,16 @@ def checkout_of(worktree: Path) -> Path:
     return owner.resolve()
 
 
-def _live_claims(home: Path) -> list[Ownership]:
-    """What every worktree of ``home`` claims, so a suffix two of them share can be settled.
+@dataclass(frozen=True)
+class Holdings:
+    """What a teardown drops, and what it matched and leaves standing, each with the reason."""
 
-    A tree outside the home counts with its former name too: an older
-    ``worktree_db.py`` may have made its database under it.
-    """
-    module = require_worktree_db()
-    _, linked = live_worktrees(home)
-    trees = [_live_tree(module, path, home) for path in linked]
-    return [Ownership(suffixes=(*tree.ownership.suffixes, tree.former)) for tree in trees]
+    held: tuple[tuple[str, str, str], ...] = ()
+    left: tuple[str, ...] = ()
 
 
-def _holders(worktree: Path, docker: DockerRunner, name: str | None) -> list[tuple[str, str, str]]:
-    """``(container, superuser, database)`` for every database ``worktree`` owns.
+def _holdings(worktree: Path, docker: DockerRunner, name: str | None) -> Holdings:
+    """Every database ``worktree`` owns, and those it only might.
 
     Listing every database and filtering here — rather than asking after one
     name — is what lets a worktree own N of them without the doctor knowing any
@@ -740,24 +733,39 @@ def _holders(worktree: Path, docker: DockerRunner, name: str | None) -> list[tup
     Whether the repo declares no bench is read from the primary checkout, not
     from ``worktree``: a branch's copy of the declaration is not the repo's word.
 
-    One home worktree's suffix can end another's: ``ci-lock``'s database ends with
-    ``_lock``. A name another live worktree accounts for in more characters is
-    that worktree's, and is left out here (OS#555).
+    A name is held only when :func:`_settled` gives it to this worktree alone. One
+    it leaves open between live worktrees is left standing and said aloud: the
+    teardown of the last of them drops it (OS#555).
     """
     ownership = Ownership(exact=name) if name is not None else _ownership(worktree)
     if ownership == UNOWNED:
-        return []
+        return Holdings()
     home = checkout_of(worktree)
-    claims = _live_claims(home) if name is None else []
     benches = _database_listings(docker, home=home, benchless=declares_no_bench(home))
-    refuse_unplaced_claims(benches, ownership.owns)
-    return [
-        (container, user, database)
-        for container, user, databases in benches.own
-        for database in databases
-        if ownership.owns(database)
-        and all(claim.match(database) <= ownership.match(database) for claim in claims)
-    ]
+    refuse_unplaced_claims(benches, ownership.matches)
+    listed = [(c, user, database) for c, user, databases in benches.own for database in databases]
+    if name is not None:
+        return Holdings(tuple(row for row in listed if ownership.matches(row[2])))
+    module = require_worktree_db()
+    base = module.base_name(home)
+    # A copy of a worktree is not in the list, so it holds nothing (OS#553).
+    here = (module.toplevel(worktree) or worktree).resolve()
+    _, linked = live_worktrees(home)
+    trees = [_live_tree(module, path, home) for path in map(Path.resolve, linked)]
+    held, left = [], []
+    for row in listed:
+        claims = _settled(row[2], trees, base)
+        mine = next((claim for claim in claims if claim.path == here), None)
+        if mine is None or (ownership.exact is not None and not ownership.matches(row[2])):
+            continue
+        if mine.former:
+            left.append(f"{row[2]} ({row[0]}): a former name of this worktree's database (OS#555)")
+        elif len(claims) > 1:
+            others = ", ".join(sorted(str(claim.path) for claim in claims if claim != mine))
+            left.append(f"{row[2]} ({row[0]}): {others} may own it")
+        else:
+            held.append(row)
+    return Holdings(tuple(held), tuple(left))
 
 
 def database_hits(
@@ -774,13 +782,13 @@ def database_hits(
             f"database {database}",
             "left behind on the shared container when the worktree goes",
         )
-        for container, _, database in _holders(worktree, docker, name)
+        for container, _, database in _holdings(worktree, docker, name).held
     ]
 
 
 def drop_database(worktree: Path, docker: DockerRunner, name: str | None = None) -> list[str]:
     """Name every database the worktree owns and drop them; return what went."""
-    return drop_held(_holders(worktree, docker, name), docker)
+    return drop_held(_holdings(worktree, docker, name).held, docker)
 
 
 def drop_held(held: Iterable[tuple[str, str, str]], docker: DockerRunner) -> list[str]:
@@ -871,13 +879,16 @@ class Candidate:
     container: str
     user: str
     database: str
-    #: The live worktree whose path derives this name. None is the whole finding.
+    #: The live worktree whose path derives this name. None is the whole finding,
+    #: unless one of the next two says why nothing can be concluded from it.
     claimed_by: Path | None
     #: A live worktree outside ``.claude/worktrees/`` whose bare name this is — what
     #: its database was called before OS#555, and still is under an older
     #: ``worktree_db.py``. No claim, so no teardown drops it; reason enough not to
     #: call it an orphan while that tree stands.
     formerly: Path | None = None
+    #: The live worktrees that could each own it, when nothing tells them apart.
+    contested: tuple[Path, ...] = ()
 
     @property
     def held(self) -> tuple[str, str, str]:
@@ -918,7 +929,9 @@ class Reconciliation:
         return tuple(
             candidate
             for candidate in self.candidates
-            if candidate.claimed_by is None and candidate.formerly is None
+            if candidate.claimed_by is None
+            and candidate.formerly is None
+            and not candidate.contested
         )
 
 
@@ -978,20 +991,57 @@ def _live_tree(module, path: Path, primary: Path) -> LiveTree:
     return LiveTree(path, "", ownership, former=bare)
 
 
-def _claimant(database: str, trees: Sequence[LiveTree]) -> Path | None:
-    """The live tree that accounts for the most of ``database``, or None when none does."""
-    best = max(trees, key=lambda tree: tree.ownership.match(database), default=None)
-    return best.path if best is not None and best.ownership.owns(database) else None
+@dataclass(frozen=True)
+class Claim:
+    """One live worktree's match on a database name."""
+
+    path: Path
+    suffix: str
+    #: The name is exactly what this tree derives on the repo's own stem.
+    certain: bool
+    #: A match on the bare name of a tree outside the home, which no longer derives it.
+    former: bool
 
 
-def _candidate(container: str, user: str, database: str, trees: Sequence[LiveTree]) -> Candidate:
-    claimed_by = _claimant(database, trees)
-    formerly = next(
-        (tree.path for tree in trees if tree.former and database.endswith(tree.former)), None
-    )
-    return Candidate(
-        container, user, database, claimed_by, formerly if claimed_by is None else None
-    )
+def _claims(database: str, trees: Sequence[LiveTree], base: str) -> list[Claim]:
+    claims = []
+    for tree in trees:
+        for suffix in {*tree.ownership.suffixes, tree.former} - {""}:
+            if database.endswith(suffix):
+                certain = database == f"{base}{suffix}"
+                former = suffix == tree.former
+                claims.append(Claim(tree.path, suffix, certain, former))
+    return claims
+
+
+def _settled(database: str, trees: Sequence[LiveTree], base: str) -> list[Claim]:
+    """Who owns ``database``: one claim when that is settled, more when it is open.
+
+    One worktree's suffix can end another's name: ``repo_test_ci_lock`` ends with
+    ``_lock``, and ``test_research_lock`` with both ``_lock`` and ``_research_lock``.
+    How much of the name a suffix covers does not decide it, because the rest may
+    be the tail of a stem. Being exactly what a tree derives on the repo's own stem
+    does. On any other stem, which the doctor cannot know, several claims stay
+    several (OS#555).
+
+    A former name yields to a tree that derives the same name today.
+    """
+    claims = _claims(database, trees, base)
+    claims = [claim for claim in claims if claim.certain] or claims
+    current = {claim.suffix for claim in claims if not claim.former}
+    return [claim for claim in claims if not (claim.former and claim.suffix in current)]
+
+
+def _candidate(
+    container: str, user: str, database: str, trees: Sequence[LiveTree], base: str
+) -> Candidate:
+    claims = _settled(database, trees, base)
+    if len(claims) > 1:
+        contested = tuple(sorted(claim.path for claim in claims))
+        return Candidate(container, user, database, None, contested=contested)
+    claimed = next((claim.path for claim in claims if not claim.former), None)
+    formerly = next((claim.path for claim in claims if claim.former), None)
+    return Candidate(container, user, database, claimed, formerly)
 
 
 def _revealed_stem(database: str, tree: LiveTree, bench_suffix: str) -> str | None:
@@ -1131,7 +1181,7 @@ def reconcile(repo: Path, docker: DockerRunner) -> Reconciliation:
         benches, lambda database: _attributed(module, database, stems) is not None
     )
     candidates = [
-        _candidate(container, user, database, trees)
+        _candidate(container, user, database, trees, module.base_name(primary))
         for container, user, databases in listings
         for database in databases
         if _attributed(module, database, stems) is not None
@@ -1162,6 +1212,12 @@ def format_candidate(candidate: Candidate) -> str:
             f"  keep    {candidate.database} ({candidate.container})\n"
             f"            former name: {candidate.formerly} stands outside .claude/worktrees/ and "
             "no longer derives it (OS#555); an orphan once that tree is gone"
+        )
+    if candidate.contested:
+        return (
+            f"  keep    {candidate.database} ({candidate.container})\n"
+            f"            open between: {', '.join(map(str, candidate.contested))} — "
+            "the teardown of the last of them drops it"
         )
     if candidate.claimed_by is None:
         return (
@@ -1444,7 +1500,7 @@ def teardown(
     if hits:
         report_capture(worktree, hits, "teardown refused")
         return 1
-    held = _holders(worktree, docker, name) if docker is not None else []
+    owned = _holdings(worktree, docker, name) if docker is not None else Holdings()
     # Resolved before the removal: once the worktree is gone git cannot place it.
     root = primary_checkout(worktree)
     try:
@@ -1457,8 +1513,10 @@ def teardown(
         # Silence here would read exactly like a worktree that owned nothing.
         print("--no-docker: this worktree's databases were neither named nor dropped")
         return 0
-    code = report_drops(held, docker)
-    if not held and declares_no_bench(root):
+    code = report_drops(owned.held, docker)
+    for database in owned.left:
+        print(f"left {database} — `worktree_doctor.py sweep` lists it")
+    if not owned.held and declares_no_bench(root):
         # Said aloud, so a benchless pass never reads like a bench that held nothing.
         print(f"{root} declares no bench in {BENCH_DECLARATION} — no database was dropped")
     return code

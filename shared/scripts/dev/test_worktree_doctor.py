@@ -785,6 +785,10 @@ def _add_worktree(repo: Path, path: Path, branch: str) -> Path:
     return path
 
 
+def _home_tree(repo: Path, name: str) -> Path:
+    return _add_worktree(repo, repo / ".claude" / "worktrees" / name, name)
+
+
 def _dropped_by_teardown(doctor, worktree: Path, repo: Path, *databases: str) -> list[str]:
     """The databases a teardown of ``worktree`` drops, on a scripted bench holding these."""
     events: list[str] = []
@@ -816,10 +820,74 @@ def test_teardown_leaves_a_sibling_whose_name_ends_with_this_ones(doctor, tmp_pa
     held = ("repo_test_lock", "repo_test_ci_lock", "test_research_ci_lock")
 
     assert _dropped_by_teardown(doctor, lock, repo, *held) == ["dropped repo_test_lock"]
-    assert _dropped_by_teardown(doctor, ci_lock, repo, *held) == [
-        "dropped repo_test_ci_lock",
-        "dropped test_research_ci_lock",
+    assert _dropped_by_teardown(doctor, ci_lock, repo, *held) == ["dropped repo_test_ci_lock"]
+
+
+@pytest.mark.parametrize("sibling", ["test-lock", "research-lock", "ci-lock"])
+def test_teardown_never_drops_a_live_siblings_database(doctor, wdb, tmp_path, sibling):
+    """A sibling's name can begin with the tail of a stem, so the longer match proves nothing."""
+    repo, _ = _make_git_repo(tmp_path)
+    trees = [_home_tree(repo, "lock"), _home_tree(repo, sibling)]
+    names = {
+        tree: {wdb.database_name(tree), wdb.database_name(tree, base="test_research")} for tree in trees
+    }
+    bench = (*names[trees[0]], *names[trees[1]])
+
+    for tree, other in (trees, trees[::-1]):
+        dropped = _dropped_by_teardown(doctor, tree, repo, *bench)
+        assert f"dropped {wdb.database_name(tree)}" in dropped
+        assert not {f"dropped {name}" for name in names[other]} & set(dropped)
+
+
+def test_a_name_two_live_trees_could_own_is_left_and_said(doctor, tmp_path, capsys):
+    repo, _ = _make_git_repo(tmp_path)
+    lock, research = _home_tree(repo, "lock"), _home_tree(repo, "research-lock")
+
+    assert _dropped_by_teardown(doctor, research, repo, "test_research_lock") == []
+    out = capsys.readouterr().out
+    assert f"left test_research_lock (grantspider-test-pg): {lock} may own it" in out
+
+    (candidate,) = [
+        c
+        for c in doctor.sweep_candidates(
+            repo, _bench_docker("repo_test_lock", "test_research_lock", home=repo)
+        )
+        if c.database == "test_research_lock"
     ]
+    assert candidate.contested == (lock, research)
+
+    _git(repo, "worktree", "remove", str(research))
+    assert _dropped_by_teardown(doctor, lock, repo, "test_research_lock") == [
+        "dropped test_research_lock"
+    ]
+
+
+def test_sweep_drops_no_contested_database(doctor, tmp_path, capsys):
+    repo, _ = _make_git_repo(tmp_path)
+    _home_tree(repo, "lock"), _home_tree(repo, "research-lock")
+    events: list[str] = []
+    held = ("repo_test_lock", "test_research_lock")
+
+    assert doctor.sweep(repo, _bench_docker(*held, events=events, home=repo), drop=True) == 0
+    assert not any(event.startswith("dropped") for event in events)
+    assert "open between:" in capsys.readouterr().out
+
+
+def test_two_names_that_fold_to_one_keep_their_shared_database(doctor, tmp_path, capsys):
+    repo, _ = _make_git_repo(tmp_path)
+    dashed, _under = _home_tree(repo, "a-b"), _home_tree(repo, "a_b")
+
+    assert _dropped_by_teardown(doctor, dashed, repo, "repo_test_a_b") == []
+    assert "left repo_test_a_b" in capsys.readouterr().out
+
+
+def test_teardown_says_it_leaves_the_former_name_of_the_tree_it_removes(doctor, tmp_path, capsys):
+    """This tree is the only thing that explains the name, so silence would lose it."""
+    repo, _ = _make_git_repo(tmp_path)
+    crawl = _add_worktree(repo, tmp_path / "repo-crawl", "crawl")
+
+    assert _dropped_by_teardown(doctor, crawl, repo, "repo_test_repo_crawl") == []
+    assert "left repo_test_repo_crawl (grantspider-test-pg): a former name" in capsys.readouterr().out
 
 
 def test_teardown_leaves_the_former_name_of_a_tree_that_still_stands(doctor, tmp_path):
