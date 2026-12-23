@@ -19,7 +19,13 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from oversteward.board.assemble import Action, BoardReport, Decision, DecisionKind
+from oversteward.board.assemble import (
+    VERBS_ON_CHILDREN,
+    Action,
+    BoardReport,
+    Decision,
+    DecisionKind,
+)
 from oversteward.board.epics import DECISION_HEALTH, Epic, EpicHealth
 
 #: The connector's display name the page passes to every ``callTool``. ``cards.js``
@@ -144,14 +150,17 @@ def _days(n: int | None) -> str:
     return f"{n} day{'s' if n != 1 else ''}"
 
 
-def _card(action: Action) -> str:
+def _card(action: Action, open_children: tuple[int, ...]) -> str:
     required = " required" if action.note_required else ""
+    children = ""
+    if action.verb in VERBS_ON_CHILDREN and open_children:
+        children = f' data-children="{",".join(map(str, open_children))}"'
     return (
         '<form class="card">'
         f'<textarea name="note" rows="2" placeholder="{escape(action.prompt, quote=True)}"'
         f' aria-label="{escape(action.prompt, quote=True)}"{required}></textarea>'
         f'<button type="submit" data-verb="{action.verb.value}"'
-        f' data-note-required="{int(action.note_required)}">{escape(action.label)}</button>'
+        f' data-note-required="{int(action.note_required)}"{children}>{escape(action.label)}</button>'
         '<p class="status" aria-live="polite"></p></form>'
     )
 
@@ -169,7 +178,7 @@ def _decision_li(d: Decision) -> str:
             f' data-repo="{escape(d.target.repo, quote=True)}"'
             f' data-number="{d.target.number}"'
         )
-        cards = "".join(_card(a) for a in d.actions)
+        cards = "".join(_card(a, d.open_children) for a in d.actions)
     return (
         f'<li{attrs}><span class="repo">{escape(d.repo)}</span>'
         f'<span class="id"><a href="{escape(d.url, quote=True)}">{escape(d.ref)}</a></span>'
@@ -322,7 +331,7 @@ def render(report: BoardReport) -> str:
   {_repo_table(report)}
 </section>
 
-<p class="note">Snapshot derived entirely from GitHub issues by <code>scripts/estate_board.py</code> — nothing here is stored anywhere but GitHub. An epic is an <code>epic:</code> label or an epic-titled issue; its motion is its children's, never the parent's own edits. Quiet after 14 days, stalled after 30. Each card is one ruling written to GitHub through your own GitHub connector: an answer posts the comment <code>/answer</code> would and moves the issue to <code>ready-for-agent</code>; closing, shelving and reopening post the ruling and change the state. A tap stays pending until GitHub shows the change; the page never writes anywhere else. Rebuild the board to see the queue after a ruling.</p>
+<p class="note">Snapshot derived entirely from GitHub issues by <code>scripts/estate_board.py</code> — nothing here is stored anywhere but GitHub. An epic is an <code>epic:</code> label or an epic-titled issue; its motion is its children's, never the parent's own edits. Quiet after 14 days, stalled after 30. Each card is one ruling written to GitHub through your own GitHub connector: an answer posts the comment <code>/answer</code> would and moves the issue to <code>ready-for-agent</code>; closing, shelving and reopening post the ruling and change the state. Shelving an epic closes its open children first, each with the same comment. A tap stays pending until GitHub shows the change; the page never writes anywhere else. Rebuild the board to see the queue after a ruling.</p>
 </div>
 <script>{_CARDS_JS.read_text(encoding="utf-8")}</script>
 """
