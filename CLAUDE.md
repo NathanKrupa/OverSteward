@@ -107,7 +107,9 @@ checkout (idempotent); it reports — never performs — anything needing
 
 A worktree's database name comes from `scripts/dev/worktree_db.py` — the primary
 checkout keeps `<project>_test`, each worktree gets `<project>_test_<slug>` on
-the same container. Read the name from that script; never recompute it. A
+the same container. A worktree registered anywhere but `.claude/worktrees/` also
+gets a digest of its path (`<project>_test_<slug>_<digest>`), because its name can
+repeat (OS#555). Read the name from that script; never recompute it. A
 worktree can own more than one. When a worktree was removed without the doctor
 its database can no longer be named, so recovery reconciles the other way:
 

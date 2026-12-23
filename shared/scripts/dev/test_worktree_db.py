@@ -162,6 +162,71 @@ def test_two_worktrees_of_one_repo_get_two_databases(wdb, checkout: Path) -> Non
     assert len(set(names)) == 2
 
 
+def _add(checkout: Path, path: Path, branch: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _git(checkout, "worktree", "add", "-q", "-b", branch, str(path))
+    return path
+
+
+def test_worktrees_elsewhere_sharing_a_name_get_their_own_databases(
+    wdb, checkout: Path, tmp_path: Path
+) -> None:
+    """Two registered trees named ``gs-staging`` in two scratchpads shared one bench (OS#555)."""
+    first = _add(checkout, tmp_path / "one" / "gs-staging", "one")
+    second = _add(checkout, tmp_path / "two" / "gs-staging", "two")
+    home = _add(checkout, checkout / ".claude" / "worktrees" / "gs-staging", "home")
+
+    names = [wdb.database_name(tree) for tree in (first, second, home)]
+
+    assert len(set(names)) == 3
+    assert names[2] == "grantspider_test_gs_staging"
+    assert all(name.startswith("grantspider_test_gs_staging_") for name in names[:2])
+
+
+def test_a_tree_nested_in_a_home_worktree_is_not_a_home_worktree(wdb, checkout: Path) -> None:
+    """``worktrees/a/b`` is no sibling of ``worktrees/b``, so the two can share a name."""
+    home = checkout / ".claude" / "worktrees"
+    sibling = _add(checkout, home / "b", "b")
+    nested = _add(checkout, home / "a" / "b", "ab")
+
+    assert wdb.database_name(sibling) == "grantspider_test_b"
+    assert wdb.database_name(nested) != "grantspider_test_b"
+
+
+@pytest.mark.parametrize("where", ["home", "elsewhere", "elsewhere-long", "elsewhere-unnameable"])
+def test_every_name_ends_with_a_suffix_the_tree_is_said_to_own(
+    wdb, checkout: Path, tmp_path: Path, where: str
+) -> None:
+    """The doctor matches on ``owned_suffixes`` alone, so a name outside them is an orphan."""
+    path = {
+        "home": checkout / ".claude" / "worktrees" / "alpha",
+        "elsewhere": tmp_path / "alpha",
+        "elsewhere-long": tmp_path / ("a" * 90),
+        "elsewhere-unnameable": tmp_path / "---",
+    }[where]
+    tree = _add(checkout, path, "alpha")
+
+    name = wdb.database_name(tree)
+
+    assert name.endswith(wdb.owned_suffixes(tree, checkout))
+    assert name != wdb.base_name(checkout)
+    assert len(name) <= wdb.MAX_IDENTIFIER
+
+
+def test_a_tree_elsewhere_does_not_own_its_bare_name(wdb, checkout: Path, tmp_path: Path) -> None:
+    tree = _add(checkout, tmp_path / "alpha", "alpha")
+    assert "_alpha" not in wdb.owned_suffixes(tree, checkout)
+
+
+def test_a_tree_reached_through_a_link_is_one_tree(wdb, checkout: Path, tmp_path: Path) -> None:
+    tree = _add(checkout, tmp_path / "real" / "alpha", "alpha")
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    linked = tmp_path / "link" / "alpha"
+
+    assert wdb.owned_suffixes(linked, checkout) == wdb.owned_suffixes(tree, checkout)
+    assert wdb.database_name(linked) == wdb.database_name(tree)
+
+
 def test_a_copy_of_a_worktree_gets_no_name(wdb, checkout: Path, tmp_path: Path) -> None:
     """An rsync'd copy carries the original's ``.git`` file, so git calls it linked.
 
