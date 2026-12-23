@@ -5,6 +5,7 @@ branch: fix/issue-866-dream-unit-path
 issues:
   - oversteward#866
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=1 tokens=unknown
 duration: "15min"
 ---
 
