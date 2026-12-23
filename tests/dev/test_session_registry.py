@@ -28,6 +28,7 @@ from tests.dev.conftest import CANONICAL_DEV, load_dev_script
 
 SCRIPT = "session_registry.py"
 SCRIPT_PATH = CANONICAL_DEV / SCRIPT
+DEPLOYED_PATH = CANONICAL_DEV.parents[2] / "scripts" / "dev" / SCRIPT
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -738,3 +739,8 @@ class TestABurstOfRetirementsIsACrash:
         rows = [self._row(name, ended=100) for name in ("one", "two", "three")]
         rows[2]["ended_at"] = stamp
         assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
+
+
+def test_the_registry_is_deployed_where_the_session_hooks_run_it():
+    """A missing link would stop the record silently: the hooks name this path."""
+    assert DEPLOYED_PATH.is_file()
