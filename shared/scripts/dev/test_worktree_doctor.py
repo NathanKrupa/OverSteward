@@ -843,22 +843,22 @@ def test_a_name_two_live_trees_could_own_is_left_and_said(doctor, tmp_path, caps
     repo, _ = _make_git_repo(tmp_path)
     lock, research = _home_tree(repo, "lock"), _home_tree(repo, "research-lock")
 
-    assert _dropped_by_teardown(doctor, research, repo, "test_research_lock") == []
+    assert _dropped_by_teardown(doctor, research, repo, "bench_research_lock") == []
     out = capsys.readouterr().out
-    assert f"left test_research_lock (grantspider-test-pg): {lock} may own it" in out
+    assert f"left bench_research_lock (grantspider-test-pg): {lock} may own it" in out
 
     (candidate,) = [
         c
         for c in doctor.sweep_candidates(
-            repo, _bench_docker("repo_test_lock", "test_research_lock", home=repo)
+            repo, _bench_docker("repo_test_lock", "bench_research_lock", home=repo)
         )
-        if c.database == "test_research_lock"
+        if c.database == "bench_research_lock"
     ]
     assert candidate.contested == (lock, research)
 
     _git(repo, "worktree", "remove", str(research))
-    assert _dropped_by_teardown(doctor, lock, repo, "test_research_lock") == [
-        "dropped test_research_lock"
+    assert _dropped_by_teardown(doctor, lock, repo, "bench_research_lock") == [
+        "dropped bench_research_lock"
     ]
 
 
@@ -866,11 +866,41 @@ def test_sweep_drops_no_contested_database(doctor, tmp_path, capsys):
     repo, _ = _make_git_repo(tmp_path)
     _home_tree(repo, "lock"), _home_tree(repo, "research-lock")
     events: list[str] = []
-    held = ("repo_test_lock", "test_research_lock")
+    held = ("repo_test_lock", "bench_research_lock")
 
     assert doctor.sweep(repo, _bench_docker(*held, events=events, home=repo), drop=True) == 0
     assert not any(event.startswith("dropped") for event in events)
     assert "open between:" in capsys.readouterr().out
+
+
+def test_a_home_tree_leaves_the_former_name_an_outside_tree_may_still_use(doctor, tmp_path):
+    repo, _ = _make_git_repo(tmp_path)
+    lock = _home_tree(repo, "lock")
+    _add_worktree(repo, tmp_path / "research-lock", "outside")
+
+    assert _dropped_by_teardown(doctor, lock, repo, "bench_research_lock") == []
+
+
+def test_a_second_stems_own_bench_is_no_worktrees(doctor, tmp_path):
+    """``research`` matches ``test_research``, which is the primary checkout's own bench."""
+    repo, _ = _make_git_repo(tmp_path)
+    research = _home_tree(repo, "research")
+    held = ("test_research", "repo_test_research", "test_research_other")
+    events: list[str] = []
+
+    doctor.sweep(repo, _bench_docker(*held, events=events, home=repo), drop=True)
+
+    assert not any(event.startswith("dropped") for event in events)
+    assert _dropped_by_teardown(doctor, research, repo, *held) == ["dropped repo_test_research"]
+
+
+def test_an_outside_tree_named_test_does_not_call_the_benches_its_own(doctor, tmp_path, capsys):
+    repo, _ = _make_git_repo(tmp_path)
+    tree = _add_worktree(repo, tmp_path / "scratchpad" / "test", "outside")
+
+    assert _dropped_by_teardown(doctor, tree, repo, "other_test", "repo_test_test") == []
+    left = [line for line in capsys.readouterr().out.splitlines() if line.startswith("left ")]
+    assert len(left) == 1 and left[0].startswith("left repo_test_test ")
 
 
 def test_two_names_that_fold_to_one_keep_their_shared_database(doctor, tmp_path, capsys):

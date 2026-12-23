@@ -27,8 +27,9 @@ The same over-claim existed inside the home. `ci-lock`'s database ends with
 `_lock`, so tearing down a worktree named `lock` dropped it. A database now belongs to
 a worktree when its name is exactly what that worktree derives on the repo's own
 stem, or when no other live worktree matches it. The doctor cannot know a second
-stem, so there a name two live worktrees match is left standing and said aloud, and
-the teardown of the last of them drops it.
+stem, so there a name two live worktrees match is left standing and said aloud. What
+it does know is that no stem is the bare word `test`, so a worktree named `research`
+no longer takes `test_research`, the primary checkout's own bench.
 
 A worktree outside the home that made its database before this change still uses
 the bare name. Nothing claims that name now, so teardown leaves it; `sweep` keeps
@@ -56,4 +57,5 @@ it, and says why, while the tree stands, and calls it an orphan afterwards.
 
 - `/home/natha/grantspider-crawl` stands outside the home. A report-only sweep found no database under its name, so the change costs it nothing; one it makes later carries the digest.
 - Two home worktrees whose names differ only in punctuation still fold to one database name. While both stand, neither teardown drops it.
+- A second stem of three words or more whose tail is a worktree's whole name (`test_big_research`, `research`) is still read as that worktree's. No such stem exists today; the docstring says so.
 - The pair reaches other repos by sow; until then a doctor run from OverSteward over a repo with an older `worktree_db.py` leaves an out-of-home database standing rather than dropping it.

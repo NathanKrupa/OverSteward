@@ -734,8 +734,8 @@ def _holdings(worktree: Path, docker: DockerRunner, name: str | None) -> Holding
     from ``worktree``: a branch's copy of the declaration is not the repo's word.
 
     A name is held only when :func:`_settled` gives it to this worktree alone. One
-    it leaves open between live worktrees is left standing and said aloud: the
-    teardown of the last of them drops it (OS#555).
+    it leaves open between live worktrees is left standing and said aloud, and so
+    is this worktree's former name (OS#555).
     """
     ownership = Ownership(exact=name) if name is not None else _ownership(worktree)
     if ownership == UNOWNED:
@@ -758,6 +758,8 @@ def _holdings(worktree: Path, docker: DockerRunner, name: str | None) -> Holding
         mine = next((claim for claim in claims if claim.path == here), None)
         if mine is None or (ownership.exact is not None and not ownership.matches(row[2])):
             continue
+        if mine.former and mine.suffix == module.SUFFIX and not mine.certain:
+            continue  # every bench name ends with this one, so the match says nothing
         if mine.former:
             left.append(f"{row[2]} ({row[0]}): a former name of this worktree's database (OS#555)")
         elif len(claims) > 1:
@@ -991,6 +993,12 @@ def _live_tree(module, path: Path, primary: Path) -> LiveTree:
     return LiveTree(path, "", ownership, former=bare)
 
 
+#: What is left of ``test_research`` when a worktree named ``research`` matches it.
+#: No repo has a stem of this one word, and several have one that begins with it, so
+#: a name it is left of is the primary checkout's own bench, or another tree's.
+NO_STEM = "test"
+
+
 @dataclass(frozen=True)
 class Claim:
     """One live worktree's match on a database name."""
@@ -1007,7 +1015,7 @@ def _claims(database: str, trees: Sequence[LiveTree], base: str) -> list[Claim]:
     claims = []
     for tree in trees:
         for suffix in {*tree.ownership.suffixes, tree.former} - {""}:
-            if database.endswith(suffix):
+            if database.endswith(suffix) and database.removesuffix(suffix) != NO_STEM:
                 certain = database == f"{base}{suffix}"
                 former = suffix == tree.former
                 claims.append(Claim(tree.path, suffix, certain, former))
@@ -1025,6 +1033,10 @@ def _settled(database: str, trees: Sequence[LiveTree], base: str) -> list[Claim]
     several (OS#555).
 
     A former name yields to a tree that derives the same name today.
+
+    Only :data:`NO_STEM` keeps a worktree from matching the bare name of a second
+    stem, so a stem of three words or more whose tail is a worktree's whole name,
+    ``test_big_research`` and ``research``, is still read as that worktree's.
     """
     claims = _claims(database, trees, base)
     claims = [claim for claim in claims if claim.certain] or claims
@@ -1065,7 +1077,8 @@ def _revealed_stem(database: str, tree: LiveTree, bench_suffix: str) -> str | No
         return None
     if not database.endswith(tree.suffix) or len(database) <= len(tree.suffix):
         return None
-    return database[: -len(tree.suffix)]
+    stem = database[: -len(tree.suffix)]
+    return None if stem == NO_STEM else stem
 
 
 def _stems(module, primary: Path, trees: Sequence[LiveTree], databases: Iterable[str]) -> set[str]:
@@ -1217,7 +1230,7 @@ def format_candidate(candidate: Candidate) -> str:
         return (
             f"  keep    {candidate.database} ({candidate.container})\n"
             f"            open between: {', '.join(map(str, candidate.contested))} — "
-            "the teardown of the last of them drops it"
+            "kept while more than one of them stands"
         )
     if candidate.claimed_by is None:
         return (
