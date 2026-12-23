@@ -317,23 +317,24 @@ def _remove_worktree(git: GitCommand, repo_root: Path, worktree: Path) -> None:
 
 
 def _close_worktree(runners: Runners, repo_root: Path, worktree: Path) -> str:
-    """Remove the worktree and the databases its verify made; "" or what is left behind.
+    """Remove the worktree and the databases its verify made; "" or what may be left behind.
 
     The worktree goes whatever the doctor answers: it is throwaway, and leaving it
-    registered would hold the sync branch. What the doctor could not drop is
-    named for `sweep`, which finds a database by its missing worktree.
+    registered would hold the sync branch. `sweep` lists what the doctor could not
+    drop, but calls a database an orphan only under a stem it can attribute to the
+    repo, so the note carries the ending to look for.
     """
     closed = runners.doctor.tear_down(
         worktree, lambda path: _remove_worktree(runners.git, repo_root, path)
     )
     if worktree.exists():
         _remove_worktree(runners.git, repo_root, worktree)
-    if closed.ok:
-        return ""
-    return (
-        f"the doctor did not confirm dropping {worktree.name}'s test databases, "
-        f"run `worktree_doctor.py sweep --repo {repo_root}`: {closed.text}"
-    )
+    left = []
+    if not closed.ok:
+        left.append(f"{closed.text} (`worktree_doctor.py sweep --repo {repo_root}` lists them)")
+    if worktree.exists():
+        left.append(f"{worktree} could not be removed")
+    return "; ".join(left)
 
 
 def _drop_unpushed_sync_branch(git: GitCommand, repo_root: Path, branch: str) -> None:

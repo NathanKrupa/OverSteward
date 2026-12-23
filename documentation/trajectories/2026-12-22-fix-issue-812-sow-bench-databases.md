@@ -36,6 +36,8 @@ The issue left three questions open. The answers built here:
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [tooling][minutes] The doctor loaded by path failed on its first dataclass, because a dataclass looks its module up in `sys.modules`. The connector reported that as "did not confirm", and three tests caught it → remedy: register a module before executing it.
+- [process][minutes] The review was launched before the full suite's result was read, and the suite had two reds in a test file the change does not touch → remedy: read the gate before spending a round.
+- [design][minutes] One message covered both "a drop failed" and "docker was not asked", so a target with no bench would have read as a leftover on every sync → remedy: three wordings, and the ending those databases have, since `sweep` calls only some of them orphans.
 
 ## What was learned
 
@@ -48,4 +50,5 @@ The issue left three questions open. The answers built here:
 ## Open threads
 
 - No real sow was run. The first verified run is the live check: its outcome should name no database, and `worktree_doctor.py sweep` over the target should find none.
+- Five target repos have no bench and no `.worktree-bench` file saying so, so their outcomes read "test databases not looked for" until each declares it.
 - One target repo does not ignore `.claude/worktrees/`, so its checkout shows that directory as untracked while a run is in progress.

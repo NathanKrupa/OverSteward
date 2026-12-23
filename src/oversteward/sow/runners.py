@@ -238,16 +238,26 @@ class BenchDoctor:
 
         ``remove`` is called only once the databases have been named, so a doctor
         that refuses or cannot look leaves the worktree standing for the caller.
+        Not looking is worded apart from a drop that failed: a repo with no bench
+        that does not declare so answers the first on every run.
         """
         said = io.StringIO()
+        ending = ""
         try:
             doctor = self._module()
+            slug = doctor.require_worktree_db().sanitize(worktree.name)
+            ending = f"; a database of this run would end with _{slug}"
             docker = self._docker or doctor.docker_output
             with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
                 code = doctor.teardown(worktree, [], docker=docker, remove=remove)
         except Exception as failure:  # the doctor's CouldNotLook is known only once it is loaded
-            return CommandResult(False, said.getvalue(), str(failure))
-        return CommandResult(code == 0, said.getvalue(), "")
+            return CommandResult(False, "", f"test databases not looked for: {failure}{ending}")
+        if code == 0:
+            return CommandResult(True, said.getvalue(), "")
+        failed = "the doctor refused, so no test database was dropped"
+        if code == doctor.DROP_UNCONFIRMED:
+            failed = "a test database was not dropped"
+        return CommandResult(False, "", f"{failed}: {said.getvalue().strip()}{ending}")
 
 
 class SowLock:

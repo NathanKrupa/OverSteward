@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
+import runpy
 import subprocess
 import sys
 from collections.abc import Callable
@@ -68,8 +71,10 @@ from oversteward.sow.runners import (
     names_no_verify_rule,
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
 #: The real family: the doctor under test names and drops exactly as it does in production.
-FAMILY = Path(__file__).resolve().parents[1] / "shared" / "scripts" / "dev"
+FAMILY = REPO_ROOT / "shared" / "scripts" / "dev"
 
 TODAY = "2026-08-28"
 NOW = datetime(2026, 8, 28, 9, 0, tzinfo=UTC)
@@ -165,12 +170,16 @@ class FakeBench:
         self.databases = ["postgres", *databases]
         self.answers = answers
         self.confirms_drops = True
+        #: A directory some container bind-mounts, which makes the doctor refuse.
+        self.mounted: Path | None = None
 
     def __call__(self, args: list[str]) -> str | None:
         if not self.answers:
             return None
         if args[0] == "ps":
-            return "" if "-a" in args else "bench\n"
+            if "-a" not in args:
+                return "bench\n"
+            return "holder\tholder\n" if self.mounted else ""
         if args[0] == "inspect":
             return self._inspect(" ".join(args))
         if "dropdb" in args:
@@ -180,6 +189,8 @@ class FakeBench:
     def _inspect(self, query: str) -> str:
         if "working_dir" in query:
             return f"{self.checkout}\n"
+        if "Mounts" in query:
+            return f"{self.mounted}\n"
         return "POSTGRES_USER=test\n" if "Env" in query else ""
 
     def _drop(self, database: str) -> str | None:
@@ -1065,6 +1076,7 @@ def test_a_drop_docker_does_not_confirm_is_reported_on_a_context_that_still_depl
 
     assert outcome.action == DEPLOYED
     assert outcome.pr_url == gh.url
+    assert "a test database was not dropped" in outcome.detail
     assert "NOT dropped pickup_test_sow_pickup_" in outcome.detail
     assert f"sweep --repo {pickup}" in outcome.detail
 
@@ -1072,18 +1084,99 @@ def test_a_drop_docker_does_not_confirm_is_reported_on_a_context_that_still_depl
 def test_a_docker_that_cannot_answer_is_reported_and_the_worktree_still_goes(
     canon: Path, pickup: Path, tmp_path: Path
 ):
-    outcome, _gh = _verified_on(FakeBench(pickup, answers=False), canon, pickup, tmp_path)
+    bench = FakeBench(pickup, answers=False)
+
+    outcome, _gh = _verified_on(bench, canon, pickup, tmp_path)
 
     assert outcome.action == DEPLOYED
-    assert "did not confirm dropping" in outcome.detail
-    assert "docker did not answer" in outcome.detail
+    assert "test databases not looked for: docker did not answer" in outcome.detail
+    assert "not dropped" not in outcome.detail
+    ending = re.search(r"would end with (_sow_pickup_\w+)", outcome.detail).group(1)
+    assert [name for name in bench.databases if name.endswith(ending)] == bench.databases[1:]
+
+
+def test_a_doctor_that_refuses_is_reported_and_the_worktree_still_goes(
+    canon: Path, pickup: Path, tmp_path: Path
+):
+    """A container that bind-mounts a path inside the worktree makes teardown refuse."""
+
+    class MountedVerify(BenchVerify):
+        def verify(self, worktree: Path, log_path: Path) -> CommandResult:
+            self.bench.mounted = worktree / "data"
+            return super().verify(worktree, log_path)
+
+    bench = FakeBench(pickup)
+    report, *_ = _apply(
+        canon,
+        pickup,
+        tmp_path,
+        verify=True,
+        verify_runner=MountedVerify(bench),
+        doctor=BenchDoctor(FAMILY / "worktree_doctor.py", docker=bench),
+    )
+
+    (outcome,) = report.outcomes
+    assert outcome.action == DEPLOYED
+    assert "the doctor refused, so no test database was dropped" in outcome.detail
+    assert len(bench.databases) == 3
+    assert _registered_worktrees(pickup) == [pickup]
+
+
+def test_a_directory_that_cannot_be_deleted_is_reported(canon: Path, pickup: Path, tmp_path: Path):
+    class LockedResidue(FakeVerify):
+        def verify(self, worktree: Path, log_path: Path) -> CommandResult:
+            self.locked = worktree / "locked"
+            self.locked.mkdir()
+            (self.locked / "file").write_text("x", encoding="utf-8")
+            self.locked.chmod(0o555)
+            return super().verify(worktree, log_path)
+
+    verify = LockedResidue()
+    report, *_ = _apply(canon, pickup, tmp_path, verify=True, verify_runner=verify)
+    try:
+        assert f"{verify.locked.parent} could not be removed" in report.outcomes[0].detail
+    finally:
+        verify.locked.chmod(0o755)
+
+
+def test_the_script_hands_apply_a_doctor_that_asks_the_real_docker(
+    canon: Path, pickup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+):
+    """``docker`` on PATH is a stub that logs what it was asked, so no container is reached."""
+    log = tmp_path / "asked"
+    stub = tmp_path / "bin" / "docker"
+    stub.parent.mkdir()
+    stub.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\nexit 1\n', encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
+    handed = {}
+
+    def capture(sow_plan, *, runners, **kwargs):
+        handed["runners"] = runners
+        return SowReport(TODAY, False, (), 1, 1, ())
+
+    script = runpy.run_path(str(REPO_ROOT / "scripts" / "sow.py"))
+    names = script["_run"].__globals__
+    monkeypatch.setitem(names, "_build_plan", lambda *args: None)
+    monkeypatch.setitem(names, "apply_plan", capture)
+    monkeypatch.setitem(names, "render_plan", lambda sow_plan: "")
+    paths = {"canonical_shared": FAMILY.parents[1], "repo_root": tmp_path}
+    script["_run"](paths, argparse.Namespace(verify=False, json=False), {})
+
+    worktree = pickup / ".claude" / "worktrees" / "probe"
+    _git(pickup, "worktree", "add", "-q", "--detach", str(worktree))
+    closed = handed["runners"].doctor.tear_down(worktree, lambda path: None)
+
+    assert not closed.ok
+    assert "docker did not answer" in closed.text
+    assert log.read_text(encoding="utf-8").startswith("ps")
 
 
 def test_a_doctor_that_cannot_be_loaded_is_reported(canon: Path, pickup: Path, tmp_path: Path):
     doctor = BenchDoctor(tmp_path / "gone" / "worktree_doctor.py", docker=FakeBench(pickup))
     report, *_ = _apply(canon, pickup, tmp_path, doctor=doctor)
     assert report.outcomes[0].action == DEPLOYED
-    assert "did not confirm dropping" in report.outcomes[0].detail
+    assert "test databases not looked for" in report.outcomes[0].detail
     assert _registered_worktrees(pickup) == [pickup]
 
 
