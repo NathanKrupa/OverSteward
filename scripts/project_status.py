@@ -37,6 +37,8 @@ SNAPSHOT_PATH = REPO_ROOT / "data" / "pipeline_history.jsonl"
 SCOPING_SURFACE_THRESHOLD = 2
 DISPATCH_QUEUE_SHOWN = 3
 GH_LIMIT = 500
+#: How a `gh` read fails: absent, a non-zero exit, or an answer that is not JSON.
+GH_FAILURES = (OSError, RuntimeError, ValueError)
 METRIC_WINDOW_DAYS = 30
 STALE_QUESTION_HOURS = 48
 BRANCH_RE = re.compile(r"^(fix|feat|ci|refactor|cleanup)/issue-(\d+)-")
@@ -119,7 +121,8 @@ def fetch_all(since_iso: str, window_iso: str) -> list[dict]:
         for fut, repo in futures.items():
             try:
                 results.append(fut.result())
-            except Exception as e:  # noqa: BLE001
+            except GH_FAILURES as e:
+                print(f"ERROR: {repo}: {e}", file=sys.stderr)
                 results.append({"repo": repo, "error": str(e)})
     results.sort(key=lambda d: REPOS.index(d["repo"]))
     return results
@@ -547,12 +550,7 @@ def main(argv: list[str]) -> int:
     since, is_first_run = read_state()
     now = datetime.now(timezone.utc)
     window_start = now - timedelta(days=METRIC_WINDOW_DAYS)
-    try:
-        results = fetch_all(iso_z(since), iso_z(window_start))
-    except Exception as e:  # noqa: BLE001
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-
+    results = fetch_all(iso_z(since), iso_z(window_start))
     metrics = compute_metrics(results, now)
     print(render(results, since, is_first_run, now, metrics), end="")
 
