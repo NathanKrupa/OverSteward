@@ -5,6 +5,7 @@ branch: fix/issue-812-sow-bench-databases
 issues:
   - oversteward#812
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=6 tokens=unknown
 duration: "55min"
 ---
 
