@@ -123,8 +123,8 @@ nothing outside this repo's own stems, and never treats the shared
 could not look.
 
 **Cleanup after a merged PR is standing-authorized.** Every dispatch-target
-repo and OverSteward has `delete_branch_on_merge` on (verified by hand
-2026-09-18; OS#510 makes `sync-status` measure it): GitHub removes the head
+repo and OverSteward has `delete_branch_on_merge` on (`/sync-status`
+reads the setting and reports a repo where it is off): GitHub removes the head
 branch when a PR merges and **retargets** any open child PR onto the merged
 PR's base (measured, OS#508/#509). Never `gh pr merge --auto`: no dispatch target
 that allows it requires a check, so it merges ahead of them (OS#551). Never
@@ -148,7 +148,7 @@ Already-gone reads as done, so a clean PR exits 0; 1 is a refusal, 2 is
 "could not look", 3 a teardown that removed a worktree but could not confirm
 dropping its database (the branch steps still run; `sweep` finds the database). The steps, their existence tests and the `-d` tracking-ref
 recipe are `.claude/skills/dispatch/SKILL.md` §5, which also rules that **a stack is cleaned up by its last PR to merge**: a
-child's session runs the command again for each ancestor PR. A repo whose
+child's session adds `--with-ancestors`, which runs it again for each ancestor PR. A repo whose
 doctor does not carry the verb yet runs OverSteward's copy with
 `--repo <checkout>` (deployment: OS#572). The one legitimate stop is a refusal:
 that is a finding to fix in-session — a stray untracked file to inspect, a
