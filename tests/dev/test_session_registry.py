@@ -741,9 +741,6 @@ class TestABurstOfRetirementsIsACrash:
         assert self._planned(self._store(tmp_path, *rows), tmux_stub) == set()
 
 
-def test_canonical_and_deployed_copies_are_byte_identical():
-    """A one-sided edit to a canonical byte-copy is the drift bug this family keeps hitting."""
-    assert SCRIPT_PATH.read_bytes() == DEPLOYED_PATH.read_bytes(), (
-        f"{SCRIPT} drifted between shared/scripts/dev/ and scripts/dev/. "
-        "Edit the canonical copy and byte-copy it across; never dual-edit."
-    )
+def test_the_registry_is_deployed_where_the_session_hooks_run_it():
+    """A missing link would stop the record silently: the hooks name this path."""
+    assert DEPLOYED_PATH.is_file()

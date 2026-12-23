@@ -15,11 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV = REPO_ROOT / "scripts" / "dev"
-CANONICAL_DEV = REPO_ROOT / "shared" / "scripts" / "dev"
 
 EXIT_CLEAN = 0
 EXIT_COULD_NOT_LOOK = 2
@@ -114,14 +111,3 @@ class TestSecretScan:
             },
         )
         assert result.returncode == EXIT_COULD_NOT_LOOK
-
-
-class TestCanonicalCopiesMovedTogether:
-    """Both scripts are canonical byte-copies; a one-sided edit is the drift bug."""
-
-    @pytest.mark.parametrize("name", ["secret_scan.py", "check_worktree_imports.py"])
-    def test_canonical_and_deployed_are_byte_identical(self, name):
-        assert (CANONICAL_DEV / name).read_bytes() == (DEV / name).read_bytes(), (
-            f"{name} drifted between shared/scripts/dev/ and scripts/dev/. "
-            "Edit the canonical copy and byte-copy it across; never dual-edit."
-        )

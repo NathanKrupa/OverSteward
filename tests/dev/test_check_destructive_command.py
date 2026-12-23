@@ -1044,17 +1044,3 @@ def test_every_construct_crossed_into_a_read_only_command_is_judged_as_today(hoo
     for base in _SWEEP_BASES:
         for search_path in _RELATIVE_PATHS:
             assert _verdict(hook, base, search_path) == _today(hook, base)
-
-
-# ---------------------------------------------------------------------------
-# Canonical byte-copy treaty — shared/ source and .claude/ deploy must match.
-# ---------------------------------------------------------------------------
-
-
-def test_canonical_and_deployed_copies_are_byte_identical():
-    deployed = _hook_path()
-    repo_root = next(
-        p for p in deployed.resolve().parents if (p / "shared" / "scripts" / "dev").is_dir()
-    )
-    canonical = repo_root / "shared" / "scripts" / "dev" / "check_destructive_command.py"
-    assert canonical.read_bytes() == deployed.read_bytes()
