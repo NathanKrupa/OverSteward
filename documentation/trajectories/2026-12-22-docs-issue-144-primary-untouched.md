@@ -34,6 +34,7 @@ may be another session's, or the only copy of the agent's work.
 
 - [process][trivial] A plain "is the tree clean" check, as first asked for, would fail on every run here, since the primary carries untracked files of Nathan's → remedy: compare with the state before the run.
 - [design][minutes] The first record held only the branch and the status entries, and the review showed three changes it missed: an edit to a file already modified, a new file in an untracked directory, and a commit already pushed → remedy: list every untracked path, hash the edits, record HEAD.
+- [process][minutes] The `mkdir` the review asked for named the scratch directory without its trailing slash, which `tests/test_agent_cards.py` forbids, and CI found it → remedy: after a prose fix, run the card tests; this commit had its own review round.
 
 ## What was learned
 
