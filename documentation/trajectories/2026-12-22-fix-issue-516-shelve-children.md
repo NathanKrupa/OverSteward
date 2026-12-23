@@ -5,6 +5,7 @@ branch: fix/issue-516-shelve-children
 issues:
   - oversteward#516
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown
 duration: "35min"
 ---
 
