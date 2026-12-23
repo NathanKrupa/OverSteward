@@ -7,6 +7,7 @@ issues:
   - oversteward#578
   - oversteward#81
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown
 duration: "45min"
 ---
 
