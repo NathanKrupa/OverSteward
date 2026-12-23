@@ -422,8 +422,7 @@ def test_the_build_never_goes_through_a_link_to_the_shared_venv(
     _verify_on_uv_target(canon, pickup, tmp_path, builder)
     (call,) = builder.calls
     assert call["held_before"] is False
-    assert call["worktree"] != pickup
-    assert pickup not in call["worktree"].parents
+    assert call["worktree"].parent == pickup / ".claude" / "worktrees"
 
 
 def test_the_shared_venvs_cfg_and_pth_files_are_unchanged(
@@ -445,7 +444,7 @@ def test_teardown_leaves_no_worktree_venv_behind(canon: Path, pickup: Path, tmp_
     _verify_on_uv_target(canon, pickup, tmp_path, builder)
     worktree = builder.calls[0]["worktree"]
     assert not (worktree / ".venv").exists()
-    assert not worktree.parent.exists()
+    assert not worktree.exists()
     listed = _git(pickup, "worktree", "list", "--porcelain")
     assert str(worktree) not in listed
 
