@@ -19,10 +19,10 @@ issues asked for has since landed in the playbook; the check after the run had n
 
 ## Trajectory
 
-Preflight now records the primary's branch and `git status`, and the return step
-compares them and counts commits the upstream lacks. The issue asked for HEAD equal
-to the upstream; a primary that is merely behind is normal, so only commits ahead
-are a finding. The step reports and never restores, because a change found there
+Preflight now records the primary's commit, branch, `git status` and a hash of its
+uncommitted edits, and the return step compares them and counts commits the upstream
+lacks. The issue asked for HEAD equal to the upstream; a primary that is merely
+behind is normal, so only commits ahead are a finding. The step reports and never restores, because a change found there
 may be another session's, or the only copy of the agent's work.
 
 ## What worked
@@ -32,6 +32,7 @@ may be another session's, or the only copy of the agent's work.
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
 - [process][trivial] A plain "is the tree clean" check, as first asked for, would fail on every run here, since the primary carries untracked files of Nathan's → remedy: compare with the state before the run.
+- [design][minutes] The first record held only the branch and the status entries, and the review showed three changes it missed: an edit to a file already modified, a new file in an untracked directory, and a commit already pushed → remedy: list every untracked path, hash the edits, record HEAD.
 
 ## What was learned
 
@@ -43,4 +44,4 @@ may be another session's, or the only copy of the agent's work.
 
 ## Open threads
 
-- none
+- The comparison cannot see an already untracked file being overwritten, or a write to an ignored one; the step says so.
