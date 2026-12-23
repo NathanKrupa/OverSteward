@@ -250,10 +250,10 @@ function fakeRepo({ states, failures = [], lost = [] }) {
     calls,
     writes,
     issue: (n) => issues.get(n),
-    async callTool(server, tool, input) {
+    async callTool(server, tool, input, options) {
       const number = input.issue_number;
       const issue = issues.get(number);
-      calls.push({ tool, number, input });
+      calls.push({ tool, number, input, options });
       if (tool === "issue_read") {
         raise(take(failures, tool, number));
         const { comments, ...rest } = issue;
@@ -311,7 +311,7 @@ test("a ruling that stops midway leaves the epic open, and resumes without comme
   assert.deepEqual(err.stopped, { number: 9, done: 1, total: 3 });
   const copy = cards.copyFor(err);
   assert.equal(copy.again, true);
-  assert.match(copy.text, /Stopped at #9, with 1 of 3 issues settled\. 502 Tap again/);
+  assert.match(copy.text, /Stopped at #9, with 1 of 3 issues settled\. GitHub reported: 502 Tap again/);
 
   await cards.rule(repo, { ...EPIC, key: err.key }, deps);
 
@@ -368,6 +368,7 @@ test("close-children closes the open children of a closed epic and never writes 
   await cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false }, counted());
 
   assert.deepEqual(repo.writes, ["comment 8", "close 8", "comment 9", "close 9"]);
+  assert.equal(repo.issue(8).reason, "not_planned");
   assert.equal(repo.issue(8).comments[0].body, "[board ruling: closed with the epic]\n\n<!-- estate-board close-children k-1 -->");
 });
 
@@ -387,6 +388,73 @@ test("close-children on an epic that was reopened writes nothing", async () => {
     { code: "already_settled" },
   );
   assert.deepEqual(repo.writes, []);
+});
+
+test("a resumed close-children on an epic reopened between the taps writes nothing", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "open", 9: "open" } });
+
+  await assert.rejects(
+    cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false, key: "k-1" }, counted()),
+    { code: "already_settled" },
+  );
+  assert.deepEqual(repo.writes, []);
+});
+
+test("close-children leaves an epic reopened while it runs open", async () => {
+  const repo = fakeRepo({ states: { 7: "closed", 8: "open", 9: "open" } });
+  const call = repo.callTool.bind(repo);
+  repo.callTool = async (server, tool, input, options) => {
+    if (tool === "issue_write") repo.issue(7).state = "open";
+    return call(server, tool, input, options);
+  };
+
+  await cards.rule(repo, { ...EPIC, verb: "close-children", note: "", noteRequired: false }, counted());
+
+  assert.equal(repo.issue(7).state, "open");
+  assert.deepEqual(repo.issue(7).comments, []);
+});
+
+test("every read of a ruling is a fresh one", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "open" } });
+
+  await cards.rule(repo, { ...EPIC, children: [8] }, counted());
+
+  const reads = repo.calls.filter((c) => c.tool === "issue_read").map((c) => [c.number, c.options]);
+  const before = { cache: false };
+  const after = { cache: { refresh: true } };
+  assert.deepEqual(reads, [[7, before], [8, before], [8, after], [7, before], [7, after]]);
+});
+
+test("a stopped ruling is offered again only where a second tap can help", () => {
+  const stopped = { number: 9, done: 1, total: 3 };
+  const copy = (code, extra) => cards.copyFor({ code, message: "raw", stopped, ...extra });
+
+  for (const code of ["blocked_by_policy", "approval_required", "not_granted", "capability_disabled", "capability_removed"]) {
+    const alone = cards.copyFor({ code, message: "raw" }).text;
+    for (const seen of [copy(code), copy("state_write_failed", { cause: code })]) {
+      assert.equal(seen.again, false, code);
+      assert.equal(seen.text, `Stopped at #9, with 1 of 3 issues settled. ${alone}`);
+    }
+  }
+  assert.equal(copy("unconfirmed").again, true);
+  assert.match(copy("unconfirmed").text, /settled\. raw Tap again to carry on/);
+  assert.equal(copy("state_write_failed").again, true);
+  assert.match(copy("state_write_failed").text, /GitHub reported: raw Tap again to carry on/);
+});
+
+test("a rejection that is not an Error keeps its code and message", async () => {
+  const repo = fakeRepo({ states: { 7: "open", 8: "open" } });
+  const call = repo.callTool.bind(repo);
+  repo.callTool = async (server, tool, input, options) => {
+    if (tool === "add_issue_comment") throw { code: "needs_reauth", message: "lapsed" };
+    return call(server, tool, input, options);
+  };
+
+  await assert.rejects(cards.rule(repo, EPIC, counted()), (err) => {
+    assert.ok(err instanceof Error);
+    assert.deepEqual([err.code, err.message, err.stopped.number, err.key], ["needs_reauth", "lapsed", 8, "k-1"]);
+    return true;
+  });
 });
 
 test("the card sends its children, and a second tap sends the key of the ruling it resumes", async () => {

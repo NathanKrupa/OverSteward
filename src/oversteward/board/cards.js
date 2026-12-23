@@ -166,7 +166,8 @@ async function writeEach(mcp, targets, ruling, key) {
       comment = await writeOne(mcp, target, before, ruling);
     } catch (err) {
       const stopped = { number: target.number, done, total: targets.length };
-      throw Object.assign(err instanceof Error ? err : new Error(String(err)), { key, stopped });
+      const failure = err instanceof Error ? err : fail(err && err.code, (err && err.message) || String(err));
+      throw Object.assign(failure, { key, stopped });
     }
   }
   return comment;
@@ -214,15 +215,22 @@ async function rule(mcp, request, deps) {
 
 /* What to tell the viewer for each failure — and whether the card may be tapped again. */
 function copyFor(err) {
-  const copy = copyForCode(err);
-  if (!(err && err.stopped)) return copy;
-  // Each issue's comment is looked up before it is written, so going on is always safe.
+  if (!(err && err.stopped)) return copyForCode(err);
   const { number, done, total } = err.stopped;
-  const why = copy.again ? copy.text : (err.message || copy.text);
-  return {
-    text: `Stopped at #${number}, with ${done} of ${total} issues settled. ${why} Tap again to carry on; nothing is posted twice.`,
-    again: true,
-  };
+  const { text, again } = copyForStop(err);
+  const next = again ? " Tap again to carry on; nothing is posted twice." : "";
+  return { text: `Stopped at #${number}, with ${done} of ${total} issues settled. ${text}${next}`, again };
+}
+
+/* Why a ruling over several issues stopped. A second tap looks for each comment
+ * before posting it, so the two failures that follow a posted comment may be tapped
+ * again here, unless what refused the change would refuse it every time. */
+function copyForStop(err) {
+  if (err.code === "unconfirmed") return { text: err.message, again: true };
+  if (err.code === "state_write_failed") {
+    return copyForCode({ code: err.cause || "tool_error", message: err.message });
+  }
+  return copyForCode(err);
 }
 
 function copyForCode(err) {

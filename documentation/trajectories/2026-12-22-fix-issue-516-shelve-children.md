@@ -35,7 +35,8 @@ never writes to the epic.
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
-- [functional][trivial] The mutant that drops `childrenOnly` survived: a closed epic is skipped anyway → remedy: the case that differs is a ruling with no child named, which now has its test.
+- [functional][trivial] The mutant that drops `childrenOnly` survived: a closed epic is skipped anyway → remedy: two cases differ, a ruling with no child named and an epic reopened while the ruling runs. The first got its test; the review found the second still unmeasured, and it has one now.
+- [design][minutes] The card gave the number of children it would close, not which. A child is any issue the epic's body mentions, so a count hid unrelated ones → remedy: the card names each issue.
 
 ## What was learned
 

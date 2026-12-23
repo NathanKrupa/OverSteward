@@ -213,19 +213,23 @@ def _label_search_url(child: Issue, key: str) -> str:
     return f"{repo_url}/issues?q=" + quote(f'is:open label:"{key}"', safe="")
 
 
-def _children(count: int) -> str:
-    return f"{count} open {'child' if count == 1 else 'children'}"
+def _open_numbers(epic: Epic) -> str:
+    """Each issue a verb would close, by number: a body that mentions one makes it a child."""
+    return ", ".join(f"#{child.number}" for child in epic.children if child.is_open)
 
 
 def _epic_ask(epic: Epic, health: EpicHealth, now: datetime) -> str:
     if health is EpicHealth.PARENT_CLOSED:
-        return f"Epic closed with {epic.open_children} children open — reopen it, or close them"
+        return (
+            f"Epic closed with {epic.open_children} children open — reopen it, or close them"
+            f" ({_open_numbers(epic)})"
+        )
     if health is EpicHealth.DONE_OPEN:
         return f"Every child is closed ({epic.closed_children}) — close the epic"
     if health is EpicHealth.STALLED:
         return (
             f"No child has moved in {epic.days_quiet(now)} days — revive, or shelve"
-            f" (also closes {_children(epic.open_children)})"
+            f" (also closes {_open_numbers(epic)})"
         )
     if health is EpicHealth.LABEL_ONLY:
         return f"{epic.open_children} open issues carry {epic.key} but no epic holds them — file one, or retire the label"

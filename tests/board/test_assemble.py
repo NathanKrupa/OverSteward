@@ -269,12 +269,17 @@ def test_a_stalled_epics_decision_names_the_open_children_it_would_close():
     decision = by_ref["epic:dropped"]
 
     assert decision.open_children == (31, 32)
-    assert decision.ask.endswith("revive, or shelve (also closes 2 open children)")
+    assert decision.ask.endswith("revive, or shelve (also closes #31, #32)")
 
 
-def test_one_child_is_counted_in_the_singular():
-    decision = _decisions_by_ref(_stalled_epic(_stalled_child(31)))["epic:dropped"]
-    assert decision.ask.endswith("(also closes 1 open child)")
+def test_a_closed_epics_decision_names_the_open_children_it_would_close():
+    epic = issue(30, "Epic: dropped", labels=("epic:dropped",), state="CLOSED", closed_days_ago=1)
+    closed = _stalled_child(33, state="CLOSED", closed_days_ago=9)
+    issues = {"grantspider": (epic, _stalled_child(31), _stalled_child(32), closed)}
+
+    decision = _decisions_by_ref(issues)["epic:dropped"]
+
+    assert decision.ask.endswith("reopen it, or close them (#31, #32)")
 
 
 def test_a_shelved_epic_whose_children_closed_with_it_leaves_no_decision():
