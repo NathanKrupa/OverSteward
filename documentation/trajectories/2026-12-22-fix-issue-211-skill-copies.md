@@ -30,8 +30,8 @@ Both skills ran `conda run -n Oversteward python`. No conda is installed here, a
 questions". They now use `.venv/bin/python`.
 
 The review assembler rendered a copy replaced by a link as its full deletion. It
-now prints one line, but only when the link's target holds the very bytes that were
-deleted; otherwise the deletion is shown in full.
+now prints one line, but only when the link's target holds the very bytes and the file
+mode that were deleted; otherwise the deletion is shown in full.
 
 `project_status.py` caught every exception and called it an unreadable repo. It now
 catches the three kinds a failing `gh` read raises and prints the reason (OS#81).
@@ -42,6 +42,7 @@ catches the three kinds a failing `gh` read raises and prints the reason (OS#81)
 
 ## What didn't  (cost: trivial | minutes | hours | blocked)
 
+- [tooling][minutes] The first version compared the bytes alone, so a script that lost its executable bit read as unchanged, which the review found → remedy: before a summary line replaces a diff, list everything the diff showed.
 - [tooling][minutes] The guard on the new mode survived its mutant until a link replaced by a binary file was tried: without the guard its bytes were passed to git as a path → remedy: look for the input the guard exists for before calling it redundant.
 
 ## What was learned

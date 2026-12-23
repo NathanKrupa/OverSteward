@@ -117,8 +117,8 @@ class ShellCollector:
     def _linked_copies(self, start: str) -> dict[str, str] | None:
         """Each path that was a file and is now a link to that file's bytes, with the link's target.
 
-        A link whose target holds other bytes, or none, is left out: there the
-        deletion is a change of content, and the reviewer has to read it.
+        A link whose target holds other bytes, another mode, or nothing is left out:
+        there the deletion changes something, and the reviewer has to read it.
         """
         raw = _run(
             [_GIT, _DIFF, "--raw", "-z", "--no-abbrev", "--diff-filter=T", start, _HEAD], self._root
@@ -128,15 +128,15 @@ class ShellCollector:
         fields = raw.split("\0")
         links = {}
         for meta, path in zip(fields[::2], fields[1::2], strict=False):
-            _, mode, old, new, _ = meta.split(" ")
+            before, mode, old, new, _ = meta.split(" ")
             if mode != _SYMLINK:
                 continue
             target = _run([_GIT, "cat-file", "blob", new], self._root)
             if target is None:
                 return None
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-            held = _run([_GIT, "rev-parse", "--verify", "--quiet", f"{_HEAD}:{resolved}"], self._root)
-            if held is not None and held.strip() == old:
+            held = _run([_GIT, "ls-tree", "--full-tree", _HEAD, "--", resolved], self._root)
+            if held is not None and held.split()[:3] == [before.removeprefix(":"), "blob", old]:
                 links[path] = target
         return links
 

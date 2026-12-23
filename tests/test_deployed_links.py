@@ -157,7 +157,7 @@ def _tracked(directory: str) -> set[str]:
 
 
 def test_a_shared_skill_is_deployed_here_file_for_file() -> None:
-    """Neither side may gain a file the other lacks: each once drifted that way unseen (OS#211)."""
+    """Neither side may gain a file the other lacks; the link test above holds each file's content."""
     shared = {rel for rel in _tracked("shared/skills") if "/" in rel}
     skills = {rel.split("/")[0] for rel in shared}
     assert skills, "shared/skills/ holds no skill, so nothing was compared"

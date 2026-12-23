@@ -157,6 +157,22 @@ class TestDiffProbes:
         assert f"+{target}" in diff
         assert "the same bytes" not in diff
 
+    def test_a_link_that_loses_the_executable_bit_shows_the_mode_it_had(self, linked):
+        diff = linked({"shared/tool.py": COPY}, "../shared/tool.py", mode=0o755)
+        assert "deleted file mode 100755" in diff
+        assert "the same bytes" not in diff
+
+    def test_a_link_whose_name_is_a_glob_hides_no_other_file(self, linked, repo):
+        linked({"shared/tool.py": COPY, "deployed/[ab].py": COPY, "deployed/a.py": "guard\n"}, "../shared/tool.py")
+        self._git(repo, "branch", "-f", "master", "feature")
+        (repo / "deployed" / "[ab].py").unlink()
+        (repo / "deployed" / "[ab].py").symlink_to("../shared/tool.py")
+        (repo / "deployed" / "a.py").write_text("no guard\n", encoding="utf-8")
+        self._git(repo, "commit", "-qam", "link one, change the other")
+        diff = ShellCollector(repo).diff("master")
+        assert "deployed/[ab].py: regular file -> symlink" in diff
+        assert "+no guard" in diff
+
     def test_a_link_replaced_by_a_file_is_shown_in_full(self, linked, repo):
         linked({"shared/tool.py": COPY}, "../shared/tool.py")
         self._git(repo, "branch", "-f", "master", "feature")
@@ -188,10 +204,11 @@ class TestDiffProbes:
     def linked(self, repo):
         """Give the base a copy at deployed/tool.py, replace it by a link, and return the diff."""
 
-        def build(canonical, target):
+        def build(canonical, target, mode=0o644):
             for rel, text in {**canonical, "deployed/tool.py": COPY}.items():
                 (repo / rel).parent.mkdir(exist_ok=True)
                 (repo / rel).write_text(text, encoding="utf-8")
+            (repo / "deployed" / "tool.py").chmod(mode)
             self._git(repo, "add", "-A")
             self._git(repo, "commit", "-qm", "the copy")
             self._git(repo, "branch", "-f", "master", "feature")
