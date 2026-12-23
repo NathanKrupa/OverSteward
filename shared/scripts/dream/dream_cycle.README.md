@@ -70,7 +70,7 @@ systemd-analyze --user verify ~/.config/systemd/user/dream-cycle.service
 ```
 
 A systemd `--user` manager's PATH is the system default
-(`/usr/local/bin:/usr/bin:/bin:/snap/bin`) and does **not** carry
+(`systemctl --user show-environment` prints it) and does **not** carry
 `~/.local/bin`, where the Claude Code CLI installs — so the unit names `claude`
 by absolute path (`%h/.local/bin/claude`). If `command -v claude` prints
 somewhere else on your machine, edit the `ExecStart` line to match. A bare
@@ -78,7 +78,8 @@ somewhere else on your machine, edit the `ExecStart` line to match. A bare
 forever without ever launching anything.
 
 The unit also sets `PATH`, with `~/.local/bin` first, for what the run starts by
-bare name: a doc PR's adversarial reviewer is a nested `claude`, and `jq` reads
+bare name (the line replaces the manager's PATH, whose `sbin` and `games`
+directories it leaves out): a doc PR's adversarial reviewer is a nested `claude`, and `jq` reads
 its verdict. On 2026-12-03 and 2026-12-06 the unit had no such line, neither was
 found, and each run left its roadmap PR unopened in a worktree (OS#866). If
 `command -v jq` prints a directory not on that line, add it. After an edit, copy
