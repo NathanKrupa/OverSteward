@@ -5,6 +5,7 @@ branch: fix/issue-970-dagster-fallback
 issues:
   - oversteward#970
 session_kind: in-session-pickup
+reviewer: PASS findings=0 tokens=unknown
 duration: "45min"
 ---
 
