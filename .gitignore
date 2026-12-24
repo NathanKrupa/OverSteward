@@ -8,6 +8,8 @@ reports/archive/
 # scripts. A loose dated file in reports/ stays visible to git. To commit a file from
 # such a folder, `git add -f` it. `git worktree remove` deletes ignored files without
 # asking, so write these folders in the primary checkout, never in a session worktree.
+# A plain pull overwrites an ignored file too: before pulling a commit that adds one of
+# these paths, move the local copy aside.
 reports/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/
 
 # Python

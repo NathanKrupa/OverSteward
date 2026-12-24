@@ -39,6 +39,8 @@ def test_a_dated_report_folder_is_ignored(path):
     [
         "reports/2026-06-11.md",
         "reports/2026-09-12-reengagement-plan.md",
+        "reports/2026-01-02/notes.md",
+        "reports/2026-plan/notes.md",
         "reports/judge/manifests/example.yaml",
         "documentation/2026-12-03-a-folder/notes.md",
     ],

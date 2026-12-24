@@ -5,6 +5,7 @@ branch: fix/ignore-dated-report-folders
 issues: []
 session_kind: in-session-pickup
 duration: 30min
+reviewer: PASS-WITH-FINDINGS findings=2 tokens=unknown
 ---
 
 # Trajectory — git ignores the dated folders in reports/
@@ -28,6 +29,10 @@ a rule that ignores those folders. There is no issue behind this change.
 - Measured the rule against the primary checkout: 4,015 untracked files become
   200, of which 178 are in `reports/judge/`. The 58 tracked files under
   `reports/` stay tracked.
+
+- The reviewer found that a plain pull also overwrites an ignored local file, and
+  that no test held the end of the date pattern. The comment and two test cases
+  now cover them.
 
 ## What worked
 
