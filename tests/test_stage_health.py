@@ -738,6 +738,39 @@ def test_an_interface_error_is_a_connection_failure_too(cli, store, capsys, tmp_
     assert "via: railway-ssh" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "dagster unreadable: OperationalError",
+        "dagster unreadable: InterfaceError",
+        "dagster unreadable: not configured (DAGSTER_PG_* settings)",
+    ],
+)
+def test_a_dagster_database_out_of_reach_is_answered_by_railway_ssh(
+    cli, store, capsys, tmp_path, error
+) -> None:
+    """GS#3138: `dq health` also reads live schedule state from Dagster's own database."""
+    remote = _railway(tmp_path, _railway_stdout(_doc("measured")))
+
+    code = _sweep_routes(cli, store, FakeProducer(_run(_doc("unreadable", error=error))), remote)
+
+    assert code == 0
+    assert f"via: railway-ssh; local: {error})" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_a_failed_retry_for_dagster_is_exit_one_naming_both_routes(
+    cli, store, capsys, tmp_path
+) -> None:
+    error = "dagster unreadable: not configured (DAGSTER_PG_* settings)"
+    remote = _railway(tmp_path, "no document here", returncode=2)
+
+    code = _sweep_routes(cli, store, FakeProducer(_run(_doc("unreadable", error=error))), remote)
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert f"local: {error}; railway-ssh fallback failed: " in err
+
+
 def test_a_measured_document_carrying_an_error_never_falls_back(cli, store, capsys) -> None:
     local = _run(_doc("measured", error="database unreadable: OperationalError"))
     remote = CountingProducer(_run(_doc("no_rows")))
@@ -815,9 +848,22 @@ def test_a_local_measurement_names_its_route_and_never_falls_back(cli, store, ca
     [
         _run(_doc("unreadable", error="thresholds: no such file")),
         _run(_doc("unreadable", error="database unreadable: ProgrammingError")),
+        _run(_doc("unreadable", error="dagster unreadable: ProgrammingError")),
+        _run(
+            _doc(
+                "unreadable",
+                error="dagster unreadable: no schedule state is stored in this Dagster instance",
+            )
+        ),
         ProducerUnavailableError("could not run grantspider: FileNotFoundError"),
     ],
-    ids=["thresholds", "not-a-connection-error", "no-binary"],
+    ids=[
+        "thresholds",
+        "not-a-connection-error",
+        "dagster-not-a-connection-error",
+        "dagster-no-schedule-state",
+        "no-binary",
+    ],
 )
 def test_a_local_failure_that_is_not_a_connection_failure_never_falls_back(
     cli, store, capsys, local

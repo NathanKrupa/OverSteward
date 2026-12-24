@@ -31,9 +31,10 @@ verdicts. There is no "later".
   could not be checked must not print as tracked.
 
 **Which route answered is part of the answer** (OS#540). The document is read
-locally first. Only a local read that could not reach the database is retried,
+locally first. Only a local read that could not reach a database is retried,
 once, inside the production service via ``railway ssh``: a document naming a
-DBAPI connection error class, a producer that timed out, or a producer that
+DBAPI connection error class for the main database or Dagster's, a document
+saying Dagster's database is not configured here, a producer that timed out, or a producer that
 exited 1 with no document and a psycopg/SQLAlchemy connection error on stderr
 (GrantSpider's migration guard connects before ``dq health`` runs, OS#542). A local ``no_rows`` is
 an answer, not a transport failure, and is never retried. The document records
@@ -73,13 +74,21 @@ RED = "RED"
 
 VIA_LOCAL = "local"
 VIA_RAILWAY_SSH = "railway-ssh"
-#: The producer's ``error`` when its database could not be reached: it prints
-#: ``database unreadable: <SQLAlchemy exception class>``, and a failed connection
-#: arrives as one of these two. ``OperationalError`` also covers other operational
-#: faults (a statement timeout, a dropped connection); for those the fallback
-#: spends one more read-only call and answers from production.
+#: The producer's ``error`` when a database it reads could not be reached: it
+#: prints ``database unreadable: <SQLAlchemy exception class>`` for the main one and
+#: ``dagster unreadable: <class>`` for Dagster's instance database (GS#3138), and a
+#: failed connection arrives as one of these two. ``OperationalError`` also covers
+#: other operational faults (a statement timeout, a dropped connection); for those
+#: the fallback spends one more read-only call and answers from production.
 CONNECTION_CLASSES = ("OperationalError", "InterfaceError")
-CONNECTION_FAILURES = frozenset(f"database unreadable: {name}" for name in CONNECTION_CLASSES)
+#: The producer's ``error`` on a host that holds no settings for Dagster's database,
+#: which production does hold.
+DAGSTER_NOT_CONFIGURED = "dagster unreadable: not configured (DAGSTER_PG_* settings)"
+CONNECTION_FAILURES = frozenset(
+    f"{database} unreadable: {name}"
+    for database in ("database", "dagster")
+    for name in CONNECTION_CLASSES
+) | {DAGSTER_NOT_CONFIGURED}
 #: The same failure raised before any document is printed, as stderr names it.
 CONNECTION_ERROR_NAMES = frozenset(
     f"{module}.{name}" for module in ("psycopg", "sqlalchemy.exc") for name in CONNECTION_CLASSES
@@ -298,7 +307,7 @@ def _connect_error(run: ProducerRun) -> str | None:
 
 
 def _unreachable(document: HealthDocument) -> bool:
-    """True when the producer ran but could not connect to its database."""
+    """True when the producer ran but could not connect to a database it reads."""
     return document.status == STATUS_UNREADABLE and document.error in CONNECTION_FAILURES
 
 

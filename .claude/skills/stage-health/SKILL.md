@@ -32,6 +32,11 @@ production service when any of these happens:
 
 - The local document is `unreadable` with `database unreadable: OperationalError`
   (or `InterfaceError`).
+- The local document is `unreadable` because Dagster's own database, where
+  `dq health` reads the live schedule state (GS#3138), is out of reach:
+  `dagster unreadable: OperationalError` (or `InterfaceError`), or
+  `dagster unreadable: not configured (DAGSTER_PG_* settings)`, the normal case
+  on a laptop that holds no Dagster settings (OS#970).
 - The local producer times out.
 - The local producer exits 1 with **no document** and its stderr names
   `psycopg.OperationalError`/`InterfaceError` or
@@ -45,7 +50,8 @@ The retry runs
 health --json`, run from the Railway-linked checkout (120 s timeout). A local
 producer that hangs costs its full 600 s timeout before the fallback runs. Nothing
 else is retried. A local `no_rows` (exit 2) is an answer, and so is any other
-`unreadable`, e.g. a `thresholds:` error. Only the document's span of the
+`unreadable`, e.g. a `thresholds:` error, `dagster unreadable: no schedule state
+is stored in this Dagster instance` or any `ProgrammingError`. Only the document's span of the
 remote stdout is parsed, so Railway CLI notices never pass as the document.
 Every headline names its route: `(… via: local)`, or `(… via: railway-ssh;
 local: OperationalError at connect)` with the reason the local route was
