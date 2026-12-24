@@ -4,6 +4,12 @@ ABOUTME: Keeps reports archive, Python cache, and environment files out of versi
 # Reports archive (older than 30 days — kept on disk, not in git)
 reports/archive/
 
+# A run's working output: the dated folders sessions fill with raw captures and probe
+# scripts. A loose dated file in reports/ stays visible to git. To commit a file from
+# such a folder, `git add -f` it. `git worktree remove` deletes ignored files without
+# asking, so write these folders in the primary checkout, never in a session worktree.
+reports/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*/
+
 # Python
 __pycache__/
 *.py[cod]
