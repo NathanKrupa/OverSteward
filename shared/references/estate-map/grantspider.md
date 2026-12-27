@@ -29,7 +29,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.fiscal-synopsis` · live · Fiscal synopsis: a two-page funder PDF (giving line, sector box plot) rendered by WeasyPrint and stored in B2.
   - 10 modules, 2,757 lines; 6 feature PRs in 90 days. → hold
 - `gs.federal-opportunities` · live · Federal openings: Grants.gov with detail hydration, SAM listings and contracts, USASpending, agency page hydration, NOFO PDFs.
-  - 40 modules, 11,468 lines; 16 feature PRs in 90 days. → hold
+  - 45 modules, 13,109 lines; 16 feature PRs in 90 days. → hold
 - `gs.state-opportunities` · live · State and local openings: state portals, municipal leagues, vendor tenants (Submittable, AmpliFund, WebGrants) and RSS feeds.
   - 41 modules, 8,172 lines; 4 feature PRs in 90 days. → hold
 - `gs.funder-discovery` · live · Grantmaker discovery beyond the BMF: candidate queue, corporate sweeps and giving-platform probes, corporate-direct programmes, diocesan foundations.
@@ -49,7 +49,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.crawl-frontier` · live · Crawl frontier: the crawl graph (`mine_urls` + links), tiered cadence, and URL sources (sitemaps, homepage links, Common Crawl, on demand).
   - 31 modules, 9,479 lines; 21 feature PRs in 90 days. → hold
 - `gs.crawl` · live · Capture: the Railway snapshot drain and the laptop crawler with its SQLite resume ledger; Wayback; markdown snapshots to B2.
-  - 35 modules, 12,790 lines; 32 feature PRs in 90 days. → hold
+  - 35 modules, 14,409 lines; 32 feature PRs in 90 days. → hold
 - `gs.page-triage` · live · Page triage: URL-and-content heuristic page labels (no LLM), and the safety pass over untrusted crawl text before prompts and embeddings.
   - 7 modules, 1,291 lines; 2 feature PRs in 90 days. → hold
 - `gs.enrichment` · live · Funder profiles: the enrich-drain pull and apply, the two-pass research bench, section and about passes, gates, generations and TTL.
@@ -67,11 +67,11 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.authority-map` · building · The government-funder map: every public body that has funded in the last two years, federal to tribal, with the counties it serves, its focus and where it posts funding.
   - 88 modules, 26,269 lines at GS main dbb102dd; 98 first-parent merges on `origin/staging` touched them in the 90 days to 2026-11-18. → Every funder or potential funder visible (Nathan, 2026-11-13): a body is on the map when it funded in the last two years, a live directory designation counting; one with nothing open is flagged "No active RFP" where its notices or funding page are read and "No RFP source found yet" elsewhere; a measured body with no funding seen in two years is hidden from every view and counted in the run report; lapsed bodies are kept and re-checked, never deleted, and return when new funding lands. Each body carries an area, the Grants.gov topics its money carries and an opportunity link; refreshed by one scheduled run with a stage-health row (epic GS#3764). Each body (the administering entity) keys its own AG page and takes one in-session enrichment pass per generation: verdict, profile, funding-page and sign-up pointers (Nathan, 2026-11-18). One funding no outside organization is hidden, data kept; one funding only governments shows, labelled. No model call per RFP.
 - `gs.data-quality` · live · Data quality: the write gate, nightly snapshots and drift scans, freshness SLAs, the stage-health ledger, canaries, the Vintner funnel, operator stats.
-  - 43 modules, 18,616 lines; 46 feature PRs in 90 days. → hold
+  - 48 modules, 21,145 lines; 46 feature PRs in 90 days. → hold
 - `gs.safety` · live · Database safety: operator-armed prod migrations, pre-migration and weekly B2 backups, the restore drill, wipe canaries, the Neon budget canary.
   - 20 modules, 4,847 lines; 5 feature PRs in 90 days. → hold
-- `gs.dagster-runtime` · live · Dagster runtime: definitions, schedules, sensors and run guards; zombie and orphan reapers; the out-of-band daemon watchdog; cron check-ins.
-  - 19 modules, 5,258 lines; 20 feature PRs in 90 days. → hold
+- `gs.dagster-runtime` · live · Dagster runtime: definitions, schedules, sensors and run guards; zombie and orphan reapers; the out-of-band daemon watchdog; cron check-ins; schedule records.
+  - 28 modules, 7,421 lines; 20 feature PRs in 90 days. → hold
 - `gs.dev-gates` · live · Dev gates: the gaudi boy-scout ratchet, migration and reader-privilege drift, Dagster lints, the pin-bump notice to AG, the divergence watchdog.
   - 15 modules, 3,439 lines; 15 feature PRs in 90 days, 13 of them on `dev/boy_scout.py`. → hold
 
@@ -108,7 +108,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - G4 (grantspider; `ag_research_views/__init__.py:260-271`, `services/enrichment_reaper.py`): Expired profile enrichments are served on purpose with an "as of" stamp (GS#2459); refill runs only from in-session drains (no scheduled refill)
 - L-GS-1 (grantspider; `git grep -n "def \(_coerce_positive_int\|_base_url_for\|_parse_us_date\|_in_list\|_check_in\|_db_url\)\b" origin/main -- src/ scripts/audits/` (GS be9ed67)): Copied helpers, identical once docstrings are dropped: `_coerce_positive_int` in `enrichment_reaper.py`, `enrichment_ttl.py` and `opportunity_reaper.py`; `_base_url_for` in `homepage_fallback.py`, `sitemap_discovery.py` and `sitemap_enumeration.py`; `_parse_us_date` in the US Chamber spider and `ga_gma.py`; `_db_url` in six `scripts/audits/` scripts. Five models render a `column IN (...)` CHECK body with `_in_list` (2) or `_check_in` (3), which differ only in quoting.
 - L-GS-2 (grantspider; `git ls-tree -r --name-only origin/main -- src/grantspider | grep -E "cleanup|repair|backfill|clear|rescore|reprocess"` (GS be9ed67; the `fix` stem matches only `*_fixture.py`)): 41 modules (27 services, 13 CLIs, 1 asset) are named for a cleanup, repair, backfill, clear, rescore or reprocess, and nothing retires one after it has run. 18 of them have not changed since before 2026-08-02; at least four of those are scheduled producers rather than repairs (NTEE, filer-name index, page classification). `services/operations_ledger.py` exists to stamp out-of-band ops, so a run can be proven before a repair is deleted
-- L-GS-3 (grantspider; Import graph at GS be9ed67 (2026-10-31); the 23 modules are listed in a comment on this row in estate-map.yaml): 23 modules have no live importer: no CLI command, Dagster definition, script, Alembic file, AG import or dotted-path string reaches them, only tests. Among them are `page_triage.py`, a Haiku page labeller beside the standing rule of no LLM tokens on page classification, the NOFO summariser, the US Chamber connector package and the local-filesystem store
+- L-GS-3 (grantspider; Import graph at GS be9ed67 (2026-10-31); the 22 still there are listed in a comment on this row in estate-map.yaml): 22 modules have no live importer: no CLI command, Dagster definition, script, Alembic file, AG import or dotted-path string reaches them, only tests. Among them are `page_triage.py`, a Haiku page labeller beside the standing rule of no LLM tokens on page classification, the NOFO summariser, the US Chamber connector package and the local-filesystem store
 - L-GS-4 (grantspider; GS#3856; 125 of 2,296 bodies hold one, none polled (2026-11-18)): No bids page is polled (`refresh.yaml` holds `poll`), so no pass-through RFP is recorded
 - L-GS-5 (grantspider; GS#3978 (open), under OS#750): No restore of the research database has a recorded pass; the first drill run is owed
 - L-DEV-1 (oversteward; `/sync-status`; OS#572): Dev-family copies drift: `new-session.sh` is one version behind in every repo; exchequer's `guard_main_worktree.py` differs; `worktree_doctor.py` is absent in wphelper, ai-assistants, exchequer, gaudi and pre-#571 in AG, GS, fiscus

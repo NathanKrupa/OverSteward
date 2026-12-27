@@ -67,17 +67,17 @@ PR reported is the signal worth acting on.
 - **`ci-heavy`** — pytest and research-drift against a real `pgvector/pgvector:pg17` service container. PRs to `main` only; it skips staging PRs.
 - **`ci-red-alert`** — runs only when one of the four above ends `failure` or `cancelled` on a PR into `staging` **or** `main`, and opens (or comments on) a `ci-red` issue for that PR through `scripts/ci/ci_red_alert.py`. That script is a byte-copy of grantspider's, which is canonical; OverSteward's `tests/test_ci_red_alert_copies.py` compares the two.
 
-Every job checks out the **PR head SHA** (`github.event.pull_request.head.sha`),
-not the merge ref, and the ratchets in `ci-light` compare against the
-**merge-base** of the event's recorded base SHA and that head — never
+Every job checks out the default ref, `github.sha`: on a PR, **GitHub's test
+merge** of the head into its base, not the PR head (AG#2848). The ratchets in
+`ci-light` compare against that merge's first parent (`HEAD^1`), never
 `origin/$BASE_REF`, which another merge has often already advanced past the PR.
 
 No check is required, so GitHub holds no merge for CI and the wait is yours:
 merge once every check on your head is green (playbook step 16). A red run is
 not lost, because it lands as an open `ci-red` issue, and an open `ci-red`
 issue stops dispatch on this repo until it closes. **The promote guard
-`.claude/hooks/guard_promote_ci_red.py` is deployed** on `staging` (registered
-in `.claude/settings.json`; `main` gets it at the next promote): it refuses
+`.claude/hooks/guard_promote_ci_red.py` is deployed** (registered in
+`.claude/settings.json`): it refuses
 opening a `staging` → `main` promote PR while any `ci-red` issue is open, and
 refuses with a different message when it could not ask GitHub.
 
