@@ -192,7 +192,7 @@ capabilities:
     aigranthelper:
     - apps/research/hybrid_search.py
     - apps/research/keyword_search.py
-    - apps/research/semantic_search.py
+    - apps/research/query_embedding.py
     - apps/research/typesense_search.py
     - apps/research/gov_typesense_search.py
     - apps/research/scoring/
@@ -208,7 +208,7 @@ capabilities:
     - apps/pipeline/match_triage.py
     - apps/pipeline/management/commands/score_grants.py
     - apps/pipeline/management/commands/explain_grant.py
-  current_shape: '24 modules, 3,993 lines; 10 feature PRs in 90 days. Split across two apps: research holds
+  current_shape: '23 modules, 4,376 lines; 10 feature PRs in 90 days. Split across two apps: research holds
     search and heuristic + semantic scoring (`match_service.py`, 641 lines); pipeline holds the alignment
     engine that persists ProgramGrantAlignment rows (`match_engine.py`, 344).'
   target_shape: hold
@@ -540,8 +540,6 @@ capabilities:
     - apps/core/models.py
     - apps/core/outbound.py
     - apps/core/ratelimit.py
-    - apps/core/honeypot.py
-    - apps/core/views_honeypot.py
     - apps/core/turnstile.py
     - apps/core/uploads.py
     - apps/core/storage.py
@@ -553,19 +551,22 @@ capabilities:
     - apps/core/templatetags/
     - apps/core/management/__init__.py
     - apps/core/management/commands/__init__.py
-    - apps/core/management/commands/honeypot_unblock.py
     - apps/core/cron_checkin.py
     - config/settings/staging.py
-  locations:
-  - {type: path, ref: 'aigranthelper:config/settings/staging_guard.py', unverified: true}
-  - {type: path, ref: 'aigranthelper:apps/core/database_identity.py', unverified: true}
+    - config/settings/staging_guard.py
+    - apps/core/database_identity.py
+    - apps/core/cache_backend.py
+    - apps/core/fail_open.py
+    - apps/core/held_connections.py
+    - apps/core/outbound_links.py
+    - apps/core/sentry_sampling.py
+    - apps/core/slow_requests.py
   invariants: [I-25]
   liabilities: [L-AG-4, L-AG-10, L-AG-11, L-AG-15]
-  current_shape: '30 modules, 3,048 lines; 29 feature PRs in 90 days. `models.py` holds other capabilities''
+  current_shape: '36 modules, 3,726 lines; 29 feature PRs in 90 days. `models.py` holds other capabilities''
     tables (SitemapSnapshot, StateHubMemberList, OutboundEmail, BlockedIP beside Activity and OrgDocument).
     13 management commands carry their own copy of the `_sentry_check_in_start/_finish` pair (L-AG-4, AG
-    b160e9e); `cron_checkin.py` is its shared home, with `monitor_crawl` its one caller so far. The
-    staging boot guard (I-25) is on AG `staging` only until the next promote.'
+    b160e9e); `cron_checkin.py` is its shared home, with `monitor_crawl` its one caller so far.'
   target_shape: 'The 13 copied check-in pairs move onto `cron_checkin.py` (L-AG-4); the tables in `models.py`
     move to the apps whose capabilities own them.'
 - id: ag.notifications
@@ -592,7 +593,8 @@ capabilities:
 - id: ag.ops
   kind: code
   purpose: 'Operator surface: the ops dashboard and experiment tracker, `/internal/ops/` reports and verdicts,
-    the load test, DB backup and scratch.'
+    the load test, DB backup and scratch,
+    the restore drill, and staging''s seed.'
   status: live
   feeds: [os.session-sweeps]
   claims:
@@ -620,17 +622,23 @@ capabilities:
     - apps/ops/management/commands/db_scratch.py
     - apps/ops/management/commands/loadtest_cohort.py
     - apps/ops/management/commands/refresh_platform_stats.py
-  locations:
-  - {type: path, ref: 'aigranthelper:apps/ops/staging_seed.py', unverified: true}
-  - {type: path, ref: 'aigranthelper:apps/ops/public_content.py', unverified: true}
-  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/seed_staging.py', unverified: true}
-  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/export_public_content.py', unverified: true}
-  - {type: path, ref: 'aigranthelper:apps/ops/management/commands/import_public_content.py', unverified: true}
+    - apps/ops/staging_seed.py
+    - apps/ops/public_content.py
+    - apps/ops/management/commands/seed_staging.py
+    - apps/ops/management/commands/export_public_content.py
+    - apps/ops/management/commands/import_public_content.py
+    - apps/ops/staging_residue.py
+    - apps/ops/management/commands/clean_staging_residue.py
+    - apps/ops/restore_drill.py
+    - apps/ops/drill_docker.py
+    - apps/ops/drill_reader.py
+    - apps/ops/management/commands/restore_drill.py
+    - apps/ops/north_star_scorecard.py
+    - apps/ops/management/commands/north_star_scorecard.py
   liabilities: [L-AG-2, L-AG-4, L-AG-6, L-AG-7, L-AG-9, L-AG-10]
-  current_shape: '24 modules, 2,523 lines; 10 feature PRs in 90 days. `backup_database.py`''s ABOUTME still
+  current_shape: '37 modules, 4,990 lines; 10 feature PRs in 90 days. `backup_database.py`''s ABOUTME still
     names a Neon tenant DB (L-AG-2); production''s tenant DB is Railway Postgres. Staging''s seed and the
-    public-content copy into staging (I-25) are on AG `staging` only: unverified locations until the
-    next promote.'
+    public-content copy into staging refuse any other tenant database (I-25).'
   target_shape: hold
 - id: ag.acquisition-analytics
   kind: code
@@ -690,18 +698,16 @@ capabilities:
     aigranthelper:
     - apps/docs/
     - apps/core/management/commands/prune_help_screenshots_from_org_docs.py
+    - config/settings/docs_refresh.py
     - documentation/help-drafts/
     - docs/help/
     - docs/resources/
     - .github/workflows/docs-apply-drafts.yml
     - .github/workflows/docs-refresh.yml
     oversteward: [shared/agents/docs-author.md]
-  locations:
-  - {type: path, ref: 'aigranthelper:config/settings/docs_refresh.py', unverified: true}
   current_shape: '33 modules, 5,112 lines; 30 feature PRs in 90 days. Nine article drafts in
     `documentation/help-drafts/`; Docs Apply Drafts publishes them on the push to main that is the Tuesday
-    promotion. `services/capture.py` (755 lines, 12 PRs) drives Playwright screenshot capture. On AG
-    `staging` only, until the next promote: Docs Refresh seeds staging''s database and writes help rows to
+    promotion. `services/capture.py` (755 lines, 12 PRs) drives Playwright screenshot capture. Docs Refresh seeds staging''s database and writes help rows to
     production''s through a `help_content` alias, then copies public content into staging.'
   target_shape: hold
 - id: ag.dev-gates
@@ -712,6 +718,9 @@ capabilities:
   claims:
     aigranthelper:
     - apps/core/gaudi.py
+    - apps/core/gaudi_gates.py
+    - apps/core/semgrep_gate.py
+    - apps/core/semgrep_rules.py
     - apps/core/type_coverage.py
     - apps/core/requirements_export.py
     - apps/core/promotion_safety.py
@@ -726,15 +735,14 @@ capabilities:
     - .github/workflows/bump-gs-pin.yml
   invariants: [I-16, I-19, I-20, I-23]
   liabilities: [L-AG-3, L-AG-14]
-  current_shape: '7 modules, 1,251 lines, living in `apps/core/` beside product code; 4 feature PRs in 90
+  current_shape: '10 modules, 2,070 lines, living in `apps/core/` beside product code; 4 feature PRs in 90
     days. `make verify` is the local gate; `divergence-watchdog.yml` runs on push and daily at 13:00 UTC (I-20).
     `ci.yml` is a watchdog, not a required check (I-16): every job checks out the default ref, `github.sha`,
     which on a PR is GitHub''s test merge; the ratchets compare against its first parent (`HEAD^1`), and
     `HEAD_SHA` stays on the PR head only in `ci-red-alert`, where it names the run to `ci_red.py` (AG#2848).
     A red or timed-out job on a PR into `staging` or `main` files a
     `ci-red` issue through the `ci-red-alert` job (`scripts/ci/ci_red_alert.py`, a byte-copy of GS''s).
-    The promote guard `.claude/hooks/guard_promote_ci_red.py` is deployed and registered (I-23). All of this
-    is on `staging` (AG#2701, AG#2705) and reaches `main` at the next promote.'
+    The promote guard `.claude/hooks/guard_promote_ci_red.py` is deployed and registered (I-23).'
   target_shape: hold
 - id: ag.search-acquisition
   kind: content
@@ -1209,8 +1217,13 @@ capabilities:
     - src/grantspider/orchestration/gov_detail_hydration_assets.py
     - src/grantspider/orchestration/agency_hydration_assets.py
     - src/grantspider/orchestration/classify_opportunities.py
+    - src/grantspider/connectors/sam_program_fields.py
+    - src/grantspider/services/sam_program_fields.py
+    - src/grantspider/orchestration/sam_program_fields_assets.py
+    - src/grantspider/services/awards_saved_run.py
+    - src/grantspider/orchestration/awards_continuation_sensor.py
   liabilities: [L-GS-1, L-GS-2, L-GS-3]
-  current_shape: '40 modules, 11,468 lines; 16 feature PRs in 90 days. `gov_pipeline.py` (939 lines) loads
+  current_shape: '45 modules, 13,109 lines; 16 feature PRs in 90 days. `gov_pipeline.py` (939 lines) loads
     federal and state rows alike. Only the NIH and NSF hydration lanes are assets (#2428); the DOE strategy
     has no discovery feed. NOFO summarisation (`nofo_enrichment.py`, `nofo_prompts.py`, `nofo_pdf_store.py`)
     and `connectors/hydration/doe_osti.py` have no live importer (L-GS-3).'
@@ -1608,13 +1621,11 @@ capabilities:
     - src/grantspider/services/second_hop.py
     - src/grantspider/services/operator_document.py
     - src/grantspider/services/guideline_pdf.py
-    - src/grantspider/services/pdf_extractor.py
     - src/grantspider/services/markdown_snapshot.py
     - src/grantspider/services/markdown_frontmatter.py
     - src/grantspider/services/html_normalisation.py
     - src/grantspider/services/structured_metadata.py
     - src/grantspider/services/snapshot_error_requeue.py
-    - src/grantspider/services/snapshot_refresh.py
     - src/grantspider/services/snapshot_requeue.py
     - src/grantspider/services/wayback_parse.py
     - src/grantspider/services/wayback_pipeline.py
@@ -1627,12 +1638,14 @@ capabilities:
     - src/grantspider/cli/b2.py
     - src/grantspider/orchestration/snapshot_checks.py
     - src/grantspider/orchestration/snapshot_requeue_assets.py
-    - src/grantspider/orchestration/refresh_tier_assets.py
+    - src/grantspider/services/page_recheck.py
+    - src/grantspider/orchestration/recheck_assets.py
+    - src/grantspider/orchestration/funder_crawl_host.py
   liabilities: [L-GS-3]
-  current_shape: '35 modules, 12,790 lines; 32 feature PRs in 90 days. Two lanes share one fetch, robots and
+  current_shape: '35 modules, 14,409 lines; 32 feature PRs in 90 days. Two lanes share one fetch, robots and
     stamp: the host-concurrent drain (`sitemap_snapshot_async.py`) and the laptop crawler (`local_crawl.py`,
-    1,867 lines, 19 feature PRs). `crawlee_bridge.py`, `fetch_strategy_classifier.py` and `pdf_extractor.py`
-    (PyMuPDF, barred by GS#2602) have no live importer (L-GS-3).'
+    1,867 lines, 19 feature PRs). `crawlee_bridge.py` and `fetch_strategy_classifier.py` have no live importer
+    (L-GS-3). The freshness sweep (`page_recheck.py`) ships STOPPED; one funder-site crawl runs at a time.'
   target_shape: hold
 - id: gs.page-triage
   kind: code
@@ -2060,19 +2073,15 @@ capabilities:
     - src/grantspider/orchestration/stage_health_assets.py
     - src/grantspider/orchestration/stage_canary_assets.py
     - src/grantspider/orchestration/db_state_assets.py
-  locations:
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-irs-bmf.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-grant-reconcile.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-ntee-check.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-url-reachability.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-neutral-voice-rolling.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/dq-er-candidates.yml'}
-  - {type: workflow, ref: 'grantspider:.github/workflows/quality-audit.yml'}
+    - src/grantspider/orchestration/quality_audit_assets.py
+    - src/grantspider/services/quality_audit_ledger.py
+    - src/grantspider/cli/dq_quality_audit.py
   liabilities: [L-GS-2]
-  current_shape: '43 modules, 18,616 lines; 46 feature PRs in 90 days. `quality.py` holds `validate_batch()`,
+  current_shape: '48 modules, 21,145 lines; 46 feature PRs in 90 days. `quality.py` holds `validate_batch()`,
     which its ABOUTME names the single pre-write gate (not measured here). `cli/dq.py` is 1,807 lines (1,337
     code). `table_stats_registry.py` maps every table to a display group, so it was touched by 21 feature PRs.
-    `dq health` feeds the stage-health sweep (S-11).'
+    `dq health` feeds the stage-health sweep (S-11). The nightly quality audit is a Dagster asset; the seven
+    GitHub Actions data-quality schedules are retired (GS#4056).'
   target_shape: hold
 - id: gs.safety
   kind: code
@@ -2113,7 +2122,7 @@ capabilities:
 - id: gs.dagster-runtime
   kind: code
   purpose: 'Dagster runtime: definitions, schedules, sensors and run guards; zombie and orphan reapers; the
-    out-of-band daemon watchdog; cron check-ins.'
+    out-of-band daemon watchdog; cron check-ins; schedule records.'
   status: live
   claims:
     grantspider:
@@ -2136,9 +2145,18 @@ capabilities:
     - src/grantspider/orchestration/assets.py
     - src/grantspider/orchestration/run_failure_sensor.py
     - src/grantspider/orchestration/zombie_reaper_sensor.py
+    - src/grantspider/connectors/dagster_control.py
+    - src/grantspider/connectors/dagster_storage.py
+    - src/grantspider/services/schedule_change.py
+    - src/grantspider/services/schedule_findings.py
+    - src/grantspider/services/schedule_records.py
+    - src/grantspider/services/schedule_state.py
+    - src/grantspider/cli/ops_schedules.py
+    - src/grantspider/services/refresh_marks.py
+    - src/grantspider/cli/ops_refresh_marks.py
   locations:
   - {type: path, ref: 'grantspider:railway.toml'}
-  current_shape: '19 modules, 5,258 lines; 20 feature PRs in 90 days. `definitions.py` is the single import
+  current_shape: '28 modules, 7,421 lines; 20 feature PRs in 90 days. `definitions.py` is the single import
     surface for every asset, check, schedule and sensor (17 feature PRs); `schedules.py` is 1,727 lines. The
     daemon watchdog redeploys through the Railway connector. depends_on is omitted: the definitions import
     every asset module.'
@@ -2802,9 +2820,8 @@ invariants:
   text: 'AG staging runs on its own tenant database, `aigranthelper_staging`: `config/settings/staging.py`
     refuses to boot when the default alias names any other, and the staging-only writers (`seed_staging`,
     `import_public_content`) refuse unless the server reports that name. Staging still shares B2,
-    Typesense, Cloudflare, Resend and Sentry with production. On AG `staging`; `main` gets it at the next
-    promote'
-  cite: 'AG `origin/staging` (c92e4f5e1, 2026-12-17) `config/settings/staging.py`, `config/settings/staging_guard.py`
+    Typesense, Cloudflare, Resend and Sentry with production.'
+  cite: 'AG `origin/main` (7ca21b9a0, 2026-12-27) `config/settings/staging.py`, `config/settings/staging_guard.py`
     (`STAGING_DATABASE_NAME`), `apps/core/database_identity.py`, `apps/ops/staging_seed.py`,
     `apps/ops/public_content.py` (aigranthelper#3372, #3405); the shared services from OS#884''s scope,
     unverified against Railway'

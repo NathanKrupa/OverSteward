@@ -144,12 +144,6 @@ to re-capture rows production already holds, and read the run:
 gh workflow run docs-refresh.yml --repo NathanKrupa/aigranthelper --ref staging
 ```
 
-**Until the staging→main promote that carries aigranthelper #3403 (due 2026-12-22),
-never dispatch Docs Refresh from `main`:** `main`'s copy of the workflow predates the
-two-database flow. `git -C /home/natha/aigranthelper ls-tree origin/main
-config/settings/docs_refresh.py` prints nothing until that promote lands; once it lists
-the file, this paragraph is obsolete and should be deleted.
-
 It prunes only B2 blobs no row claims. A declared row whose capture failed is **kept**
 and reported as "Declared but not captured" — fix the route, selector or context; never
 delete the row to make the warning go away. Rows whose context the harness cannot

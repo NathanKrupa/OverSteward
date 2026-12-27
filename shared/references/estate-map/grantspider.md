@@ -29,7 +29,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.fiscal-synopsis` · live · Fiscal synopsis: a two-page funder PDF (giving line, sector box plot) rendered by WeasyPrint and stored in B2.
   - 10 modules, 2,757 lines; 6 feature PRs in 90 days. → hold
 - `gs.federal-opportunities` · live · Federal openings: Grants.gov with detail hydration, SAM listings and contracts, USASpending, agency page hydration, NOFO PDFs.
-  - 40 modules, 11,468 lines; 16 feature PRs in 90 days. → hold
+  - 45 modules, 13,109 lines; 16 feature PRs in 90 days. → hold
 - `gs.state-opportunities` · live · State and local openings: state portals, municipal leagues, vendor tenants (Submittable, AmpliFund, WebGrants) and RSS feeds.
   - 41 modules, 8,172 lines; 4 feature PRs in 90 days. → hold
 - `gs.funder-discovery` · live · Grantmaker discovery beyond the BMF: candidate queue, corporate sweeps and giving-platform probes, corporate-direct programmes, diocesan foundations.
@@ -49,7 +49,7 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.crawl-frontier` · live · Crawl frontier: the crawl graph (`mine_urls` + links), tiered cadence, and URL sources (sitemaps, homepage links, Common Crawl, on demand).
   - 31 modules, 9,479 lines; 21 feature PRs in 90 days. → hold
 - `gs.crawl` · live · Capture: the Railway snapshot drain and the laptop crawler with its SQLite resume ledger; Wayback; markdown snapshots to B2.
-  - 35 modules, 12,790 lines; 32 feature PRs in 90 days. → hold
+  - 35 modules, 14,409 lines; 32 feature PRs in 90 days. → hold
 - `gs.page-triage` · live · Page triage: URL-and-content heuristic page labels (no LLM), and the safety pass over untrusted crawl text before prompts and embeddings.
   - 7 modules, 1,291 lines; 2 feature PRs in 90 days. → hold
 - `gs.enrichment` · live · Funder profiles: the enrich-drain pull and apply, the two-pass research bench, section and about passes, gates, generations and TTL.
@@ -67,11 +67,11 @@ Each current shape is its first sentence; the full measurement is in the map.
 - `gs.authority-map` · building · The government-funder map: every public body that has funded in the last two years, federal to tribal, with the counties it serves, its focus and where it posts funding.
   - 88 modules, 26,269 lines at GS main dbb102dd; 98 first-parent merges on `origin/staging` touched them in the 90 days to 2026-11-18. → Every funder or potential funder visible (Nathan, 2026-11-13): a body is on the map when it funded in the last two years, a live directory designation counting; one with nothing open is flagged "No active RFP" where its notices or funding page are read and "No RFP source found yet" elsewhere; a measured body with no funding seen in two years is hidden from every view and counted in the run report; lapsed bodies are kept and re-checked, never deleted, and return when new funding lands. Each body carries an area, the Grants.gov topics its money carries and an opportunity link; refreshed by one scheduled run with a stage-health row (epic GS#3764). Each body (the administering entity) keys its own AG page and takes one in-session enrichment pass per generation: verdict, profile, funding-page and sign-up pointers (Nathan, 2026-11-18). One funding no outside organization is hidden, data kept; one funding only governments shows, labelled. No model call per RFP.
 - `gs.data-quality` · live · Data quality: the write gate, nightly snapshots and drift scans, freshness SLAs, the stage-health ledger, canaries, the Vintner funnel, operator stats.
-  - 43 modules, 18,616 lines; 46 feature PRs in 90 days. → hold
+  - 48 modules, 21,145 lines; 46 feature PRs in 90 days. → hold
 - `gs.safety` · live · Database safety: operator-armed prod migrations, pre-migration and weekly B2 backups, the restore drill, wipe canaries, the Neon budget canary.
   - 20 modules, 4,847 lines; 5 feature PRs in 90 days. → hold
-- `gs.dagster-runtime` · live · Dagster runtime: definitions, schedules, sensors and run guards; zombie and orphan reapers; the out-of-band daemon watchdog; cron check-ins.
-  - 19 modules, 5,258 lines; 20 feature PRs in 90 days. → hold
+- `gs.dagster-runtime` · live · Dagster runtime: definitions, schedules, sensors and run guards; zombie and orphan reapers; the out-of-band daemon watchdog; cron check-ins; schedule records.
+  - 28 modules, 7,421 lines; 20 feature PRs in 90 days. → hold
 - `gs.dev-gates` · live · Dev gates: the gaudi boy-scout ratchet, migration and reader-privilege drift, Dagster lints, the pin-bump notice to AG, the divergence watchdog.
   - 15 modules, 3,439 lines; 15 feature PRs in 90 days, 13 of them on `dev/boy_scout.py`. → hold
 
