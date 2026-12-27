@@ -209,8 +209,8 @@ capabilities:
     - apps/pipeline/management/commands/score_grants.py
     - apps/pipeline/management/commands/explain_grant.py
   current_shape: '23 modules, 4,376 lines; 10 feature PRs in 90 days. Split across two apps: research holds
-    search and heuristic + semantic scoring (`match_service.py`, 641 lines); pipeline holds the alignment
-    engine that persists ProgramGrantAlignment rows (`match_engine.py`, 344).'
+    search and heuristic + semantic scoring (`match_service.py`, 760 lines); pipeline holds the alignment
+    engine that persists ProgramGrantAlignment rows (`match_engine.py`, 393).'
   target_shape: hold
 - id: ag.funder-pages
   kind: code
@@ -566,7 +566,7 @@ capabilities:
   current_shape: '36 modules, 3,726 lines; 29 feature PRs in 90 days. `models.py` holds other capabilities''
     tables (SitemapSnapshot, StateHubMemberList, OutboundEmail, BlockedIP beside Activity and OrgDocument).
     13 management commands carry their own copy of the `_sentry_check_in_start/_finish` pair (L-AG-4, AG
-    b160e9e); `cron_checkin.py` is its shared home, with `monitor_crawl` its one caller so far.'
+    b160e9e); `cron_checkin.py` is its shared home, with five callers so far.'
   target_shape: 'The 13 copied check-in pairs move onto `cron_checkin.py` (L-AG-4); the tables in `models.py`
     move to the apps whose capabilities own them.'
 - id: ag.notifications
@@ -1223,7 +1223,7 @@ capabilities:
     - src/grantspider/services/awards_saved_run.py
     - src/grantspider/orchestration/awards_continuation_sensor.py
   liabilities: [L-GS-1, L-GS-2, L-GS-3]
-  current_shape: '45 modules, 13,109 lines; 16 feature PRs in 90 days. `gov_pipeline.py` (939 lines) loads
+  current_shape: '45 modules, 13,109 lines; 16 feature PRs in 90 days. `gov_pipeline.py` (1,111 lines) loads
     federal and state rows alike. Only the NIH and NSF hydration lanes are assets (#2428); the DOE strategy
     has no discovery feed. NOFO summarisation (`nofo_enrichment.py`, `nofo_prompts.py`, `nofo_pdf_store.py`)
     and `connectors/hydration/doe_osti.py` have no live importer (L-GS-3).'
@@ -1644,7 +1644,7 @@ capabilities:
   liabilities: [L-GS-3]
   current_shape: '35 modules, 14,409 lines; 32 feature PRs in 90 days. Two lanes share one fetch, robots and
     stamp: the host-concurrent drain (`sitemap_snapshot_async.py`) and the laptop crawler (`local_crawl.py`,
-    1,867 lines, 19 feature PRs). `crawlee_bridge.py` and `fetch_strategy_classifier.py` have no live importer
+    2,412 lines, 19 feature PRs). `crawlee_bridge.py` and `fetch_strategy_classifier.py` have no live importer
     (L-GS-3). The freshness sweep (`page_recheck.py`) ships STOPPED; one funder-site crawl runs at a time.'
   target_shape: hold
 - id: gs.page-triage
@@ -2078,10 +2078,9 @@ capabilities:
     - src/grantspider/cli/dq_quality_audit.py
   liabilities: [L-GS-2]
   current_shape: '48 modules, 21,145 lines; 46 feature PRs in 90 days. `quality.py` holds `validate_batch()`,
-    which its ABOUTME names the single pre-write gate (not measured here). `cli/dq.py` is 1,807 lines (1,337
-    code). `table_stats_registry.py` maps every table to a display group, so it was touched by 21 feature PRs.
-    `dq health` feeds the stage-health sweep (S-11). The nightly quality audit is a Dagster asset; the seven
-    GitHub Actions data-quality schedules are retired (GS#4056).'
+    which its ABOUTME names the single pre-write gate (not measured here). `cli/dq.py` is 1,772 lines. `table_stats_registry.py` maps every table to a display group, so it was touched by 21 feature PRs.
+    `dq health` feeds the stage-health sweep (S-11). The quality audit is a Dagster asset whose schedule is
+    STOPPED and has never run (2026-12-27); the seven GitHub Actions data-quality schedules are retired.'
   target_shape: hold
 - id: gs.safety
   kind: code
@@ -2157,7 +2156,7 @@ capabilities:
   locations:
   - {type: path, ref: 'grantspider:railway.toml'}
   current_shape: '28 modules, 7,421 lines; 20 feature PRs in 90 days. `definitions.py` is the single import
-    surface for every asset, check, schedule and sensor (17 feature PRs); `schedules.py` is 1,727 lines. The
+    surface for every asset, check, schedule and sensor (17 feature PRs); `schedules.py` is 1,935 lines. The
     daemon watchdog redeploys through the Railway connector. depends_on is omitted: the definitions import
     every asset module.'
   target_shape: hold
@@ -2978,20 +2977,20 @@ liabilities:
   capabilities: [gs.irs-ingestion, gs.grant-records, gs.federal-opportunities, gs.funder-discovery, gs.funder-records,
     gs.grantmaker-status, gs.website-resolution, gs.crawl-frontier, gs.page-triage, gs.enrichment, gs.funding-profile,
     gs.data-quality]
-# L-GS-3's 23 modules, as read from GS's import graph at be9ed67 (2026-10-31) and not re-derived
-# since (no command reproduces the reading; a grep of importers does not). The 23:
+# L-GS-3's 22 modules, as read from GS's import graph at be9ed67 (2026-10-31) and not re-derived
+# since (no command reproduces the reading; a grep of importers does not), less one since deleted. The 22:
 # `config/crawl_politeness.py`; `connectors/` `_rate_limiter`, `corporate_foundations/` (4),
 # `hydration/doe_osti`, `irs_stylesheets`, `nofo_pdf_store`, `storage`; `services/`
 # `contact_extractor`, `crawlee_bridge`, `csr_registry`, `enrichment_coverage`, `fetch_strategy_classifier`,
-# `matcher`, `nofo_enrichment`, `nofo_prompts`, `opportunity_tracker`, `page_triage`, `pdf_extractor`,
+# `matcher`, `nofo_enrichment`, `nofo_prompts`, `opportunity_tracker`, `page_triage`,
 # `peer_similarity`, `vendor_lifecycle`
 - id: L-GS-3
-  text: '23 modules have no live importer: no CLI command, Dagster definition, script, Alembic file, AG import
+  text: '22 modules have no live importer: no CLI command, Dagster definition, script, Alembic file, AG import
     or dotted-path string reaches them, only tests. Among them are `page_triage.py`, a Haiku page labeller
     beside the standing rule of no LLM tokens on page classification, the NOFO summariser, the US Chamber
     connector package and the local-filesystem store'
   owner: grantspider
-  tracking: Import graph at GS be9ed67 (2026-10-31); the 23 modules are listed in a comment on this row
+  tracking: Import graph at GS be9ed67 (2026-10-31); the 22 still there are listed in a comment on this row
     in estate-map.yaml
   capabilities: [gs.runtime, gs.outbound-http, gs.facsimiles, gs.federal-opportunities, gs.state-opportunities,
     gs.funder-discovery, gs.entity-resolution, gs.crawl, gs.page-triage, gs.enrichment, gs.metered-enrichment,

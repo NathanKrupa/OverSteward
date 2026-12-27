@@ -2958,7 +2958,8 @@ Every §3.14 watch-list row, in order:
   #4645 (12-23), #4699 (12-26, two migrations) and #4733 (12-26 evening, no
   migrations, in place of the 12-29 Tuesday promote).
 - **GS: the matchmaker** (GS#4517, GS#4511, GS#4502). Match documents rendered
-  from facts, with their dry run, caps and production guard (#4548, #4550–#4555);
+  from facts, with their dry run, caps and production guard (#4548, #4550–#4552,
+  #4554, #4555);
   a weight-free `match_candidates_v2` (#4556); one seeker profile and query
   renderer for GS and AG (#4558); the ranker over stored signals (#4560); the
   rerank through `match()` (#4557, #4561); the feature dump and train-only
@@ -2999,7 +3000,7 @@ Every §3.14 watch-list row, in order:
 - **AG: matching and search.** First-run matches from the mission statement
   (#3593); Match Analysis reads the funder's giving and none of our own scores
   (#3578, #3589, #3595, #3605); signed-out search filters by State and Cause (#3563); summary-only
-  funders render from the stored rollups, with a keyed grant browse (#3488–#3494).
+  funders render from the stored rollups, with a keyed grant browse (#3488–#3492, #3494).
 - **AG: Grant Studio.** A new draft makes no AI call and opens by asking for
   the first question (#3602, #3604, #3612); Pre-Flight QA is one click away,
   its checks named in plain English (#3586, #3608, #3609); prompts receive the
