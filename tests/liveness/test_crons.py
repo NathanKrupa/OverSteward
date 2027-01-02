@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import sys
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -201,6 +203,11 @@ class TestReadLogTimes:
         (stamp,) = self._read({"timestamp": "2027-01-02T05:02:19.204410351Z", "message": "x"})
         assert stamp == datetime(2027, 1, 2, 5, 2, 19, 204410, tzinfo=UTC)
 
+    def test_asks_for_more_than_one_line_since_they_can_be_out_of_order(self):
+        seen = []
+        read_log_times("pid", "production", _cron(), runner=lambda cmd: seen.extend(cmd) or "")
+        assert int(seen[seen.index("--lines") + 1]) > 1
+
     def test_an_empty_log_is_an_answer(self):
         assert self._read(raw="\n") == []
 
@@ -264,6 +271,43 @@ class TestSweep:
         assert asked == [("pid-1", "production", "tidy")]
         assert [(c.service, c.verdict) for c in report.crons] == [("tidy", CronVerdict.FIRED)]
 
+    def test_a_job_stuck_running_is_judged_too(self):
+        report = _swept(_stale, _cron("0 * * * *", stopped=False))
+        assert [c.verdict for c in report.crons] == [CronVerdict.NOT_FIRED]
+
+    def test_a_cron_never_deployed_does_not_hide_the_other_findings(self):
+        def _times(_project, _environment, state):
+            raise AssertionError(f"the log of {state.name} was asked for")
+
+        web = ServiceState("shop", "web", "CRASHED", True, "dep-2")
+        new = ServiceState("shop", "new", "", False, schedule="0 5 * * *")
+        report = _swept(_times, web, new)
+        assert [(s.name, s.health.value) for s in report.findings] == [
+            ("web", "down"), ("new", "unknown"),
+        ]  # fmt: skip
+
+    def test_a_running_cron_with_no_deployment_named_is_still_could_not_look(self):
+        with pytest.raises(RailwayUnavailableError, match="no deployment"):
+            _swept(read_log_times, ServiceState("shop", "odd", "SUCCESS", True, schedule="0 5 * * *"))
+
+    def test_the_sweeps_own_readers_judge_a_cron(self, tmp_path, monkeypatch):
+        """No reader injected: a stand-in ``railway`` on PATH answers every call."""
+        answers = {
+            "service": json.dumps(
+                [{"id": "svc-1", "name": "tidy", "status": "SUCCESS", "deploymentStopped": True,
+                  "deploymentId": "dep-1"}]
+            ),
+            "status": _status(("svc-1", "0 5 * * *")),
+            "deployment": "[]",
+            "logs": json.dumps({"timestamp": "2027-01-01T05:02:00Z", "message": "x"}),
+        }  # fmt: skip
+        railway = tmp_path / "railway"
+        railway.write_text(f"#!{sys.executable}\nimport sys\nprint({answers!r}[sys.argv[1]])\n")
+        railway.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        report = sweep([PROJECT], now=NOW)
+        assert [(c.service, c.verdict) for c in report.crons] == [("tidy", CronVerdict.NOT_FIRED)]
+
     def test_a_log_nobody_could_read_fails_the_sweep(self):
         def _blind(*_):
             raise RailwayUnavailableError("railway exited 1")
@@ -296,6 +340,12 @@ class TestRender:
         assert text.startswith("All 1 service(s) accounted for")
         assert "0 cron(s) fired on schedule, 1 awaiting its first run." in text
         assert "Cron awaiting its first run: shop/tidy (schedule 0 5 * * *" in text
+
+    def test_it_is_named_beside_a_finding_as_well(self):
+        new = _cron(deployed=_at("2027-01-02T12:00:00"))
+        text = render(_swept(lambda *_: [], new, ServiceState("shop", "web", "CRASHED", True)))
+        assert text.startswith("1 finding(s)")
+        assert "Cron awaiting its first run: shop/tidy" in text
 
 
 def test_the_morning_brief_names_a_cron_that_did_not_fire():
@@ -354,6 +404,7 @@ def _last_due(expression: str, moment: str) -> str:
         ("0 8 1 * *", "2027-01-01T07:59:00", "2026-12-01 08:00"),
         ("0 8 31 * *", "2027-03-01T00:00:00", "2027-01-31 08:00"),
         ("0 0 29 2 *", "2027-01-02T00:00:00", "2024-02-29 00:00"),
+        ("0 0 29 2 *", "2104-02-28T00:00:00", "2096-02-29 00:00"),
         ("10-40/15 * * * *", "2027-01-02T14:39:00", "2027-01-02 14:25"),
         ("0 0 1 */3 *", "2027-01-02T00:00:00", "2027-01-01 00:00"),
         ("0 0 1 */3 *", "2026-12-31T00:00:00", "2026-10-01 00:00"),

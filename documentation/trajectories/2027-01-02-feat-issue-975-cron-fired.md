@@ -5,6 +5,7 @@ branch: feat/issue-975-cron-fired
 issues:
   - oversteward#975
 session_kind: in-session-pickup
+reviewer: PASS-WITH-FINDINGS findings=4 tokens=unknown (harness: 13,203 output, 113,602 cache-write)
 ---
 
 # Trajectory — The liveness sweep reads whether each cron fired, from its own log
@@ -38,6 +39,11 @@ named as not judged.
 existing test that called it had to pass one. Making the default reader return the
 schedule with the service state removed three test edits and a parameter.
 
+**Review found one defect.** A scheduled service that was never deployed has no log to
+read, and asking for one aborted the whole sweep, hiding every other finding. It is a
+finding from its state already, so its log is no longer asked for. The review also showed
+that the sweep's default readers could be unplugged with every test green.
+
 ## What worked
 
 - [design] Put the clock forward on a live sweep — at +26 hours 14 of 17 crons turned into findings, and at +31 days all 17, which fixtures alone could not show.
@@ -47,6 +53,8 @@ schedule with the service state removed three test edits and a parameter.
 
 - [tooling][minutes] Recovered a blocked command's text from the session transcript by matching a phrase in it, and matched the recovering command itself, which then ran itself in a loop — the phrase was in both → remedy: take the first match, and read an extracted script before running it.
 - [design][minutes] Added a second injected reader to `sweep` and broke 30 existing tests, which had begun calling the real CLI — a new default dependency reaches every caller → remedy: extend what the existing reader returns before adding a reader beside it.
+
+- [design][minutes] Tested `sweep` only through injected readers, so nothing proved the real ones were wired in — swapping the default reader back would have judged no cron under a clean headline → remedy: one test on the defaults, with a stand-in CLI on `PATH`.
 
 ## What was learned
 

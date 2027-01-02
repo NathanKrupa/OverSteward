@@ -31,6 +31,7 @@ from oversteward.liveness.crons import judge_cron
 from oversteward.liveness.heartbeat import check_heartbeats
 from oversteward.liveness.models import (
     Deployment,
+    Health,
     LivenessReport,
     ProjectRef,
     ServiceState,
@@ -76,7 +77,7 @@ def sweep(
         ]
         states = list(pool.map(lambda pair: _with_newest(*pair, deployments), found))
         now = now or datetime.now(UTC)
-        scheduled = [(project, state) for project, state in found if state.schedule]
+        scheduled = [(p, state) for p, state in found if state.schedule and not _undeployed(state)]
         crons = tuple(
             pool.map(
                 lambda pair: judge_cron(
@@ -87,6 +88,14 @@ def sweep(
         )
     heartbeats = check_heartbeats(projects, states, now, log_reader)
     return LivenessReport(states=tuple(states), heartbeats=heartbeats, crons=crons)
+
+
+def _undeployed(state: ServiceState) -> bool:
+    """Railway named no deployment and no status: a finding already, with no log to read.
+
+    Asking for its log would raise, and hide every other finding behind "could not look".
+    """
+    return not state.deployment_id and state.serving_health is Health.UNKNOWN
 
 
 def _with_newest(

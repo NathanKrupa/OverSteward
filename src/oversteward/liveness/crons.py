@@ -12,6 +12,10 @@ judged; nothing is declared per job.
 work.** A run that exits non-zero is reported as down from its deployment state, and a
 job that can run while blind needs a ``heartbeats`` entry as well.
 
+A line written since the due time may also come from an earlier run that has not ended.
+Railway skipped the due run then, and the cron still reads as fired; a stuck run that
+keeps logging reads so for as long as it logs.
+
 **A job that prints nothing** still reads as fired, because Railway itself writes a
 ``Starting Container`` line for each run (measured 2027-01-02: one per run on the 11
 services whose logs were counted). Were that line to go, a silent job would read as not
