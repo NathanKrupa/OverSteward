@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from oversteward.liveness.models import Health, LivenessReport, ServiceState
+from oversteward.liveness.models import CronVerdict, Health, LivenessReport, ServiceState
 
 
 def render(report: LivenessReport) -> str:
@@ -27,14 +27,17 @@ def render(report: LivenessReport) -> str:
     beats = f"{len(report.heartbeats)} heartbeat(s) checked"
     findings = report.findings
     stale = report.heartbeat_findings
-    if not findings and not stale:
+    missed = report.cron_findings
+    crons = _cron_tally(report)
+    if not findings and not stale and not missed:
         healthy = "; ".join(f"{b.project}/{b.service} {b.detail}" for b in report.heartbeats)
         tail = f" — {healthy}" if healthy else ""
-        clean = f"All {checked} service(s) accounted for — {summary}. {beats}{tail}."
-        return "\n".join([clean, *_deployment_lines(report)])
+        clean = f"All {checked} service(s) accounted for — {summary}. {beats}{tail}. {crons}."
+        return "\n".join([clean, *_cron_lines(report), *_deployment_lines(report)])
 
     lines = [
-        f"{len(findings) + len(stale)} finding(s) ({checked} service(s) checked — {summary}; {beats}):",
+        f"{len(findings) + len(stale) + len(missed)} finding(s) "
+        f"({checked} service(s) checked — {summary}; {beats}; {crons}):",
         "",
     ]
     for state in findings:
@@ -42,12 +45,32 @@ def render(report: LivenessReport) -> str:
             f"  {state.project}/{state.name}  {state.health.value.upper()}  "
             f"({_why(state)})"
         )
+    for cron in missed:
+        lines.append(f"  {cron.project}/{cron.service}  NOT FIRED  ({cron.detail})")
     for beat in stale:
         lines.append(f"  {beat.project}/{beat.service}  {beat.problem}  ({beat.detail})")
     for beat in report.heartbeats:
         if beat.problem is None:
             lines.append(f"  {beat.project}/{beat.service}  heartbeat ok  ({beat.detail})")
-    return "\n".join([*lines, *_deployment_lines(report)])
+    return "\n".join([*lines, *_cron_lines(report), *_deployment_lines(report)])
+
+
+def _cron_tally(report: LivenessReport) -> str:
+    """How many crons fired, always, then how many landed in each other verdict any reached."""
+    counts = Counter(cron.verdict for cron in report.crons)
+    others = [v for v in CronVerdict if v is not CronVerdict.FIRED and counts[v]]
+    fired = f"{counts[CronVerdict.FIRED]} cron(s) {CronVerdict.FIRED.value}"
+    return ", ".join([fired, *(f"{counts[v]} {v.value}" for v in others)])
+
+
+def _cron_lines(report: LivenessReport) -> list[str]:
+    """Each cron that is neither a finding nor proved to have fired, and what it was judged on."""
+    told = (CronVerdict.FIRED, CronVerdict.NOT_FIRED)
+    return [
+        f"Cron {cron.verdict.value}: {cron.project}/{cron.service} ({cron.detail})."
+        for cron in report.crons
+        if cron.verdict not in told
+    ]
 
 
 def _why(state: ServiceState) -> str:
