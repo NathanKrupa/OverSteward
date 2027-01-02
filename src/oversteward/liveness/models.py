@@ -110,6 +110,8 @@ class ServiceState:
     commit: str = ""
     #: A deployment newer than the serving one, from :func:`newest_over`.
     newest: Deployment | None = None
+    #: The service's cron expression, in UTC; empty for a service that is not scheduled.
+    schedule: str = ""
 
     @property
     def serving_health(self) -> Health:
@@ -155,6 +157,30 @@ class HeartbeatState:
     detail: str
 
 
+class CronVerdict(Enum):
+    """Whether a scheduled service ran when it was last due."""
+
+    FIRED = "fired on schedule"
+    #: The run before the last due time has not ended, and Railway skips one behind it.
+    RUNNING = "still running"
+    #: Deployed too late for its last due time, so its log has no run to hold yet.
+    AWAITING = "awaiting its first run"
+    #: The finding: no line since the last due time.
+    NOT_FIRED = "not fired"
+    #: Last due longer ago than Railway keeps a log, so an empty one proves nothing.
+    EXPIRED = "not judged: last due before the oldest log Railway keeps"
+
+
+@dataclass(frozen=True, slots=True)
+class CronState:
+    """One scheduled service's judgement, with the schedule and times it rests on."""
+
+    project: str
+    service: str
+    verdict: CronVerdict
+    detail: str
+
+
 @dataclass(frozen=True, slots=True)
 class ProjectRef:
     """A Railway project/environment pair the sweep should cover."""
@@ -172,6 +198,8 @@ class LivenessReport:
     states: tuple[ServiceState, ...]
     #: Each declared heartbeat's judgement: the cron is not only deployed but still printing its row.
     heartbeats: tuple[HeartbeatState, ...] = ()
+    #: Every scheduled service, judged by whether its last due run started.
+    crons: tuple[CronState, ...] = ()
 
     @property
     def findings(self) -> tuple[ServiceState, ...]:
@@ -183,8 +211,15 @@ class LivenessReport:
         """Heartbeats that are missing, absent, stale, unreadable or blind."""
         return tuple(b for b in self.heartbeats if b.problem is not None)
 
+    @property
+    def cron_findings(self) -> tuple[CronState, ...]:
+        """Scheduled services that did not start when they were last due."""
+        return tuple(c for c in self.crons if c.verdict is CronVerdict.NOT_FIRED)
+
 
 __all__ = [
+    "CronState",
+    "CronVerdict",
     "Deployment",
     "Health",
     "Heartbeat",

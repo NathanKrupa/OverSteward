@@ -23,12 +23,15 @@ from oversteward.liveness.client import (
     RailwayConfigError,
     read_deployments,
     read_final_line,
+    read_log_times,
     read_messages,
-    read_project,
+    read_scheduled_project,
 )
+from oversteward.liveness.crons import judge_cron
 from oversteward.liveness.heartbeat import check_heartbeats
 from oversteward.liveness.models import (
     Deployment,
+    Health,
     LivenessReport,
     ProjectRef,
     ServiceState,
@@ -37,8 +40,8 @@ from oversteward.liveness.models import (
 
 DeploymentReader = Callable[[str, str, ServiceState], Sequence[Deployment]]
 
-#: Deployment lists read at once: one call per service, each most of a second.
-_READERS = 8
+#: Calls to Railway made at once. A deployment list takes most of a second, a log about two.
+_READERS = 16
 
 #: What stands for the commit of a serving deployment its own list does not hold.
 _UNLISTED = "unlisted"
@@ -47,9 +50,10 @@ _UNLISTED = "unlisted"
 def sweep(
     projects: Sequence[ProjectRef],
     *,
-    reader: Callable[..., tuple] = read_project,
+    reader: Callable[..., tuple] = read_scheduled_project,
     deployments: DeploymentReader = read_deployments,
     log_reader: Callable[[str, str, ServiceState], list[str]] = read_messages,
+    log_times: Callable[[str, str, ServiceState], Sequence[datetime]] = read_log_times,
     now: datetime | None = None,
 ) -> LivenessReport:
     """Read every project and return one report.
@@ -64,15 +68,34 @@ def sweep(
         raise RailwayConfigError(
             "no Railway projects configured — nothing to sweep. Add them to registry.yaml."
         )
-    found = [
-        (project, state)
-        for project in projects
-        for state in reader(project.name, project.project_id, project.environment)
-    ]
     with ThreadPoolExecutor(_READERS) as pool:
+        services = pool.map(lambda p: reader(p.name, p.project_id, p.environment), projects)
+        found = [
+            (project, state)
+            for project, read in zip(projects, services, strict=True)
+            for state in read
+        ]
         states = list(pool.map(lambda pair: _with_newest(*pair, deployments), found))
-    heartbeats = check_heartbeats(projects, states, now or datetime.now(UTC), log_reader)
-    return LivenessReport(states=tuple(states), heartbeats=heartbeats)
+        now = now or datetime.now(UTC)
+        scheduled = [(p, state) for p, state in found if state.schedule and not _undeployed(state)]
+        crons = tuple(
+            pool.map(
+                lambda pair: judge_cron(
+                    pair[1], log_times(pair[0].project_id, pair[0].environment, pair[1]), now
+                ),
+                scheduled,
+            )
+        )
+    heartbeats = check_heartbeats(projects, states, now, log_reader)
+    return LivenessReport(states=tuple(states), heartbeats=heartbeats, crons=crons)
+
+
+def _undeployed(state: ServiceState) -> bool:
+    """Railway named no deployment and no status: a finding already, with no log to read.
+
+    Asking for its log would raise, and hide every other finding behind "could not look".
+    """
+    return not state.deployment_id and state.serving_health is Health.UNKNOWN
 
 
 def _with_newest(

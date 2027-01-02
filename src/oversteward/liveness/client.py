@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from oversteward.liveness.models import Deployment, ServiceState
@@ -158,28 +159,78 @@ def read_deployments(
 
 def _created_at(deployment: object) -> datetime | None:
     """The deployment's zoned creation time, or None when Railway gave none it could read."""
-    if not isinstance(deployment, dict):
-        return None
+    return _zoned(deployment.get("createdAt")) if isinstance(deployment, dict) else None
+
+
+def _zoned(text: object) -> datetime | None:
     try:
-        stamped = datetime.fromisoformat(str(deployment.get("createdAt") or ""))
+        stamped = datetime.fromisoformat(str(text or ""))
     except ValueError:
         return None
     return stamped if stamped.tzinfo is not None else None
+
+
+def read_schedules(
+    project_id: str,
+    environment: str,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+) -> dict[str, str]:
+    """Each service's cron expression by service id; empty for one that is not scheduled.
+
+    ``railway status`` is the CLI's only read that carries schedules, and nothing else it
+    sends is kept. A payload without the field raises: read as "no schedules", it would
+    turn every cron into a service nobody judges.
+    """
+    raw = runner(
+        ["railway", "status", "--json", "--project", project_id, "--environment", environment]
+    )
+    try:
+        environments = [edge["node"] for edge in json.loads(raw)["environments"]["edges"]]
+        (wanted,) = [node for node in environments if node["name"] == environment]
+        services = [edge["node"] for edge in wanted["serviceInstances"]["edges"]]
+        return {str(node["serviceId"]): str(node["cronSchedule"] or "") for node in services}
+    except (ValueError, KeyError, TypeError):
+        raise RailwayUnavailableError(
+            f"railway sent no readable schedules for the {environment} environment"
+        ) from None
+
+
+def read_scheduled_project(
+    project_name: str,
+    project_id: str,
+    environment: str,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+) -> tuple[ServiceState, ...]:
+    """:func:`read_project`, each state carrying its schedule.
+
+    A service the schedules do not name raises: nobody said whether it is a cron.
+    """
+    states = read_project(project_name, project_id, environment, runner=runner)
+    schedules = read_schedules(project_id, environment, runner=runner)
+    for state in states:
+        if state.service_id not in schedules:
+            raise RailwayUnavailableError(
+                f"railway did not say whether {project_name}/{state.name} is scheduled"
+            )
+    return tuple(replace(state, schedule=schedules[state.service_id]) for state in states)
 
 
 #: Log lines fetched to find the final one: enough to step over trailing blank lines.
 _LOG_LINES = 20
 
 
+def _entries(raw: str, service: str) -> list[object]:
+    try:
+        return [json.loads(line) for line in raw.splitlines() if line.strip()]
+    except json.JSONDecodeError:
+        raise RailwayUnavailableError(f"railway sent an unparseable log line for {service}") from None
+
+
 def _messages(raw: str, service: str) -> list[str]:
     messages = []
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            raise RailwayUnavailableError(f"railway sent an unparseable log line for {service}") from None
+    for entry in _entries(raw, service):
         message = entry.get("message") if isinstance(entry, dict) else None
         if isinstance(message, str) and message.strip():
             messages.append(message.strip())
@@ -204,9 +255,48 @@ def read_messages(
     An empty list is an answer (the job printed nothing); a deployment with no id
     or an unreadable payload raises, since that is "could not look".
     """
+    return _messages(_read_log(project_id, environment, state, runner, lines), state.name)
+
+
+#: Log lines fetched to date a cron's newest one. A job's own stamps can leave the last
+#: few slightly out of order, so the latest of them is taken, not the last.
+_STAMP_LOG_LINES = 5
+
+
+def read_log_times(
+    project_id: str,
+    environment: str,
+    state: ServiceState,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+) -> list[datetime]:
+    """When each of the newest lines of the service's latest deployment was written.
+
+    An empty list is an answer (the log is empty); a line with no readable zoned
+    timestamp raises, since a job cannot be dated by it. No message is kept.
+    """
+    raw = _read_log(project_id, environment, state, runner, _STAMP_LOG_LINES)
+    times = []
+    for entry in _entries(raw, state.name):
+        stamped = _zoned(entry.get("timestamp")) if isinstance(entry, dict) else None
+        if stamped is None:
+            raise RailwayUnavailableError(
+                f"railway sent a log line with no readable zoned timestamp for {state.name}"
+            )
+        times.append(stamped)
+    return times
+
+
+def _read_log(
+    project_id: str,
+    environment: str,
+    state: ServiceState,
+    runner: Callable[[Sequence[str]], str],
+    lines: int,
+) -> str:
     if not state.deployment_id:
         raise RailwayUnavailableError(f"railway named no deployment for {state.name}")
-    raw = runner(
+    return runner(
         [
             "railway",
             "logs",
@@ -223,7 +313,6 @@ def read_messages(
             state.name,
         ]
     )
-    return _messages(raw, state.name)
 
 
 def read_final_line(
@@ -253,6 +342,9 @@ __all__ = [
     "RailwayUnavailableError",
     "read_deployments",
     "read_final_line",
+    "read_log_times",
     "read_messages",
     "read_project",
+    "read_scheduled_project",
+    "read_schedules",
 ]

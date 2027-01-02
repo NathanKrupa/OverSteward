@@ -250,7 +250,8 @@ def liveness_urgent(
     final_line: FinalLineReader = crash_line,
 ) -> tuple[str, ...]:
     """One line per Railway service that is down or in a state nothing classifies,
-    then one per declared heartbeat that is missing, absent, stale, unreadable or blind.
+    then one per cron that did not start when it was last due, then one per declared
+    heartbeat that is missing, absent, stale, unreadable or blind.
 
     A service whose exact ``<project>/<service>`` key is in ``known`` is marked
     ``KNOWN→<repo>#n`` only while that issue is open and, for a signed entry,
@@ -271,11 +272,15 @@ def liveness_urgent(
         )
         for state in report.findings
     )
+    crons = tuple(
+        f"Railway: {c.project} / {c.service} cron did not fire ({c.detail})"
+        for c in report.cron_findings
+    )
     beats = tuple(
         f"Railway: {b.project} / {b.service} heartbeat {b.problem} ({b.detail})"
         for b in report.heartbeat_findings
     )
-    return services + beats
+    return services + crons + beats
 
 
 def question_text(thread: AskThread) -> str:
