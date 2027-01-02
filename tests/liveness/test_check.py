@@ -34,7 +34,6 @@ class TestSweep:
         report = sweep(
             [_GS, _AG],
             deployments=lambda *_: (),
-            schedules=lambda *_: {"": ""},
             reader=_reader(
                 {
                     "grantspider": (ServiceState("grantspider", "web", "SUCCESS", False),),
@@ -55,7 +54,7 @@ class TestSweep:
 
         # A partial sweep reported as complete is the failure this instrument removes.
         with pytest.raises(RailwayUnavailableError):
-            sweep([_GS], reader=_explode, schedules=lambda *_: {})
+            sweep([_GS], reader=_explode)
 
 
 class TestReadProject:

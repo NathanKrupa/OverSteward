@@ -13,9 +13,6 @@ Each service is judged on the deployment that is serving and on any newer one
 one that is building is in flight, and the last line names the commit each
 project serves.
 
-Each service with a cron schedule is judged on whether its last due run started, by
-the stamps on its own log lines (OS#975).
-
 Exit codes carry meaning and must not be collapsed:
 
 * **0** — a measured answer, whether or not anything is down.

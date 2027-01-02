@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from oversteward.liveness.models import Deployment, ServiceState
@@ -195,6 +196,27 @@ def read_schedules(
         ) from None
 
 
+def read_scheduled_project(
+    project_name: str,
+    project_id: str,
+    environment: str,
+    *,
+    runner: Callable[[Sequence[str]], str] = _run,
+) -> tuple[ServiceState, ...]:
+    """:func:`read_project`, each state carrying its schedule.
+
+    A service the schedules do not name raises: nobody said whether it is a cron.
+    """
+    states = read_project(project_name, project_id, environment, runner=runner)
+    schedules = read_schedules(project_id, environment, runner=runner)
+    for state in states:
+        if state.service_id not in schedules:
+            raise RailwayUnavailableError(
+                f"railway did not say whether {project_name}/{state.name} is scheduled"
+            )
+    return tuple(replace(state, schedule=schedules[state.service_id]) for state in states)
+
+
 #: Log lines fetched to find the final one: enough to step over trailing blank lines.
 _LOG_LINES = 20
 
@@ -323,5 +345,6 @@ __all__ = [
     "read_log_times",
     "read_messages",
     "read_project",
+    "read_scheduled_project",
     "read_schedules",
 ]

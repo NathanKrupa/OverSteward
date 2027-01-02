@@ -88,8 +88,9 @@ def _verdict(
                 f"{state.project}/{state.name} has no log line and no readable deployment time"
             )
         return CronVerdict.EXPIRED if now - due > _LOG_KEPT else CronVerdict.NOT_FIRED
-    # Railway skips a run while the one before it is still going. One silent for a whole
-    # further period is stuck, and is holding every run behind it.
+    # Railway shows a cron as running only while a run is going (watched 2027-01-02), and by
+    # its documentation skips a run due meanwhile. One silent for a whole further period is
+    # stuck, and is holding every run behind it.
     running = state.serving_health in (Health.RUNNING, Health.IN_FLIGHT)
     return CronVerdict.RUNNING if running and newest >= due_before else CronVerdict.NOT_FIRED
 

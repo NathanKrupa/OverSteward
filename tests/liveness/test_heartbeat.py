@@ -23,8 +23,8 @@ BEAT = Heartbeat(
 )
 PROJECT = ProjectRef(name="threepio", project_id="pid-3", heartbeats=(BEAT,))
 def swept(projects, **kwargs):
-    """A sweep in which no service is scheduled or has a deployment newer than the one it serves."""
-    return sweep(projects, deployments=lambda *_a: (), schedules=lambda *_a: {"": ""}, **kwargs)
+    """A sweep in which no service has a deployment newer than the one it serves."""
+    return sweep(projects, deployments=lambda *_a: (), **kwargs)
 
 
 CRON = ServiceState("threepio", "send-cap", "SUCCESS", True, deployment_id="dep-1")

@@ -14,20 +14,18 @@ cannot be read raises rather than contributing an empty list.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 
 from oversteward.liveness.client import (
     RailwayConfigError,
-    RailwayUnavailableError,
     read_deployments,
     read_final_line,
     read_log_times,
     read_messages,
-    read_project,
-    read_schedules,
+    read_scheduled_project,
 )
 from oversteward.liveness.crons import judge_cron
 from oversteward.liveness.heartbeat import check_heartbeats
@@ -51,10 +49,9 @@ _UNLISTED = "unlisted"
 def sweep(
     projects: Sequence[ProjectRef],
     *,
-    reader: Callable[..., tuple] = read_project,
+    reader: Callable[..., tuple] = read_scheduled_project,
     deployments: DeploymentReader = read_deployments,
     log_reader: Callable[[str, str, ServiceState], list[str]] = read_messages,
-    schedules: Callable[[str, str], Mapping[str, str]] = read_schedules,
     log_times: Callable[[str, str, ServiceState], Sequence[datetime]] = read_log_times,
     now: datetime | None = None,
 ) -> LivenessReport:
@@ -71,11 +68,11 @@ def sweep(
             "no Railway projects configured — nothing to sweep. Add them to registry.yaml."
         )
     with ThreadPoolExecutor(_READERS) as pool:
-        timetables = pool.map(lambda p: schedules(p.project_id, p.environment), projects)
+        services = pool.map(lambda p: reader(p.name, p.project_id, p.environment), projects)
         found = [
-            (project, _with_schedule(state, timetable))
-            for project, timetable in zip(projects, timetables, strict=True)
-            for state in reader(project.name, project.project_id, project.environment)
+            (project, state)
+            for project, read in zip(projects, services, strict=True)
+            for state in read
         ]
         states = list(pool.map(lambda pair: _with_newest(*pair, deployments), found))
         now = now or datetime.now(UTC)
@@ -90,16 +87,6 @@ def sweep(
         )
     heartbeats = check_heartbeats(projects, states, now, log_reader)
     return LivenessReport(states=tuple(states), heartbeats=heartbeats, crons=crons)
-
-
-def _with_schedule(state: ServiceState, timetable: Mapping[str, str]) -> ServiceState:
-    """``state`` with its schedule; a service the timetable does not hold is "could not look"."""
-    try:
-        return replace(state, schedule=timetable[state.service_id])
-    except KeyError:
-        raise RailwayUnavailableError(
-            f"railway did not say whether {state.project}/{state.name} is scheduled"
-        ) from None
 
 
 def _with_newest(

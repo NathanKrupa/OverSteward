@@ -32,16 +32,11 @@ def _deployment(status: str, *, id: str = "dep-new", commit: str = NEW) -> Deplo
 OLDER = _deployment("SUCCESS", id="dep-old", commit=OLD)
 
 
-def _unscheduled(*_):
-    return {"": "", "svc-1": ""}
-
-
 def _swept(*deployments: Deployment, state: ServiceState = SERVING, project=GS, **kwargs):
     return sweep(
         [project],
         reader=lambda *_: (state,),
         deployments=lambda _pid, _env, _state: deployments,
-        schedules=_unscheduled,
         **kwargs,
     )
 
@@ -117,7 +112,6 @@ class TestSweep:
                 ServiceState(name, s, "SUCCESS", False, f"dep-{s}") for s in states[name]
             ),
             deployments=_deployments,
-            schedules=_unscheduled,
         )
         assert sorted(asked) == [
             ("pid-1", "production", "a"), ("pid-1", "production", "b"), ("pid-2", "staging", "c"),
@@ -131,7 +125,7 @@ class TestSweep:
             raise RailwayUnavailableError("railway exited 1")
 
         with pytest.raises(RailwayUnavailableError):
-            sweep([GS], reader=lambda *_: (SERVING,), deployments=_blind, schedules=_unscheduled)
+            sweep([GS], reader=lambda *_: (SERVING,), deployments=_blind)
 
     def test_a_failed_build_does_not_make_a_young_heartbeat_overdue(self):
         """The cron still serves and awaits its first run; the build is its own finding."""
@@ -202,7 +196,6 @@ class TestWhatIsPrinted:
             [GS],
             reader=lambda *_: tuple(ServiceState("grantspider", n, "SUCCESS", False, n) for n in commits),
             deployments=lambda _p, _e, s: (_deployment("SUCCESS", id=s.name, commit=commits[s.name]),),
-            schedules=_unscheduled,
         )
         assert "Serving: grantspider old0000a (2), new1111b (1), no commit (1)." in render(report)
 
@@ -224,7 +217,6 @@ class TestWhatIsPrinted:
             [ProjectRef("gs", "pid-1"), ProjectRef("ag", "pid-2")],
             reader=lambda name, *_: (ServiceState(name, "web", "SUCCESS", False, "dep"),),
             deployments=lambda _p, _e, s: (_deployment("SUCCESS", id="dep", commit=commits[s.project]),),
-            schedules=_unscheduled,
         )
         assert "Serving: gs old0000a (1); ag new1111b (1)." in render(report)
 
